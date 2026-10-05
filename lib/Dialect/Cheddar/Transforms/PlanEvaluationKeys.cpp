@@ -12,6 +12,7 @@
 #include "lib/Dialect/Cheddar/IR/CheddarOps.h"
 #include "lib/Dialect/Cheddar/IR/CheddarTypes.h"
 #include "lib/Dialect/ModuleAttributes.h"
+#include "lib/Target/Cheddar/MaxPoolCyclopsConfig.h"
 #include "llvm/include/llvm/ADT/STLExtras.h"            // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"          // from @llvm-project
 #include "llvm/include/llvm/ADT/StringSwitch.h"         // from @llvm-project
@@ -309,7 +310,7 @@ struct PlanEvaluationKeysPass
     const StringRef planningAttrs[] = {
         kRotationKeysAttrName, kMultiplicationKeysAttrName,
         kLinearTransformKeysAttrName, kBootstrapSlotsAttrName,
-        kBootstrapConfigAttrName};
+        kBootstrapConfigAttrName, kMaxPoolKeysAttrName};
     if (llvm::none_of(planningAttrs,
                       [&](StringRef name) { return setup->hasAttr(name); }))
       return;
