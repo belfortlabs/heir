@@ -545,10 +545,9 @@ LogicalResult addKeygenDefinition(OpBuilder& builder, Location loc,
     VerbatimOp::create(
         builder, loc,
         "{}.storage->PrepareRotationKey({} ? GetKeyRequest() : "
-        "::heir::cyclops::withoutRotationKeys(GetKeyRequest(), {}->param_), "
+        "::heir::cyclops::withoutRotationKeys(GetKeyRequest()), "
         "{}->NativeSecretId());",
-        ValueRange{keyPair, function.getArgument(2), function.getArgument(0),
-                   function.getArgument(0)});
+        ValueRange{keyPair, function.getArgument(2), function.getArgument(0)});
   // A ring-switch key into each output ring, under that ring's secret derived
   // from the same seed. Literal braces are doubled in a verbatim with
   // operands.

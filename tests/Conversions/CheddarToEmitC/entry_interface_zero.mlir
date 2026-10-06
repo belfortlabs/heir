@@ -33,7 +33,7 @@
 // CHECK: case 2: {{.*}}.RequestMultiplicationKey(key.level, mode, key.num_aux);
 // CHECK: case 3: {{.*}}.RequestRotatedMultiplicationKey(key.rot_idx, key.level, mode, key.num_aux);
 // CHECK: default: {{.*}}.RequestRaisedRotationKey(key.rot_idx, key.level, key.num_aux);
-// CHECK: PrepareRotationKey({{v[0-9]+}} ? GetKeyRequest() : ::heir::cyclops::withoutRotationKeys(GetKeyRequest(), {{v[0-9]+}}->param_),
+// CHECK: PrepareRotationKey({{v[0-9]+}} ? GetKeyRequest() : ::heir::cyclops::withoutRotationKeys(GetKeyRequest()),
 
 !ctx = !emitc.ptr<!emitc.opaque<"Context<word>">>
 !client_ctx = !emitc.ptr<!emitc.opaque<"ClientContext<word>">>
