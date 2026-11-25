@@ -130,6 +130,8 @@
 #include "lib/Transforms/LayoutPropagation/LayoutPropagation.h"
 #include "lib/Transforms/LinalgCanonicalizations/LinalgCanonicalizations.h"
 #include "lib/Transforms/LinalgFuseLinearOps/LinalgFuseLinearOps.h"
+#include "lib/Transforms/LinearKernel/DecomposeMaxPool.h"
+#include "lib/Transforms/LinearKernel/StridedLayoutPropagation.h"
 #include "lib/Transforms/LowerPolynomialEval/LowerPolynomialEval.h"
 #include "lib/Transforms/LowerUnpack/LowerUnpack.h"
 #include "lib/Transforms/OperationBalancer/OperationBalancer.h"
@@ -483,6 +485,8 @@ void registerAllHEIRPasses() {
   registerPropagateAnnotationPasses();
   registerLayoutPropagationPasses();
   registerLayoutOptimizationPasses();
+  registerDecomposeMaxPoolPasses();
+  registerStridedLayoutPropagationPasses();
   registerLinalgCanonicalizationsPasses();
   registerLinalgFuseLinearOpsPasses();
   registerReductionCanonicalizationsPasses();
