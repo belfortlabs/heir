@@ -12,7 +12,6 @@ package(
 cc_library(
     name = "Dialect",
     srcs = [
-        "CheddarAttributes.cpp",
         "CheddarDialect.cpp",
     ],
     hdrs = [
@@ -22,6 +21,7 @@ cc_library(
         "CheddarTypes.h",
     ],
     deps = [
+        ":CheddarAttributes",
         ":CheddarOps",
         ":CheddarTypes",
         ":attributes_inc_gen",
@@ -31,9 +31,28 @@ cc_library(
         "@heir//lib/Dialect:HEIRInterfaces",
         "@heir//lib/Utils/Bufferization:DpsOpUtils",
         "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:ConvertToEmitCInterface",
         "@llvm-project//mlir:DestinationStyleOpInterface",
         "@llvm-project//mlir:IR",
         "@llvm-project//mlir:InferTypeOpInterface",
+        "@llvm-project//mlir:Support",
+    ],
+)
+
+cc_library(
+    name = "CheddarAttributes",
+    srcs = [
+        "CheddarAttributes.cpp",
+    ],
+    hdrs = [
+        "CheddarAttributes.h",
+        "CheddarDialect.h",
+    ],
+    deps = [
+        ":attributes_inc_gen",
+        ":dialect_inc_gen",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:IR",
         "@llvm-project//mlir:Support",
     ],
 )
@@ -51,6 +70,7 @@ cc_library(
         ":dialect_inc_gen",
         ":types_inc_gen",
         "@heir//lib/Dialect:HEIRInterfaces",
+        "@llvm-project//llvm:Support",
         "@llvm-project//mlir:IR",
     ],
 )
@@ -61,12 +81,15 @@ cc_library(
         "CheddarOps.cpp",
     ],
     hdrs = [
+        "CheddarAttributes.h",
         "CheddarDialect.h",
         "CheddarOps.h",
         "CheddarTypes.h",
     ],
     deps = [
+        ":CheddarAttributes",
         ":CheddarTypes",
+        ":attributes_inc_gen",
         ":dialect_inc_gen",
         ":ops_inc_gen",
         ":types_inc_gen",
@@ -74,6 +97,7 @@ cc_library(
         "@heir//lib/Utils",
         "@heir//lib/Utils:RotationUtils",
         "@heir//lib/Utils/Bufferization:DpsOpUtils",
+        "@llvm-project//llvm:Support",
         "@llvm-project//mlir:DestinationStyleOpInterface",
         "@llvm-project//mlir:IR",
         "@llvm-project//mlir:InferTypeOpInterface",

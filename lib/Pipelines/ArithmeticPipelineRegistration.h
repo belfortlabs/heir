@@ -265,6 +265,37 @@ BackendPipelineBuilder toOpenFhePipelineBuilder();
 
 BackendPipelineBuilder toLattigoPipelineBuilder();
 
+enum class CheddarRuntime { Cheddar, Cyclops };
+
+struct CheddarBackendOptions
+    : public PassPipelineOptions<CheddarBackendOptions> {
+  PassOptions::Option<std::string> entryFunction{
+      *this, "entry-function", llvm::cl::desc("Entry function"),
+      llvm::cl::init("main")};
+  PassOptions::Option<bool> debug{
+      *this, "insert-debug-handler-calls",
+      llvm::cl::desc("Insert debug calls after secret operations"),
+      llvm::cl::init(false)};
+  PassOptions::Option<int64_t> logMessageRatio{
+      *this, "log-message-ratio",
+      llvm::cl::desc(
+          "Bootstrap message headroom passed to the Cheddar runtime"),
+      llvm::cl::init(-1)};
+  PassOptions::Option<CheddarRuntime> runtime{
+      *this, "runtime", llvm::cl::desc("C++ runtime API to target"),
+      llvm::cl::values(
+          clEnumValN(CheddarRuntime::Cheddar, "cheddar", "Cheddar runtime"),
+          clEnumValN(CheddarRuntime::Cyclops, "cyclops", "Cyclops runtime")),
+      llvm::cl::init(CheddarRuntime::Cheddar)};
+};
+
+using CheddarBackendPipelineBuilder =
+    std::function<void(OpPassManager&, const CheddarBackendOptions&)>;
+
+CheddarBackendPipelineBuilder toCheddarPipelineBuilder();
+
+void cheddarToEmitCPipelineBuilder(OpPassManager& pm);
+
 // A subpipeline that preprocesses linalg ops to make them more suitable for
 // FHE.
 void linalgPreprocessingBuilder(OpPassManager& manager);

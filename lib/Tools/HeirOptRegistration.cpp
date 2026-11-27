@@ -1,3 +1,8 @@
+#include "lib/Conversions/CheddarToEmitC/CheddarToEmitC.h"
+#include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
+#include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
+#include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
+#include "lib/Dialect/LWE/Conversions/LWEToCheddar/LWEToCheddar.h"
 #include "lib/Tools/HeirOptRegistration.h"
 
 #include <memory>
@@ -171,6 +176,7 @@
 #include "mlir/include/mlir/Conversion/FuncToLLVM/ConvertFuncToLLVM.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/IndexToLLVM/IndexToLLVM.h"  // from @llvm-project
+#include "mlir/include/mlir/Conversion/MathToEmitC/MathToEmitC.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/MathToLLVM/MathToLLVM.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/MemRefToEmitC/MemRefToEmitC.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/MemRefToLLVM/MemRefToLLVM.h"  // from @llvm-project
@@ -345,8 +351,10 @@ void registerAllHEIRDialects(DialectRegistry& registry) {
   // Converting to EmitC
   mlir::registerConvertArithToEmitCInterface(registry);
   mlir::registerConvertFuncToEmitCInterface(registry);
+  mlir::registerConvertMathToEmitCInterface(registry);
   mlir::registerConvertMemRefToEmitCInterface(registry);
   mlir::registerConvertSCFToEmitCInterface(registry);
+  mlir::heir::registerCheddarConvertToEmitCInterface(registry);
 
   mlir::arith::registerBufferizableOpInterfaceExternalModels(registry);
   mlir::arith::registerBufferDeallocationOpInterfaceExternalModels(registry);
@@ -434,7 +442,12 @@ void registerAllHEIRPasses() {
       "cheddar-bufferize",
       "Bufferize cheddar programs into out-params with One-Shot Bufferize",
       cheddar::buildCheddarBufferizationPipeline);
+  registerCheddarEmitCBoundaryPasses();
+  cheddar::registerCheddarBuildEntryInterfacePasses();
+  cheddar::registerCheddarConfigureCryptoContextPasses();
   cheddar::registerCheddarFuseOpsPasses();
+  cheddar::registerCheddarPlanEvaluationKeysPasses();
+  lwe::registerLWEToCheddarPasses();
   kernel::registerKernelPasses();
   lattigo::registerLattigoPasses();
   lwe::registerLWEPasses();
@@ -616,6 +629,15 @@ void registerAllHEIRPasses() {
       "scheme-to-lattigo",
       "Convert code expressed at FHE scheme level to Lattigo Go code.",
       toLattigoPipelineBuilder());
+
+  PassPipelineRegistration<mlir::heir::CheddarBackendOptions>(
+      "scheme-to-cheddar",
+      "Convert CKKS scheme-level code to the Cheddar dialect.",
+      toCheddarPipelineBuilder());
+
+  PassPipelineRegistration<>("cheddar-to-emitc",
+                             "Bufferize Cheddar code and lower it to EmitC.",
+                             cheddarToEmitCPipelineBuilder);
 
   // TODO(#1645): Add backend options for tfhe-rs, fpt, jaxite.
   PassPipelineRegistration<>(

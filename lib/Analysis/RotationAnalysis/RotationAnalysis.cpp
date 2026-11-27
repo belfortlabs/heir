@@ -236,9 +236,13 @@ LogicalResult RotationAnalysis::analyzeRotationOpIfAffine(
 
   PointCollector collector;
   getRangePoints(rel, collector);
+  // Record the op even when its loop nest has no iterations.
+  rotationIndicesByOp.try_emplace(op);
   for (const auto& point : collector.points) {
     for (int64_t shift : point) {
-      rotationIndices.insert(normalizeRotation(shift, numSlots));
+      int64_t normalized = normalizeRotation(shift, numSlots);
+      rotationIndices.insert(normalized);
+      rotationIndicesByOp[op].insert(normalized);
     }
   }
   return success();
@@ -276,7 +280,11 @@ LogicalResult RotationAnalysis::handleLoop(LoopLikeOpInterface loop) {
   rotationIndices.insert(shifts.begin(), shifts.end());
 
   // All the rotation ops within the outermost loop are analyzed.
-  outermostLoop->walk([&](RotationOpInterface rotOp) { markVisited(rotOp); });
+  outermostLoop->walk([&](RotationOpInterface rotOp) {
+    rotationIndicesByOp[rotOp.getOperation()].insert(shifts.begin(),
+                                                     shifts.end());
+    markVisited(rotOp);
+  });
 
   return success();
 }
@@ -316,6 +324,8 @@ LogicalResult RotationAnalysis::analyzeRotationOp(
     LDBG() << "Rotation op has constant indices: "
            << *rotationOp.getOperation();
     rotationIndices.insert(constantIndices.begin(), constantIndices.end());
+    rotationIndicesByOp[rotationOp.getOperation()].insert(
+        constantIndices.begin(), constantIndices.end());
     markVisited(rotationOp);
     return success();
   }
