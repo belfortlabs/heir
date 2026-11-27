@@ -446,6 +446,7 @@ template struct UseInitOpForPlaintextOperand<arith::MulFOp>;
 template struct UseInitOpForPlaintextOperand<arith::SubFOp>;
 template struct ModReduceBefore<kernel::EvalChebyshevOp>;
 template struct ModReduceBefore<kernel::LinearTransformOp>;
+template struct ModReduceBefore<mgmt::BootstrapOp>;
 template struct UseInitOpForPlaintextOperand<kernel::EvalChebyshevOp>;
 
 }  // namespace heir

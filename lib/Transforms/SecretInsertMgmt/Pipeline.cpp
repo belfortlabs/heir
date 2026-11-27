@@ -313,6 +313,11 @@ void insertModReduceBeforeOrAfterMult(Operation* top, bool afterMul,
                  ModReduceBefore<kernel::EvalChebyshevOp>,
                  ModReduceBefore<kernel::LinearTransformOp>>(
         ctx, onlyPendingOperands, top, &solver);
+    // A bootstrap takes its input at the default scale. One placed before
+    // this point (early-bootstrap-placement) can sit on a product, whose
+    // rescale then has to come first.
+    patterns.add<ModReduceBefore<mgmt::BootstrapOp>>(
+        ctx, /*onlyPendingOperands=*/true, top, &solver);
   }
   patterns.add<ModReduceBefore<secret::YieldOp>>(
       ctx, onlyPendingOperands, top,
@@ -385,32 +390,60 @@ static bool isSecretVal(Value val, DataFlowSolver* solver) {
   return isSecret(val, solver);
 }
 
+// The multiplications whose products make up a value with a pending rescale,
+// and their secret operands. Bootstrapping those operands, in place of the
+// value itself, gives the bootstrap an input at the default scale.
 struct ScaleSafeTargetsResult {
   SmallVector<Value> targets;
-  Operation* mulOp = nullptr;
+  SmallVector<Operation*> mulOps;
 };
+
+// Collects into `result` the multiplications `val` is made of. A value with a
+// pending rescale is a product, or a sum or difference of such values. Returns
+// false if some secret summand is not one, in which case `result` is not
+// usable.
+static bool collectScaleSafeBootstrapTargets(Value val, DataFlowSolver* solver,
+                                             ScaleSafeTargetsResult& result) {
+  Operation* defOp = val.getDefiningOp();
+  if (!defOp) return false;
+
+  if (isa<mgmt::RelinearizeOp, mgmt::AdjustScaleOp, mgmt::LevelReduceOp>(
+          defOp)) {
+    return collectScaleSafeBootstrapTargets(defOp->getOperand(0), solver,
+                                            result);
+  }
+
+  if (isa<arith::MulIOp, arith::MulFOp>(defOp)) {
+    if (!llvm::is_contained(result.mulOps, defOp))
+      result.mulOps.push_back(defOp);
+    for (Value operand : defOp->getOperands()) {
+      if (isSecretVal(operand, solver) &&
+          !llvm::is_contained(result.targets, operand)) {
+        result.targets.push_back(operand);
+      }
+    }
+    return true;
+  }
+
+  if (isa<arith::AddIOp, arith::AddFOp, arith::SubIOp, arith::SubFOp>(defOp)) {
+    bool anySecret = false;
+    for (Value operand : defOp->getOperands()) {
+      if (!isSecretVal(operand, solver)) continue;
+      if (!collectScaleSafeBootstrapTargets(operand, solver, result))
+        return false;
+      anySecret = true;
+    }
+    return anySecret;
+  }
+
+  return false;
+}
 
 static ScaleSafeTargetsResult getScaleSafeBootstrapTargets(
     Value val, DataFlowSolver* solver) {
   ScaleSafeTargetsResult result;
-  Operation* defOp = val.getDefiningOp();
-  if (!defOp) return result;
-
-  if (isa<mgmt::RelinearizeOp, mgmt::AdjustScaleOp, mgmt::LevelReduceOp>(
-          defOp)) {
-    return getScaleSafeBootstrapTargets(defOp->getOperand(0), solver);
-  }
-
-  if (isa<arith::MulIOp, arith::MulFOp>(defOp)) {
-    result.mulOp = defOp;
-    for (Value operand : defOp->getOperands()) {
-      if (isSecretVal(operand, solver)) {
-        result.targets.push_back(operand);
-      }
-    }
-    return result;
-  }
-
+  if (!collectScaleSafeBootstrapTargets(val, solver, result))
+    return ScaleSafeTargetsResult();
   return result;
 }
 
@@ -853,8 +886,9 @@ void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
           ScaleSafeTargetsResult scaleSafeResult =
               getScaleSafeBootstrapTargets(operandToReduce, &solver);
           if (!scaleSafeResult.targets.empty()) {
-            assert(scaleSafeResult.mulOp &&
-                   "mulOp should not be null if scaleSafeTargets is not empty");
+            assert(
+                !scaleSafeResult.mulOps.empty() &&
+                "expected a multiplication if scaleSafeTargets is not empty");
             SmallVector<Value> remainingTargets;
             for (Value target : scaleSafeResult.targets) {
               if (!tryHoistBootstrap(target, builder, hoistedTensors,
@@ -863,8 +897,10 @@ void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
               }
             }
             if (!remainingTargets.empty()) {
-              bootstrapMulOperands(scaleSafeResult.mulOp, remainingTargets,
-                                   builder, bootstrappedValues, domInfo);
+              for (Operation* mulOp : scaleSafeResult.mulOps) {
+                bootstrapMulOperands(mulOp, remainingTargets, builder,
+                                     bootstrappedValues, domInfo);
+              }
             }
             continue;
           }
