@@ -141,16 +141,6 @@ bzl_library(
 )
 
 bzl_library(
-    name = "heir_cheddar_bzl",
-    srcs = ["heir-cheddar.bzl"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":heir_opt_bzl",
-        ":heir_translate_bzl",
-    ],
-)
-
-bzl_library(
     name = "heir_tfhe_rs",
     srcs = ["heir-tfhe-rs.bzl"],
     visibility = ["//visibility:public"],

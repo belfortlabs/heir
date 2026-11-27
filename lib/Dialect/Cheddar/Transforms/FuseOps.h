@@ -3,9 +3,7 @@
 
 #include "mlir/include/mlir/Pass/Pass.h"  // from @llvm-project
 
-namespace mlir {
-namespace heir {
-namespace cheddar {
+namespace mlir::heir::cheddar {
 
 #define GEN_PASS_DECL
 #include "lib/Dialect/Cheddar/Transforms/FuseOps.h.inc"
@@ -13,8 +11,6 @@ namespace cheddar {
 #define GEN_PASS_REGISTRATION
 #include "lib/Dialect/Cheddar/Transforms/FuseOps.h.inc"
 
-}  // namespace cheddar
-}  // namespace heir
-}  // namespace mlir
+}  // namespace mlir::heir::cheddar
 
 #endif  // LIB_DIALECT_CHEDDAR_TRANSFORMS_FUSEOPS_H_

@@ -1,0 +1,19 @@
+load("//bazel:lit.bzl", "glob_lit_tests")
+
+package(default_applicable_licenses = ["@heir//:license"])
+
+glob_lit_tests(
+    name = "all_tests",
+    data = [
+        "@heir//tests:test_utilities",
+        "@heir//tests/Parameters/cheddar:parameter_files",
+        "@heir//tests/Parameters/cyclops:parameter_files",
+    ],
+    driver = "@heir//tests:run_lit.sh",
+    test_file_exts = ["mlir"],
+)
+
+exports_files(
+    ["bootstrap.mlir"],
+    visibility = ["//visibility:public"],
+)
