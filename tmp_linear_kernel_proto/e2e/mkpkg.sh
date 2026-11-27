@@ -1,8 +1,11 @@
 # usage: mkpkg.sh <slots> "<extra torch-linalg-to-ckks options>" Model...
 # Creates the bazel package tests/Examples/lattigo/ckks/corpus_e2e_<tag> in ~/sky_workdir
 # with one heir_lattigo_lib per model. TAG env var names the package (default: slots).
+# PRE=0 disables split preprocessing: plaintexts are encoded where they are used.
 N=$1; OPTS=$2; shift 2
 tag=${TAG:-$N}
+split=True; utils=1
+if [ "${PRE:-1}" = 0 ]; then split=False; utils=0; OPTS="$OPTS enable-split-preprocessing=false"; fi
 pkg=~/sky_workdir/tests/Examples/lattigo/ckks/corpus_e2e_$tag
 mkdir -p $pkg
 {
@@ -27,7 +30,7 @@ heir_lattigo_lib(
         "--scheme-to-lattigo",
     ],
     mlir_src = "$fn.mlir",
-    split_preprocessing = True,
+    split_preprocessing = $split,
 )
 LIB
   if [ -f $pkg/${fn}_test.go ]; then
@@ -38,7 +41,7 @@ go_test(
     size = "enormous",
     srcs = ["${fn}_test.go"],
     embed = [":$fn"],
-    deps = [":${fn}_utils"],
+$( [ $utils = 1 ] && echo "    deps = [\":${fn}_utils\"]," )
 )
 TST
   fi

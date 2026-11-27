@@ -1,6 +1,9 @@
 """Writes a Go test that runs one compiled corpus model under encryption.
 
-usage: gentest.py <package dir name> <func name> <input.txt> <expected.txt> <lib.go> > <func>_test.go
+usage: gentest.py <package dir name> <func name> <input.txt> <expected.txt> <lib.go> [nosplit] > <func>_test.go
+
+With "nosplit" the library was built without split preprocessing, and the
+test calls the entry function directly.
 
 Cleartext arguments (for example batch norm statistics) are read from args.txt
 next to input.txt, as written by ref_dump.py.
@@ -9,6 +12,7 @@ next to input.txt, as written by ref_dump.py.
 import sys
 
 pkg, fn, inp, exp, lib = sys.argv[1:6]
+nosplit = len(sys.argv) > 6 and sys.argv[6] == 'nosplit'
 go = fn[0].upper() + fn[1:]
 import re
 
@@ -25,16 +29,19 @@ bt_arg = 'btEvaluator, ' if boot else ''
 # only the ones it reads.
 import os
 
-sig = re.search(r'func ' + go + r'__preprocessed\((.*?)\) \(', libsrc).group(1)
-clear_types = re.findall(r'_ (\[\](?:float32|float64|int64|int32))', sig)
+entry = go if nosplit else go + '__preprocessed'
+sig = re.search(r'func ' + entry + r'\((.*?)\) \(', libsrc).group(1)
+clear_types = re.findall(r'\w+ (\[\](?:float32|float64|int64|int32))', sig)
 secret_idx = re.search(r'func ' + go + r'__encrypt__arg(\d+)\(', libsrc).group(
     1
 )
-utilsrc = open(lib.replace('_lib.go', '_utils.go')).read()
-presig = re.search(
-    r'func ' + go + r'__preprocessing\((.*?)\) \(', utilsrc
-).group(1)
-n_pre = len(re.findall(r'v\d+ \[\]', presig))
+n_pre = 0
+if not nosplit:
+  utilsrc = open(lib.replace('_lib.go', '_utils.go')).read()
+  presig = re.search(
+      r'func ' + go + r'__preprocessing\((.*?)\) \(', utilsrc
+  ).group(1)
+  n_pre = len(re.findall(r'v\d+ \[\]', presig))
 argfile = os.path.join(os.path.dirname(inp), 'args.txt')
 argvals = (
     [l.split()[2:] for l in open(argfile).read().splitlines() if l.strip()]
@@ -62,6 +69,19 @@ eval_args = ''.join(eval_args)
 pre_args = ''.join(pre_args)
 xs = open(inp).read().split()
 es = open(exp).read().split()
+utils_import = (
+    '' if nosplit else f'"tests/Examples/lattigo/ckks/{pkg}/{fn}_utils"'
+)
+if nosplit:
+  evaluate = f"""start = time.Now()
+    resultCt := {go}({bt_arg}evaluator, params, ecd, {eval_args}ct0)"""
+else:
+  evaluate = f"""start = time.Now()
+    linearTransforms, weightPlains := {fn}_utils.{go}__preprocessing(params, ecd{pre_args})
+    t.Logf("E2E preprocessing %.3fs transforms=%d plaintexts=%d", time.Since(start).Seconds(), len(linearTransforms), len(weightPlains))
+
+    start = time.Now()
+    resultCt := {go}__preprocessed({bt_arg}evaluator, params, ecd, {eval_args}ct0, linearTransforms, weightPlains)"""
 print(f"""package {fn}
 
 import (
@@ -70,7 +90,7 @@ import (
     "testing"
     "time"
 
-    "tests/Examples/lattigo/ckks/{pkg}/{fn}_utils"
+    {utils_import}
 )
 
 var e2eInput = []float32{{{", ".join(xs)}}}
@@ -86,12 +106,7 @@ func TestE2E(t *testing.T) {{
     ct0 := {go}__encrypt__arg{secret_idx}(evaluator, params, ecd, enc, e2eInput)
     t.Logf("E2E encrypt %.3fs ciphertexts=%d", time.Since(start).Seconds(), len(ct0))
 
-    start = time.Now()
-    linearTransforms, weightPlains := {fn}_utils.{go}__preprocessing(params, ecd{pre_args})
-    t.Logf("E2E preprocessing %.3fs transforms=%d plaintexts=%d", time.Since(start).Seconds(), len(linearTransforms), len(weightPlains))
-
-    start = time.Now()
-    resultCt := {go}__preprocessed({bt_arg}evaluator, params, ecd, {eval_args}ct0, linearTransforms, weightPlains)
+    {evaluate}
     t.Logf("E2E eval %.3fs", time.Since(start).Seconds())
 
     start = time.Now()
