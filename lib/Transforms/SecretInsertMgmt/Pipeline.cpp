@@ -407,8 +407,10 @@ static bool collectScaleSafeBootstrapTargets(Value val, DataFlowSolver* solver,
   Operation* defOp = val.getDefiningOp();
   if (!defOp) return false;
 
-  if (isa<mgmt::RelinearizeOp, mgmt::AdjustScaleOp, mgmt::LevelReduceOp>(
-          defOp)) {
+  // A slice or element of a tensor of ciphertexts has the scale of the tensor
+  // it is taken from.
+  if (isa<mgmt::RelinearizeOp, mgmt::AdjustScaleOp, mgmt::LevelReduceOp,
+          tensor::ExtractSliceOp, tensor::ExtractOp>(defOp)) {
     return collectScaleSafeBootstrapTargets(defOp->getOperand(0), solver,
                                             result);
   }
