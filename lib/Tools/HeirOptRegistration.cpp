@@ -143,6 +143,7 @@
 #include "lib/Transforms/LowerUnpack/LowerUnpack.h"
 #include "lib/Transforms/OperationBalancer/OperationBalancer.h"
 #include "lib/Transforms/OptimizeRelinearization/OptimizeRelinearization.h"
+#include "lib/Transforms/OutlineFunctionChunks/OutlineFunctionChunks.h"
 #include "lib/Transforms/PolynomialApproximation/PolynomialApproximation.h"
 #include "lib/Transforms/PopulateScale/PopulateScale.h"
 #include "lib/Transforms/PropagateAnnotation/PropagateAnnotation.h"
@@ -487,6 +488,7 @@ void registerAllHEIRPasses() {
   registerGenerateParamPasses();
   registerHaloPasses();
   registerOperationBalancerPasses();
+  registerOutlineFunctionChunksPasses();
   registerPopulateScalePasses();
   registerStraightLineVectorizerPasses();
   registerUnusedMemRefPasses();
