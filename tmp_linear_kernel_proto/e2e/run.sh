@@ -21,7 +21,8 @@ for m in "$@"; do
 done
 TAG=$tag bash $E/mkpkg.sh $N "$OPTS" "$@" > /dev/null
 for m in "$@"; do
-  fn=$(echo $m | tr 'A-Z' 'a-z')
+  src=~/sky_workdir/tmp_linear_kernel_proto/corpus/michiel_$m.mlir
+  fn=$(grep -o 'func.func @[A-Za-z0-9_]*' $src | head -1 | cut -d@ -f2)
   [ -f $pkg/${fn}_test.go ] || continue
   s=$(date +%s)
   bazel test --config=remote --noshow_progress --test_output=all --test_timeout=${TT:-7200} --test_strategy=standalone --strategy=TestRunner=local --test_arg=-test.v //$P:${fn}_test > $out/$m.log 2>&1

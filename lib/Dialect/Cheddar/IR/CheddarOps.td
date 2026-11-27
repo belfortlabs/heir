@@ -1,8 +1,9 @@
 #ifndef LIB_DIALECT_CHEDDAR_IR_CHEDDAROPS_TD_
 #define LIB_DIALECT_CHEDDAR_IR_CHEDDAROPS_TD_
 
-include "lib/Dialect/Cheddar/IR/CheddarDialect.td"
-include "lib/Dialect/Cheddar/IR/CheddarTypes.td"
+include "CheddarAttributes.td"
+include "CheddarDialect.td"
+include "CheddarTypes.td"
 include "mlir/IR/OpBase.td"
 include "mlir/IR/BuiltinAttributes.td"
 include "mlir/Interfaces/DestinationStyleOpInterface.td"
@@ -85,6 +86,10 @@ def Cheddar_FloatLike : TensorOrMemRef<[AnyFloat, AnyComplex]>;
 def Cheddar_CtResult : Variadic<RankedTensorOf<[Cheddar_Ciphertext]>>;
 def Cheddar_PtResult : Variadic<RankedTensorOf<[Cheddar_Plaintext]>>;
 def Cheddar_ConstResult : Variadic<RankedTensorOf<[Cheddar_Constant]>>;
+def Cheddar_LinearTransformLike :
+    TensorOrMemRef<[Cheddar_LinearTransform]>;
+def Cheddar_LinearTransformResult :
+    Variadic<RankedTensorOf<[Cheddar_LinearTransform]>>;
 
 // Owning setup-handle destinations. The `create_*` setup ops are
 // destination-passing like the payload ops: in tensor form they produce an SSA
@@ -107,13 +112,32 @@ def Cheddar_UserInterfaceResult : Variadic<RankedTensorOf<[Cheddar_UserInterface
 // by ops (e.g. create_user_interface) that work off whichever context the
 // program selected.
 def Cheddar_BootContextLike : TensorOrMemRef<[Cheddar_BootContext]>;
+// The setup/keygen ops run before the context handle is split by kind, so they
+// accept either in tensor or memref form.
+def Cheddar_AnyContextLike :
+    TensorOrMemRef<[Cheddar_Context, Cheddar_BootContext]>;
 def Cheddar_BootContextResult : Variadic<RankedTensorOf<[Cheddar_BootContext]>>;
 def Cheddar_AnyOwningContextLike :
-    TensorOrMemRef<[Cheddar_Context, Cheddar_BootContext]>;
+    TensorOrMemRef<[Cheddar_ClientContext, Cheddar_Context, Cheddar_BootContext]>;
 
 //===----------------------------------------------------------------------===//
 // Setup operations
 //===----------------------------------------------------------------------===//
+
+def Cheddar_CreateClientContextOp : Cheddar_DpsOp<"create_client_context"> {
+  let summary = "Create a Cyclops CPU client context";
+  let arguments = (ins Cheddar_Parameter:$params,
+      TensorOrMemRef<[Cheddar_ClientContext]>:$output);
+  let results = (outs Variadic<RankedTensorOf<[Cheddar_ClientContext]>>:$result);
+}
+
+def Cheddar_PrepareBootstrapContextOp :
+    Cheddar_ReadWriteDpsOp<"prepare_bootstrap_context", [], "Ctx"> {
+  let summary = "Prepare Cyclops bootstrap tables without generating keys";
+  let arguments = (ins Cheddar_BootContextLike:$ctx,
+                       Builtin_IntegerAttr:$numSlots);
+  let results = (outs Cheddar_BootContextResult:$result);
+}
 
 def Cheddar_CreateContextOp : Cheddar_DpsOp<"create_context"> {
   let summary = "Create a CHEDDAR context from parameters";
@@ -136,36 +160,32 @@ def Cheddar_CreateUserInterfaceOp : Cheddar_DpsOp<"create_user_interface"> {
     owning user_interface; `$output` is the destination buffer hint (becomes a
     `std::unique_ptr<UserInterface<word>>&` out-param at the boundary):
     `ui_out = std::make_unique<UserInterface<word>>(ctx)`.
+
+    The optional `$secret_seed` (Cyclops client contexts only) is passed to
+    the constructor, which derives the secrets from it when it holds a value.
   }];
   let arguments = (ins Cheddar_AnyOwningContextLike:$ctx,
+                       Optional<Cheddar_SecretSeed>:$secret_seed,
                        Cheddar_UserInterfaceLike:$output);
   let results = (outs Cheddar_UserInterfaceResult:$result);
+  let hasVerifier = 1;
 }
 
 def Cheddar_CreateBootContextOp : Cheddar_DpsOp<"create_boot_context"> {
   let summary = "Create a CHEDDAR bootstrapping context from parameters";
   let description = [{
     Creates a `BootContext<word>` from a Parameter object (DPS), for programs
-    that bootstrap. Bootstrapping is parameterized by the CoeffToSlot (CtS) and
-    SlotToCoeff (StC) level budgets -- a depth/rotation trade-off that mirrors
-    OpenFHE's `levelBudgetEncode`/`levelBudgetDecode` -- carried here as the
-    `numCtsLevels`/`numStcLevels` attributes. `$output` is the destination
-    buffer hint; after bufferization the result becomes a
-    `memref<!cheddar.boot_context>` re-typed to `std::shared_ptr<BootContext<word>>&`
-    at the emitc boundary:
-    `ctx_out = BootContext<word>::Create(params, BootParameter(params.max_level_, numCtsLevels, numStcLevels, logMessageRatio))`.
-
-    `logMessageRatio` ~ log2(q0 / scale): the headroom between the bottom modulus
-    and the message scale that CHEDDAR's EvalMod assumes. It governs bootstrap
-    precision -- too small and large messages hit the sine-approximation domain
-    edge, too large and the absolute noise floor (~ q0/scale) dominates small
-    messages. When omitted, the emitter falls back to CHEDDAR's default.
+    that bootstrap. `config` carries the inputs of the runtime's
+    `BootParameter`: the CoeffToSlot/SlotToCoeff level budgets, the EvalMod
+    depth, the message headroom and the EvalMod approximation (see
+    `#cheddar.bootstrap_config`). `$output` is the destination buffer hint;
+    after bufferization the result becomes a `memref<!cheddar.boot_context>`
+    re-typed to `std::shared_ptr<BootContext<word>>&` at the emitc boundary:
+    `ctx_out = BootContext<word>::Create(params, BootParameter(params.max_level_, numCtsLevels, numStcLevels, logMessageRatio[, evalMod]))`.
   }];
   let arguments = (ins
     Cheddar_Parameter:$params,
-    Builtin_IntegerAttr:$numCtsLevels,
-    Builtin_IntegerAttr:$numStcLevels,
-    OptionalAttr<Builtin_IntegerAttr>:$logMessageRatio,
+    Cheddar_BootstrapConfigAttr:$config,
     Cheddar_BootContextLike:$output
   );
   let results = (outs Cheddar_BootContextResult:$result);
@@ -187,11 +207,16 @@ def Cheddar_PrepareBootstrapOp : Cheddar_ReadWriteDpsOp<
     uses the context's slot count). Must run after the boot context + user
     interface are created and (for programs that also rotate outside boot) after
     the program's own `prepare_rot_key`s, so all keys land in one EvkMap.
+    `useCyclopsRuntime` selects Cyclops' two spellings of that sequence: it
+    names the homomorphic DFT preparation `PrepareHomomorphicDFT`, and the last
+    call names the secret the keys belong to
+    (`ui->PrepareRotationKey(req, ctx->NativeSecretId())`); see `prepare_rot_key`.
   }];
   let arguments = (ins
     Cheddar_BootContextLike:$ctx,
     Cheddar_UserInterfaceLike:$ui,
-    Builtin_IntegerAttr:$numSlots
+    Builtin_IntegerAttr:$numSlots,
+    OptionalAttr<UnitAttr>:$useCyclopsRuntime
   );
   let results = (outs
     Cheddar_BootContextResult:$ctxResult,
@@ -204,7 +229,7 @@ def Cheddar_GetEncoderOp : Cheddar_Op<"get_encoder", [Pure]> {
   let description = [{
     Returns a reference to the context's encoder (context->encoder_).
   }];
-  let arguments = (ins Cheddar_AnyContext:$ctx);
+  let arguments = (ins Cheddar_AnyClientContext:$ctx);
   let results = (outs Cheddar_Encoder:$encoder);
 }
 
@@ -220,10 +245,10 @@ def Cheddar_GetEvkMapOp : Cheddar_Op<"get_evk_map", [Pure]> {
 def Cheddar_GetMultKeyOp : Cheddar_Op<"get_mult_key", [Pure]> {
   let summary = "Get the multiplication evaluation key";
   let description = [{
-    Returns the multiplication key from the UserInterface
-    (ui.GetMultiplicationKey()).
+    Returns the multiplication key from an evaluation-key map. A runtime that
+    keys evaluation keys by secret looks it up with the context's secret.
   }];
-  let arguments = (ins Cheddar_UserInterface:$ui);
+  let arguments = (ins Cheddar_EvkMap:$evkMap, Cheddar_AnyContext:$ctx);
   let results = (outs Cheddar_EvalKey:$key);
 }
 
@@ -237,8 +262,14 @@ def Cheddar_PrepareRotKeyOp : Cheddar_ReadWriteDpsOp<
     next setup op / the configure return). Must be called before using rotation
     with that distance; `maxLevel` is the maximum ciphertext level at which the
     key will be used.
+
+    Cyclops indexes every evaluation key by the secret it must match, so its
+    `PrepareRotationKey` takes that handle and has no two-argument overload.
+    The optional `$ctx` operand supplies it (`ctx->NativeSecretId()`), and its
+    presence is what selects the Cyclops form.
   }];
   let arguments = (ins
+    Optional<Cheddar_AnyContextLike>:$ctx,
     Cheddar_UserInterfaceLike:$ui,
     Builtin_IntegerAttr:$distance,
     Builtin_IntegerAttr:$maxLevel
@@ -246,34 +277,54 @@ def Cheddar_PrepareRotKeyOp : Cheddar_ReadWriteDpsOp<
   let results = (outs Cheddar_UserInterfaceResult:$result);
 }
 
-def Cheddar_MakeParameterOp : Cheddar_Op<"make_parameter", [Pure]> {
-  let summary = "Construct a CHEDDAR Parameter from CKKS scheme parameters";
+def Cheddar_PrepareLinearTransformKeysOp : Cheddar_ReadWriteDpsOp<
+    "prepare_linear_transform_keys", [], "Ui"> {
+  let summary = "Generate the rotation keys a linear transform will ask for";
   let description = [{
-    Builds a `cheddar::Parameter<word>` from the CKKS modulus chain. The main
-    primes are the CKKS `Q` limbs and the aux primes are the `P` limbs; the
-    canonical level config is one-main-prime-per-level (`{{1, 0}, {2, 0}, ...}`)
-    and the default encryption level is `#mainPrimes - 1`, both derived from
-    `mainPrimes` by the emitter. `logScale` is the log2 of the default CKKS
-    scale. This is the single setup op that produces the `!cheddar.parameter`
-    consumed by `cheddar.create_context`, so a generated `__configure` is
-    self-contained.
+    Generates the rotation keys that one linear transform shape needs, for a
+    runtime that plans its own baby/giant split.
 
-    Bootstrapping programs override the defaults: `defaultEncryptionLevel`
-    pins the encryption level below the chain top (the boot-circuit primes sit
-    above it), and `denseHammingWeight`/`sparseHammingWeight` set the secret-key
-    hamming weights CHEDDAR's BootContext requires. Each is omitted (and the
-    emitter falls back to `#mainPrimes - 1` / not emitting a SetHammingWeight
-    call) for non-bootstrapping programs.
+    Cyclops' BSGS planner chooses the split from the matrix's diagonal
+    rotations and width alone, and offers no way to pin that choice, so the
+    compiler cannot predict which rotations the transform will perform. It can
+    ask, though: a `PlaintextMode::kShapeOnly` transform records the BSGS index
+    structure and skips every plaintext encoding, so building one over a
+    zero-valued matrix with the same diagonal indices and width reproduces the
+    real transform's split at negligible cost. `AddRequiredRotations` then
+    reports exactly the rotations the real transform will use.
+
+    This runs in key generation, where the UserInterface (and therefore the
+    secret) lives; the real transform is built later, in preprocessing, which
+    holds only the public key.
+
+    DPS: `$ui` is the in-place destination and the result is the updated
+    UserInterface.
   }];
   let arguments = (ins
-    Builtin_IntegerAttr:$logN,
-    Builtin_IntegerAttr:$logScale,
-    DenseI64ArrayAttr:$mainPrimes,
-    DenseI64ArrayAttr:$auxPrimes,
-    OptionalAttr<Builtin_IntegerAttr>:$defaultEncryptionLevel,
-    OptionalAttr<Builtin_IntegerAttr>:$denseHammingWeight,
-    OptionalAttr<Builtin_IntegerAttr>:$sparseHammingWeight
+    Cheddar_AnyContextLike:$ctx,
+    Cheddar_UserInterfaceLike:$ui,
+    DenseI32ArrayAttr:$diagonal_indices,
+    Builtin_IntegerAttr:$width,
+    Builtin_IntegerAttr:$level
   );
+  let results = (outs Cheddar_UserInterfaceResult:$result);
+  let hasVerifier = 1;
+}
+
+def Cheddar_MakeParameterOp : Cheddar_Op<"make_parameter", [Pure]> {
+  let summary = "Construct a CHEDDAR Parameter from a parameter set";
+  let description = [{
+    Builds a `cheddar::Parameter<word>` from a `#cheddar.parameter_set`: the
+    ring, the base scale, the main/terminal/aux prime pools and the level
+    layout, plus the optional key-switching policy and hamming weights the
+    runtime exposes as setters. The attribute is the single description of the
+    runtime parameters: the emitter prints its constructor call from it and
+    `cheddar-plan-evaluation-keys` builds the identical object at compile time
+    to plan the evaluation keys. This is the single setup op that produces the
+    `!cheddar.parameter` consumed by `cheddar.create_context`, so a generated
+    `__configure` is self-contained.
+  }];
+  let arguments = (ins Cheddar_ParameterSetAttr:$parameterSet);
   let results = (outs Cheddar_Parameter:$params);
   let assemblyFormat = "prop-dict attr-dict `:` type($params)";
 }
@@ -288,13 +339,24 @@ def Cheddar_EncodeOp : Cheddar_DpsOp<"encode", [PlaintextEncodeOpInterface]> {
     Calls encoder.Encode(pt, level, scale, message). The message is a vector
     of complex numbers (or reals). `logScale` preserves HEIR's logarithmic
     scale metadata for future use. `$output` is the destination plaintext.
+    `useSlotsApi` selects Cyclops' real-message EncodeSlots(pt, level, scale,
+    reals) in place of scale-snu's complex-message Encode.
+
+    Cyclops containers start untagged and every operation that needs a secret
+    rejects an untagged one, so a plaintext that will be encrypted must be
+    tagged first. The optional `$ctx` operand names that secret
+    (`pt.SetSecretId(ctx->NativeSecretId())`, the same tag
+    `UserInterface::EncryptMessage` applies), and its presence is what emits
+    the tag.
   }];
   let arguments = (ins
+    Optional<Cheddar_AnyClientContext>:$ctx,
     Cheddar_Encoder:$encoder,
     Cheddar_FloatLike:$message,
     Cheddar_PtLike:$output,
     Builtin_IntegerAttr:$level,
-    OptionalAttr<Builtin_IntegerAttr>:$logScale
+    OptionalAttr<Builtin_IntegerAttr>:$logScale,
+    OptionalAttr<UnitAttr>:$useSlotsApi
   );
   let results = (outs Cheddar_PtResult:$result);
 }
@@ -323,11 +385,14 @@ def Cheddar_DecodeOp : Cheddar_DpsOp<"decode", [], "Value"> {
     Calls encoder.Decode(message, pt). `value` is the destination buffer the
     decoded message is written into (the DPS init); the DPS interface verifier
     ties it 1:1 to the `decoded` result (same type).
+    `useSlotsApi` selects Cyclops' real-message DecodeSlots(reals, pt) in
+    place of scale-snu's complex-message Decode.
   }];
   let arguments = (ins
     Cheddar_Encoder:$encoder,
     Cheddar_PtLike:$plaintext,
-    Cheddar_FloatLike:$value
+    Cheddar_FloatLike:$value,
+    OptionalAttr<UnitAttr>:$useSlotsApi
   );
   let results = (outs Variadic<AnyRankedTensor>:$decoded);
 }
@@ -496,33 +561,46 @@ def Cheddar_LevelDownOp : Cheddar_DpsOp<"level_down"> {
 // Key-switching operations
 //===----------------------------------------------------------------------===//
 
+// Where a relinearization takes its multiplication key from: the runtime's
+// one default key (`!cheddar.eval_key`, scale-snu CHEDDAR), or the
+// evaluation-key map the Cyclops runtime resolves the key from at the op's
+// `level` (a ring whose key-switching budget holds no default key has one key
+// per level instead).
+def Cheddar_MultKeySource : AnyTypeOf<[Cheddar_EvalKey, Cheddar_EvkMap]>;
+
 def Cheddar_RelinearizeOp : Cheddar_DpsOp<"relinearize"> {
   let summary = "Relinearize a ciphertext (without rescale)";
   let description = [{
-    Calls context->Relinearize(res, a, mult_key).
+    Calls context->Relinearize(res, a, mult_key). With an evaluation-key map
+    as `multKey`, the key is looked up for the input's `level`.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
     Cheddar_CtLike:$input,
-    Cheddar_EvalKey:$multKey,
-    Cheddar_CtLike:$output
+    Cheddar_MultKeySource:$multKey,
+    Cheddar_CtLike:$output,
+    OptionalAttr<Builtin_IntegerAttr>:$level
   );
   let results = (outs Cheddar_CtResult:$result);
+  let hasVerifier = 1;
 }
 
 def Cheddar_RelinearizeRescaleOp : Cheddar_DpsOp<"relinearize_rescale"> {
   let summary = "Fused relinearize + rescale";
   let description = [{
     Calls context->RelinearizeRescale(res, a, mult_key). Faster than
-    separate Relinearize + Rescale.
+    separate Relinearize + Rescale. With an evaluation-key map as `multKey`,
+    the key is looked up for the input's `level`.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
     Cheddar_CtLike:$input,
-    Cheddar_EvalKey:$multKey,
-    Cheddar_CtLike:$output
+    Cheddar_MultKeySource:$multKey,
+    Cheddar_CtLike:$output,
+    OptionalAttr<Builtin_IntegerAttr>:$level
   );
   let results = (outs Cheddar_CtResult:$result);
+  let hasVerifier = 1;
 }
 
 //===----------------------------------------------------------------------===//
@@ -534,17 +612,20 @@ def Cheddar_HMultOp : Cheddar_DpsOp<"hmult", [IncreasesMulDepthOpInterface]> {
   let description = [{
     Calls context->HMult(res, a, b, mult_key, rescale).
     Single fused GPU kernel launch. The `rescale` attribute controls whether
-    rescaling is included (default: true).
+    rescaling is included (default: true). With an evaluation-key map as
+    `multKey`, the key is looked up for the operands' `level`.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
     Cheddar_CtLike:$lhs,
     Cheddar_CtLike:$rhs,
-    Cheddar_EvalKey:$multKey,
+    Cheddar_MultKeySource:$multKey,
     Cheddar_CtLike:$output,
-    DefaultValuedAttr<BoolAttr, "true">:$rescale
+    DefaultValuedAttr<BoolAttr, "true">:$rescale,
+    OptionalAttr<Builtin_IntegerAttr>:$level
   );
   let results = (outs Cheddar_CtResult:$result);
+  let hasVerifier = 1;
 }
 
 def Cheddar_HRotOp : Cheddar_DpsOp<"hrot", [
@@ -553,16 +634,18 @@ def Cheddar_HRotOp : Cheddar_DpsOp<"hrot", [
   let summary = "Fused key-switch + rotation";
   let description = [{
     Calls context->HRot(res, a, rot_key, distance). The rotation key is looked
-    up from the `$ui` UserInterface operand using `distance`.
+    up from the `$evk` EvkMap operand using `distance`.
+    `level` is the modulus level at which the rotation executes.
     Single fused GPU kernel. Supports both static and dynamic distances.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
-    Cheddar_UserInterface:$ui,
+    Cheddar_EvkMap:$evk,
     Cheddar_CtLike:$input,
     Cheddar_CtLike:$output,
     Optional<AnySignlessIntegerOrIndex>:$dynamic_distance,
-    OptionalAttr<Builtin_IntegerAttr>:$static_distance
+    OptionalAttr<Builtin_IntegerAttr>:$static_distance,
+    Builtin_IntegerAttr:$level
   );
   let results = (outs Cheddar_CtResult:$result);
   let hasVerifier = 1;
@@ -575,15 +658,17 @@ def Cheddar_HRotAddOp : Cheddar_DpsOp<"hrot_add", [
   let description = [{
     Computes res = rotate(a, distance) + b in a single fused GPU kernel.
     Calls context->HRotAdd(res, a, b, rot_key, distance). The rotation key
-    is looked up from the `$ui` UserInterface operand using `distance`.
+    is looked up from the `$evk` EvkMap operand using `distance`.
+    `level` is the modulus level at which the rotation executes.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
-    Cheddar_UserInterface:$ui,
+    Cheddar_EvkMap:$evk,
     Cheddar_CtLike:$input,
     Cheddar_CtLike:$addend,
     Cheddar_CtLike:$output,
-    Builtin_IntegerAttr:$distance
+    Builtin_IntegerAttr:$distance,
+    Builtin_IntegerAttr:$level
   );
   let results = (outs Cheddar_CtResult:$result);
 }
@@ -592,11 +677,11 @@ def Cheddar_HConjOp : Cheddar_DpsOp<"hconj"> {
   let summary = "Fused key-switch + conjugation";
   let description = [{
     Calls context->HConj(res, a, conj_key). The conjugation key is looked
-    up from the `$ui` UserInterface operand.
+    up from the `$evk` EvkMap operand.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
-    Cheddar_UserInterface:$ui,
+    Cheddar_EvkMap:$evk,
     Cheddar_CtLike:$input,
     Cheddar_CtLike:$output
   );
@@ -608,11 +693,11 @@ def Cheddar_HConjAddOp : Cheddar_DpsOp<"hconj_add"> {
   let description = [{
     Computes res = conj(a) + b in a single fused GPU kernel.
     Calls context->HConjAdd(res, a, b, conj_key). The conjugation key is
-    looked up from the `$ui` UserInterface operand.
+    looked up from the `$evk` EvkMap operand.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
-    Cheddar_UserInterface:$ui,
+    Cheddar_EvkMap:$evk,
     Cheddar_CtLike:$input,
     Cheddar_CtLike:$addend,
     Cheddar_CtLike:$output
@@ -673,8 +758,19 @@ def Cheddar_LinearTransformOp : Cheddar_DpsOp<"linear_transform", [
     with BSGS optimization and hoisting.
 
     The `diagonals` input is a 2D tensor where each row is a non-zero diagonal.
-    The `diagonal_indices` attribute specifies which diagonal each row represents.
+    The `diagonal_indices` attribute specifies which diagonal each row
+    represents. If `source_row_indices` is present, diagonal
+    `diagonal_indices[i]` is read from row `source_row_indices[i]`.
     The `level` attribute specifies the modulus level for the operation.
+    `min_ks` selects scale-snu's minimum-key-switch evaluation when the baby-
+    and giant-step rotations are complete arithmetic progressions.
+    `log_pt_size_per_prime`, when present, is Cyclops' compact plaintext period:
+    the encoded diagonals repeat every `2^log_pt_size_per_prime` words per prime,
+    so it stores one period instead of a full ring-degree plaintext.
+
+    `bs` and `gs` are both zero when the runtime plans the split itself
+    The rotation keys are then requested at key-generation time by
+    `cheddar.prepare_linear_transform_keys`, not derived from this op.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
@@ -683,12 +779,73 @@ def Cheddar_LinearTransformOp : Cheddar_DpsOp<"linear_transform", [
     TensorOrMemRef<[AnyFloat]>:$diagonals,
     Cheddar_CtLike:$output,
     DenseI32ArrayAttr:$diagonal_indices,
+    OptionalAttr<DenseI32ArrayAttr>:$source_row_indices,
     Builtin_IntegerAttr:$level,
     Builtin_IntegerAttr:$bs,
-    Builtin_IntegerAttr:$gs
+    Builtin_IntegerAttr:$gs,
+    DefaultValuedAttr<BoolAttr, "false">:$min_ks,
+    OptionalAttr<Builtin_IntegerAttr>:$log_pt_size_per_prime
   );
   let results = (outs Cheddar_CtResult:$result);
   let hasVerifier = 1;
+}
+
+def Cheddar_PrepareLinearTransformOp :
+    Cheddar_DpsOp<"prepare_linear_transform", [
+      DeclareOpInterfaceMethods<RotationOpInterface>
+    ]> {
+  let summary = "Compile and encode a reusable linear transform";
+  let description = [{
+    Packs cleartext diagonals into a StripedMatrix and constructs the scale-snu
+    LinearTransform object. This data-independent work belongs in split
+    preprocessing and is reused by encrypted evaluation.
+    If `source_row_indices` is present, diagonal `diagonal_indices[i]` is read
+    from row `source_row_indices[i]`.
+    `min_ks` records the key-switch strategy chosen by the source lowering.
+    `log_pt_size_per_prime`, when present, is Cyclops' compact plaintext period:
+    the encoded diagonals repeat every `2^log_pt_size_per_prime` words per prime,
+    so it stores one period instead of a full ring-degree plaintext.
+
+    `bs` and `gs` are both zero when the runtime plans the split itself
+    (Cyclops: its BSGS planner owns that choice and offers no way to pin it).
+    The rotation keys are then requested at key-generation time by
+    `cheddar.prepare_linear_transform_keys`, not derived from this op.
+  }];
+  let arguments = (ins
+    Cheddar_AnyContext:$ctx,
+    TensorOrMemRef<[AnyFloat]>:$diagonals,
+    Cheddar_LinearTransformLike:$output,
+    DenseI32ArrayAttr:$diagonal_indices,
+    OptionalAttr<DenseI32ArrayAttr>:$source_row_indices,
+    Builtin_IntegerAttr:$width,
+    Builtin_IntegerAttr:$level,
+    Builtin_IntegerAttr:$bs,
+    Builtin_IntegerAttr:$gs,
+    DefaultValuedAttr<BoolAttr, "false">:$min_ks,
+    OptionalAttr<Builtin_IntegerAttr>:$log_pt_size_per_prime
+  );
+  let results = (outs Cheddar_LinearTransformResult:$result);
+  let hasVerifier = 1;
+}
+
+def Cheddar_ApplyPreparedLinearTransformOp :
+    Cheddar_DpsOp<"apply_prepared_linear_transform"> {
+  let summary = "Evaluate a precompiled linear transform";
+  let description = [{
+    Applies a LinearTransform prepared by `cheddar.prepare_linear_transform`.
+    No diagonal packing or encoding is performed by this operation.
+    `min_ks` must match the strategy used to plan keys for the prepared
+    transform.
+  }];
+  let arguments = (ins
+    Cheddar_AnyContext:$ctx,
+    Cheddar_CtLike:$input,
+    Cheddar_EvkMap:$evkMap,
+    Cheddar_LinearTransformLike:$transform,
+    Cheddar_CtLike:$output,
+    DefaultValuedAttr<BoolAttr, "false">:$min_ks
+  );
+  let results = (outs Cheddar_CtResult:$result);
 }
 
 def Cheddar_EvalPolyOp : Cheddar_DpsOp<"eval_poly"> {
@@ -696,8 +853,11 @@ def Cheddar_EvalPolyOp : Cheddar_DpsOp<"eval_poly"> {
   let description = [{
     Evaluates a polynomial (e.g., Chebyshev approximation) on an encrypted
     input using CHEDDAR's EvalPoly extension.
-    `level` is the level the input ciphertext enters at; `outputLevel` is the
-    level the result lands at after the polynomial's multiplicative depth.
+    `levelConsumption` is copied from the upstream
+    `kernel.eval_chebyshev` level interface and drives CHEDDAR's target-scale
+    recurrence. `level` is the input's level: the evaluation relinearizes at
+    the `levelConsumption` levels below it, which is where the Cyclops runtime
+    needs multiplication keys.
   }];
   let arguments = (ins
     Cheddar_AnyContext:$ctx,
@@ -705,8 +865,9 @@ def Cheddar_EvalPolyOp : Cheddar_DpsOp<"eval_poly"> {
     Cheddar_EvkMap:$evkMap,
     Cheddar_CtLike:$output,
     F64ArrayAttr:$coefficients,
-    Builtin_IntegerAttr:$level,
-    Builtin_IntegerAttr:$outputLevel
+    Builtin_IntegerAttr:$levelConsumption,
+    OptionalAttr<UnitAttr>:$selectMultKeyAtUseLevel,
+    OptionalAttr<Builtin_IntegerAttr>:$level
   );
   let results = (outs Cheddar_CtResult:$result);
   let hasVerifier = 1;

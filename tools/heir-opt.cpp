@@ -10,6 +10,7 @@
 #include "lib/Dialect/BGV/IR/BGVDialect.h"
 #include "lib/Dialect/CGGI/Conversions/CGGIToJaxite/CGGIToJaxite.h"
 // This comment includes internal conversions
+#include "lib/Conversions/CheddarToEmitC/CheddarToEmitC.h"
 #include "lib/Dialect/CGGI/Conversions/CGGIToSCIFRBool/CGGIToSCIFRBool.h"
 #include "lib/Dialect/CGGI/Conversions/CGGIToTfheRust/CGGIToTfheRust.h"
 #include "lib/Dialect/CGGI/Conversions/CGGIToTfheRustBool/CGGIToTfheRustBool.h"
@@ -19,8 +20,11 @@
 #include "lib/Dialect/CKKS/Transforms/Passes.h"
 #include "lib/Dialect/Cheddar/IR/CheddarDialect.h"
 #include "lib/Dialect/Cheddar/Transforms/BufferizableOpInterfaceImpl.h"
+#include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
 #include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
+#include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
 #include "lib/Dialect/Cheddar/Transforms/FuseOps.h"
+#include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
 #include "lib/Dialect/CheddarGPU/Conversions/CheddarGPUToGPU/CheddarGPUToGPU.h"
 #include "lib/Dialect/CheddarGPU/IR/CheddarGPUDialect.h"
 #include "lib/Dialect/CheddarGPU/Transforms/BufferizableOpInterfaceImpl.h"
@@ -34,6 +38,7 @@
 #include "lib/Dialect/Kernel/IR/KernelDialect.h"
 #include "lib/Dialect/Kernel/Transforms/Passes.h"
 #include "lib/Dialect/KeyMgmt/IR/KeyMgmtDialect.h"
+#include "lib/Dialect/LWE/Conversions/LWEToCheddar/LWEToCheddar.h"
 #include "lib/Dialect/LWE/Conversions/LWEToJaxiteWord/LWEToJaxiteWord.h"
 #include "lib/Dialect/LWE/Conversions/LWEToLattigo/LWEToLattigo.h"
 #include "lib/Dialect/LWE/Conversions/LWEToOpenfhe/LWEToOpenfhe.h"
@@ -169,6 +174,7 @@
 #include "mlir/include/mlir/Conversion/FuncToLLVM/ConvertFuncToLLVM.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/FuncToLLVM/ConvertFuncToLLVMPass.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/IndexToLLVM/IndexToLLVM.h"  // from @llvm-project
+#include "mlir/include/mlir/Conversion/MathToEmitC/MathToEmitC.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/MathToLLVM/MathToLLVM.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/MemRefToEmitC/MemRefToEmitC.h"  // from @llvm-project
 #include "mlir/include/mlir/Conversion/MemRefToLLVM/MemRefToLLVM.h"  // from @llvm-project
@@ -343,8 +349,10 @@ int main(int argc, char** argv) {
   // Converting to EmitC
   mlir::registerConvertArithToEmitCInterface(registry);
   mlir::registerConvertFuncToEmitCInterface(registry);
+  mlir::registerConvertMathToEmitCInterface(registry);
   mlir::registerConvertMemRefToEmitCInterface(registry);
   mlir::registerConvertSCFToEmitCInterface(registry);
+  mlir::heir::registerCheddarConvertToEmitCInterface(registry);
 
   // Misc
   registerTransformsPasses();      // canonicalize, cse, etc.
@@ -414,7 +422,12 @@ int main(int argc, char** argv) {
       "cheddar-bufferize",
       "Bufferize cheddar programs into out-params with One-Shot Bufferize",
       cheddar::buildCheddarBufferizationPipeline);
+  registerCheddarEmitCBoundaryPasses();
+  cheddar::registerCheddarBuildEntryInterfacePasses();
+  cheddar::registerCheddarConfigureCryptoContextPasses();
   cheddar::registerCheddarFuseOpsPasses();
+  cheddar::registerCheddarPlanEvaluationKeysPasses();
+  lwe::registerLWEToCheddarPasses();
   kernel::registerKernelPasses();
   lattigo::registerLattigoPasses();
   lwe::registerLWEPasses();
@@ -635,6 +648,15 @@ int main(int argc, char** argv) {
       "scheme-to-lattigo",
       "Convert code expressed at FHE scheme level to Lattigo Go code.",
       toLattigoPipelineBuilder());
+
+  PassPipelineRegistration<mlir::heir::CheddarBackendOptions>(
+      "scheme-to-cheddar",
+      "Convert CKKS scheme-level code to the Cheddar dialect.",
+      toCheddarPipelineBuilder());
+
+  PassPipelineRegistration<>("cheddar-to-emitc",
+                             "Bufferize Cheddar code and lower it to EmitC.",
+                             cheddarToEmitCPipelineBuilder);
 
   // TODO(#1645): Add backend options for tfhe-rs, fpt, jaxite.
   PassPipelineRegistration<>(

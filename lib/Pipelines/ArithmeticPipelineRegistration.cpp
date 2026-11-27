@@ -3,12 +3,19 @@
 #include <cstdlib>
 #include <string>
 
+#include "lib/Conversions/CheddarToEmitC/CheddarToEmitC.h"
 #include "lib/Dialect/BGV/Conversions/BGVToLWE/BGVToLWE.h"
 #include "lib/Dialect/CKKS/Transforms/CKKSToLWE.h"
 #include "lib/Dialect/CKKS/Transforms/DecomposeRelinearize.h"
+#include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
+#include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
+#include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
+#include "lib/Dialect/Cheddar/Transforms/FuseOps.h"
+#include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
 #include "lib/Dialect/Debug/Transforms/ValidateNames.h"
 #include "lib/Dialect/Kernel/Transforms/ImplementLinearTransforms.h"
 #include "lib/Dialect/Kernel/Transforms/PrepareLinearTransforms.h"
+#include "lib/Dialect/LWE/Conversions/LWEToCheddar/LWEToCheddar.h"
 #include "lib/Dialect/LWE/Conversions/LWEToLattigo/LWEToLattigo.h"
 #include "lib/Dialect/LWE/Conversions/LWEToOpenfhe/LWEToOpenfhe.h"
 #include "lib/Dialect/LWE/Conversions/LWEToPolynomial/LWEToPolynomial.h"
@@ -24,8 +31,10 @@
 #include "lib/Dialect/Openfhe/Transforms/FastRotationPrecompute.h"
 #include "lib/Dialect/Polynomial/Transforms/AttachNTTRoots.h"
 #include "lib/Dialect/Polynomial/Transforms/PolyMulToNTT.h"
+#include "lib/Dialect/Preprocessing/Conversions/PreprocessingToCheddar/PreprocessingToCheddar.h"
 #include "lib/Dialect/Preprocessing/Conversions/PreprocessingToLattigo/PreprocessingToLattigo.h"
 #include "lib/Dialect/Preprocessing/Conversions/PreprocessingToOpenfhe/PreprocessingToOpenfhe.h"
+#include "lib/Dialect/Preprocessing/Transforms/UseDynamicResourceDir.h"
 #include "lib/Dialect/Preprocessing/Transforms/ValidatePreprocessing.h"
 #include "lib/Dialect/RNS/Transforms/LowerConvertBasis.h"
 #include "lib/Dialect/Secret/Conversions/SecretToBGV/SecretToBGV.h"
@@ -81,11 +90,18 @@
 #include "lib/Transforms/ValidateNoise/ValidateNoise.h"
 #include "llvm/include/llvm/Support/CommandLine.h"  // from @llvm-project
 #include "llvm/include/llvm/Support/raw_ostream.h"  // from @llvm-project
+#include "mlir/include/mlir/Conversion/AffineToStandard/AffineToStandard.h"  // from @llvm-project
+#include "mlir/include/mlir/Conversion/ConvertToEmitC/ConvertToEmitCPass.h"  // from @llvm-project
+#include "mlir/include/mlir/Conversion/ReconcileUnrealizedCasts/ReconcileUnrealizedCasts.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Affine/Transforms/Passes.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Arith/Transforms/Passes.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Bufferization/Transforms/Passes.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/Passes.h"  // from @llvm-project
-#include "mlir/include/mlir/Pass/PassManager.h"       // from @llvm-project
-#include "mlir/include/mlir/Pass/PassOptions.h"       // from @llvm-project
-#include "mlir/include/mlir/Transforms/Passes.h"      // from @llvm-project
+#include "mlir/include/mlir/Dialect/Math/Transforms/Passes.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/MemRef/Transforms/Passes.h"  // from @llvm-project
+#include "mlir/include/mlir/Pass/PassManager.h"   // from @llvm-project
+#include "mlir/include/mlir/Pass/PassOptions.h"   // from @llvm-project
+#include "mlir/include/mlir/Transforms/Passes.h"  // from @llvm-project
 
 namespace mlir::heir {
 
@@ -727,6 +743,100 @@ BackendPipelineBuilder toLattigoPipelineBuilder() {
     // Lower Linalg to loops
     pm.addNestedPass<func::FuncOp>(createConvertLinalgToLoopsPass());
   };
+}
+
+CheddarBackendPipelineBuilder toCheddarPipelineBuilder() {
+  return [](OpPassManager& pm, const CheddarBackendOptions& options) {
+    bool useCyclops = options.runtime == CheddarRuntime::Cyclops;
+    pm.addPass(ckks::createCKKSToLWE());
+
+    lwe::AddDebugPortOptions debugOptions{
+        .entryFunction = options.entryFunction,
+        .insertDebugAfterEveryOp = options.debug,
+    };
+    pm.addPass(lwe::createAddDebugPort(debugOptions));
+
+    lwe::LWEToCheddarOptions loweringOptions;
+    loweringOptions.enableMinKs = !useCyclops;
+    loweringOptions.useCyclopsRuntime = useCyclops;
+    pm.addPass(lwe::createLWEToCheddar(loweringOptions));
+    // Run generic externalization after target lowering so packed constants
+    // materialized by kernel-to-Cheddar conversions are included as well.
+    if (!extConstOutputDir.empty()) {
+      ExternalizeConstantsOptions extConstOptions;
+      extConstOptions.outputDir = extConstOutputDir;
+      extConstOptions.runtimeLoadDir = extConstRuntimeLoadDir;
+      extConstOptions.thresholdElements = extConstThreshold;
+      pm.addPass(createExternalizeConstants(extConstOptions));
+    }
+    pm.addPass(preprocessing::createPreprocessingToCheddar());
+    pm.addPass(preprocessing::createUseDynamicResourceDir());
+    pm.addPass(createCanonicalizerPass());
+    pm.addPass(createCSEPass());
+
+    // Debug calls deliberately observe every intermediate and therefore break
+    // the single-use adjacency required by the fusion patterns.
+    if (!options.debug) pm.addPass(cheddar::createCheddarFuseOps());
+
+    cheddar::CheddarConfigureCryptoContextOptions configureOptions;
+    configureOptions.entryFunction = options.entryFunction;
+    configureOptions.logMessageRatio = options.logMessageRatio;
+    configureOptions.prepareRotationKeysAtUseLevels = useCyclops;
+    configureOptions.useCyclopsRuntime = useCyclops;
+    pm.addPass(cheddar::createCheddarConfigureCryptoContext(configureOptions));
+    if (useCyclops) {
+      // Resolve the key requirements the pass above recorded into the concrete
+      // key list the emitter bakes into the client. Needs the planner library.
+      pm.addPass(cheddar::createCheddarPlanEvaluationKeys());
+    }
+    cheddar::CheddarBuildEntryInterfaceOptions facadeOptions;
+    facadeOptions.entryFunction = options.entryFunction;
+    pm.addPass(cheddar::createCheddarBuildEntryInterface(facadeOptions));
+
+    pm.addPass(createRemoveUnusedPureCall());
+    pm.addPass(createCSEPass());
+    pm.addPass(createCanonicalizerPass());
+    pm.addPass(createSymbolDCEPass());
+  };
+}
+
+void cheddarToEmitCPipelineBuilder(OpPassManager& pm) {
+  pm.addPass(createLowerAffinePass());
+  pm.addNestedPass<func::FuncOp>(createConvertElementwiseToLinalgPass());
+  pm.addPass(createLinalgFoldUnitExtentDimsPass());
+  pm.addPass(createCanonicalizerPass());
+  pm.addPass(createCSEPass());
+  cheddar::buildCheddarBufferizationPipeline(pm);
+  pm.addNestedPass<func::FuncOp>(createConvertLinalgToLoopsPass());
+  pm.addPass(createInlinerPass());
+  pm.addPass(memref::createFoldMemRefAliasOpsPass());
+  pm.addPass(createCSEPass());
+  pm.addPass(createCanonicalizerPass());
+
+  pm.addPass(bufferization::createOwnershipBasedBufferDeallocationPass());
+  pm.addPass(createCanonicalizerPass());
+  pm.addPass(bufferization::createBufferDeallocationSimplificationPass());
+  pm.addPass(bufferization::createLowerDeallocationsPass());
+
+  // MathToEmitC lowers the math ops that have a <cmath> function. Expand
+  // the ones without one into ops that do: rsqrt into divf and sqrt, clampf
+  // into min/max (lowered by arith-expand below), fpowi into multiplications
+  // or pow, and ctlz into integer arithmetic.
+  math::MathExpandOpsPassOptions mathExpandOptions;
+  mathExpandOptions.opMnemonics = {"rsqrt", "clampf", "fpowi", "ctlz"};
+  pm.addPass(math::createMathExpandOpsPass(mathExpandOptions));
+
+  arith::ArithExpandOpsPassOptions arithExpandOptions;
+  arithExpandOptions.includeMinMaxF = true;
+  arithExpandOptions.includeMinMaxI = true;
+  pm.addPass(arith::createArithExpandOpsPass(arithExpandOptions));
+
+  ConvertToEmitCOptions emitCOptions;
+  emitCOptions.filterDialects = {"cheddar", "arith", "math", "scf"};
+  emitCOptions.lowerToCpp = true;
+  pm.addPass(createConvertToEmitC(emitCOptions));
+  pm.addPass(createCheddarEmitCBoundary());
+  pm.addPass(createReconcileUnrealizedCastsPass());
 }
 
 void linalgPreprocessingBuilder(OpPassManager& manager) {

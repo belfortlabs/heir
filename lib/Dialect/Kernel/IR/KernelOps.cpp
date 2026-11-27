@@ -115,9 +115,18 @@ int EvalChebyshevOp::getLevelsToDrop() {
 
   int baseDepth = 0;
   uint32_t degree = coefficients.size() - 1;
+  if (backend == BackendName::Cheddar) {
+    while (degree > 0 &&
+           std::abs(cast<FloatAttr>(coefficients[degree]).getValueAsDouble()) <
+               1e-9)
+      --degree;
+  }
   switch (backend) {
     case BackendName::Lattigo:
       baseDepth = lattigoChebyshevDepth(degree);
+      break;
+    case BackendName::Cheddar:
+      baseDepth = std::bit_width(static_cast<uint64_t>(degree));
       break;
     case BackendName::OpenFHE:
       if (degree == 0) {
