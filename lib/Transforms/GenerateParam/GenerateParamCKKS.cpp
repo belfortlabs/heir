@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -53,6 +54,19 @@ bool containsBootstrap(Operation* op) {
   });
   return result.wasInterrupted();
 }
+
+// scale-snu/cheddar's BootContext uses one explicit chain containing both the
+// compute levels and the bootstrap circuit: CoeffToSlot, eight EvalMod levels,
+// and SlotToCoeff. The bootstrap returns to the original compute maximum, so
+// these levels extend the generated chain without changing HEIR's level model.
+constexpr int kCheddarBootNumCts = 4;
+constexpr int kCheddarBootNumStc = 2;
+constexpr int kCheddarBootEvalModLevels = 8;
+constexpr int kCheddarBootArithmeticLevels =
+    kCheddarBootNumCts + kCheddarBootEvalModLevels;
+constexpr int kCheddarBootModBits = 50;
+constexpr int kCheddarBootOverhead =
+    kCheddarBootNumCts + kCheddarBootNumStc + kCheddarBootEvalModLevels;
 }  // namespace
 
 struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
@@ -259,7 +273,12 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
     int64_t requestedSlotCount = minSlotCount;
 
     // for lattigo, defaults to extended encryption technique
-    if (moduleIsLattigo(getOperation())) {
+    bool cheddarTarget = moduleIsCheddar(getOperation());
+    bool hasBootstrap = containsBootstrap(getOperation());
+    // Lattigo and scale-snu/cheddar use the extended-encryption CKKS
+    // parameter path, and their bootstrap configurations require
+    // LogN >= 14.
+    if (moduleIsLattigo(getOperation()) || cheddarTarget) {
       encryptionTechniqueExtended = true;
       LDBG() << "For lattigo, fixing extended encryption technique";
 
@@ -276,14 +295,28 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
       }
     }
 
+    int computeMaxLevel = maxLevel.value_or(0);
+    bool cheddarBootstrap = cheddarTarget && hasBootstrap;
+    int generatedMaxLevel =
+        computeMaxLevel + (cheddarBootstrap ? kCheddarBootOverhead : 0);
+
     auto schemeParam = ckks::SchemeParam::getConcreteSchemeParam(
-        firstModBits, scalingModBits, maxLevel.value_or(0), minSlotCount,
-        usePublicKey, encryptionTechniqueExtended, reducedError);
+        firstModBits, scalingModBits, generatedMaxLevel, minSlotCount,
+        usePublicKey, encryptionTechniqueExtended, reducedError,
+        cheddarBootstrap ? kCheddarBootArithmeticLevels : 0,
+        cheddarBootstrap ? std::max<int>(scalingModBits, kCheddarBootModBits)
+                         : 0);
 
     LDBG() << "Scheme Param:\n" << schemeParam;
 
     auto* context = &getContext();
     OpBuilder builder(context);
+    if (cheddarBootstrap) {
+      getOperation()->setAttr("cheddar.boot.num_cts",
+                              builder.getI64IntegerAttr(kCheddarBootNumCts));
+      getOperation()->setAttr("cheddar.boot.num_stc",
+                              builder.getI64IntegerAttr(kCheddarBootNumStc));
+    }
     getOperation()->setAttr(kRequestedSlotCountAttrName,
                             builder.getI64IntegerAttr(requestedSlotCount));
     getOperation()->setAttr(

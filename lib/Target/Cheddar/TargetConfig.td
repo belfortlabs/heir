@@ -5,9 +5,9 @@ def Cheddar : CompilationTarget<"cheddar"> {
   // compute modulus chain, so a bootstrap consumes no compute levels.
   let bootstrapLevelsConsumed = 0;
 
-  // TODO(#3429): enable both kernels when cheddar backend gets them
-  let hasKernelLinearTransform = 0;
-  let hasKernelChebyshev = 0;
+  let hasKernelLinearTransform = 1;
+  let supportsSingleDiagonalPreparedLinearTransform = 0;
+  let hasKernelChebyshev = 1;
 
   // Cheddar rejects ciphertext-plaintext operations with different prime sets.
   let requiresMatchingCiphertextPlaintextLevels = 1;

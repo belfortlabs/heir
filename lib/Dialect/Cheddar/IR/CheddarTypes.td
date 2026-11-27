@@ -1,7 +1,7 @@
 #ifndef LIB_DIALECT_CHEDDAR_IR_CHEDDARTYPES_TD_
 #define LIB_DIALECT_CHEDDAR_IR_CHEDDARTYPES_TD_
 
-include "lib/Dialect/Cheddar/IR/CheddarDialect.td"
+include "CheddarDialect.td"
 
 include "lib/Dialect/HEIRInterfaces.td"
 include "mlir/IR/BuiltinTypeInterfaces.td"
@@ -27,6 +27,16 @@ class Cheddar_Type<string name, string typeMnemonic, list<Trait> traits = []>
 
 // Context types
 
+def Cheddar_ClientContext : Cheddar_Type<"ClientContext", "client_context"> {
+  let description = [{Cyclops CPU context for encoding and client operations.}];
+  let asmName = "client_ctx";
+}
+
+def Cheddar_DebugHandler : Cheddar_Type<"DebugHandler", "debug_handler"> {
+  let description = [{Borrowed callback for ciphertext checkpoints.}];
+  let asmName = "debug_handler";
+}
+
 def Cheddar_Context : Cheddar_Type<"Context", "context"> {
   let description = [{
     This type represents a CHEDDAR Context, the main server-side computation
@@ -50,6 +60,8 @@ def Cheddar_BootContext : Cheddar_Type<"BootContext", "boot_context"> {
 // latter derives from the former in CHEDDAR). `cheddar.boot` is the exception:
 // it requires a Cheddar_BootContext.
 def Cheddar_AnyContext : AnyTypeOf<[Cheddar_Context, Cheddar_BootContext]>;
+def Cheddar_AnyClientContext :
+    AnyTypeOf<[Cheddar_ClientContext, Cheddar_Context, Cheddar_BootContext]>;
 
 def Cheddar_Parameter : Cheddar_Type<"Parameter", "parameter"> {
   let description = [{
@@ -76,6 +88,14 @@ def Cheddar_UserInterface : Cheddar_Type<"UserInterface", "user_interface"> {
   let asmName = "ui";
 }
 
+def Cheddar_SecretSeed : Cheddar_Type<"SecretSeed", "secret_seed"> {
+  let description = [{
+    Borrowed optional seed a Cyclops UserInterface derives its secrets from;
+    when empty, the secrets are sampled.
+  }];
+  let asmName = "secret_seed";
+}
+
 // Data types
 
 def Cheddar_Ciphertext : Cheddar_Type<"Ciphertext", "ciphertext", [SecretTypeInterface]> {
@@ -99,6 +119,15 @@ def Cheddar_Constant : Cheddar_Type<"Constant", "constant"> {
     used for efficient ciphertext-scalar operations.
   }];
   let asmName = "const";
+}
+
+def Cheddar_LinearTransform :
+    Cheddar_Type<"LinearTransform", "linear_transform"> {
+  let description = [{
+    A reusable scale-snu CHEDDAR LinearTransform object. It owns the encoded
+    diagonal plaintexts and is prepared once before encrypted evaluation.
+  }];
+  let asmName = "lintrans";
 }
 
 // Key types
