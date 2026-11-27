@@ -17,7 +17,7 @@ for m in "$@"; do
   [ -f ~/e2e/$m/input.txt ] || bash $E/ref.sh $m > /dev/null
   lib=~/sky_workdir/bazel-bin/$P/${fn}_lib.go
   [ -f $lib ] || { echo "== $m: no generated Go code"; continue; }
-  python3 $E/gentest.py corpus_e2e_$tag $fn ~/e2e/$m/input.txt ~/e2e/$m/expected.txt $lib > $pkg/${fn}_test.go
+  python3 $E/gentest.py corpus_e2e_$tag $fn ~/e2e/$m/input.txt ~/e2e/$m/expected.txt $lib $([ "${PRE:-1}" = 0 ] && echo nosplit) > $pkg/${fn}_test.go
 done
 TAG=$tag bash $E/mkpkg.sh $N "$OPTS" "$@" > /dev/null
 for m in "$@"; do
