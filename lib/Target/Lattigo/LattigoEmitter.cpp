@@ -2748,6 +2748,10 @@ FailureOr<std::string> LattigoEmitter::convertType(Type type) {
           [&](auto ty) { return std::string("*bootstrapping.Evaluator"); })
       .Case<CKKSParameterType>(
           [&](auto ty) { return std::string("ckks.Parameters"); })
+      .Case<CKKSPolynomialEvaluatorType>([&](auto ty) {
+        imports.insert(std::string(kCkksCircuitPolynomialImport));
+        return std::string("*polynomial.Evaluator");
+      })
       .Case<CKKSBootstrappingParameterType>(
           [&](auto ty) { return std::string("bootstrapping.Parameters"); })
       .Case<CKKSLinearTransformationType>([&](auto ty) {
