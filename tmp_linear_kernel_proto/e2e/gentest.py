@@ -35,6 +35,14 @@ clear_types = re.findall(r'\w+ (\[\](?:float32|float64|int64|int32))', sig)
 secret_idx = re.search(r'func ' + go + r'__encrypt__arg(\d+)\(', libsrc).group(
     1
 )
+# Some models take a tensor of encrypted zeros from the client.
+zeros = re.search(r'func ' + go + r'__encrypt__zeros\(', libsrc) is not None
+zeros_decl = (
+    f'ctZeros := {go}__encrypt__zeros(evaluator, params, ecd, enc)'
+    if zeros
+    else ''
+)
+zeros_arg = ', ctZeros' if zeros else ''
 n_pre = 0
 if not nosplit:
   utilsrc = open(lib.replace('_lib.go', '_utils.go')).read()
@@ -74,14 +82,14 @@ utils_import = (
 )
 if nosplit:
   evaluate = f"""start = time.Now()
-    resultCt := {go}({bt_arg}evaluator, params, ecd, {eval_args}ct0)"""
+    resultCt := {go}({bt_arg}evaluator, params, ecd, {eval_args}ct0{zeros_arg})"""
 else:
   evaluate = f"""start = time.Now()
     linearTransforms, weightPlains := {fn}_utils.{go}__preprocessing(params, ecd{pre_args})
     t.Logf("E2E preprocessing %.3fs transforms=%d plaintexts=%d", time.Since(start).Seconds(), len(linearTransforms), len(weightPlains))
 
     start = time.Now()
-    resultCt := {go}__preprocessed({bt_arg}evaluator, params, ecd, {eval_args}ct0, linearTransforms, weightPlains)"""
+    resultCt := {go}__preprocessed({bt_arg}evaluator, params, ecd, {eval_args}ct0{zeros_arg}, linearTransforms, weightPlains)"""
 print(f"""package {fn}
 
 import (
@@ -105,6 +113,7 @@ func TestE2E(t *testing.T) {{
     start = time.Now()
     ct0 := {go}__encrypt__arg{secret_idx}(evaluator, params, ecd, enc, e2eInput)
     t.Logf("E2E encrypt %.3fs ciphertexts=%d", time.Since(start).Seconds(), len(ct0))
+    {zeros_decl}
 
     {evaluate}
     t.Logf("E2E eval %.3fs", time.Since(start).Seconds())
