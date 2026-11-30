@@ -237,6 +237,20 @@ LogicalResult LowerToKernelEvalChebyshev::matchAndRewrite(
       op.getPolynomialAttr());
   if (!attr) return failure();
 
+  // A polynomial of degree at most one is an affine map. The arithmetic
+  // lowering evaluates it with one plaintext multiplication and one addition,
+  // and backends such as CHEDDAR have no kernel for it. The threshold matches
+  // the one kernel.eval_chebyshev uses to compute its depth.
+  ArrayAttr coefficients = attr.getValue().getCoefficients();
+  size_t degree = coefficients.empty() ? 0 : coefficients.size() - 1;
+  while (degree > 0 &&
+         std::abs(cast<FloatAttr>(coefficients[degree]).getValueAsDouble()) <
+             1e-9)
+    --degree;
+  if (degree < 2)
+    return rewriter.notifyMatchFailure(
+        op, "polynomial of degree at most one is lowered to arithmetic");
+
   auto lowerAttr = op->getAttrOfType<FloatAttr>("domain_lower");
   auto upperAttr = op->getAttrOfType<FloatAttr>("domain_upper");
   if (!lowerAttr || !upperAttr) return failure();
@@ -269,8 +283,8 @@ LogicalResult LowerToKernelEvalChebyshev::matchAndRewrite(
     }
   }
 
-  rewriter.replaceOpWithNewOp<kernel::EvalChebyshevOp>(
-      op, op.getType(), xInput, attr.getValue().getCoefficients());
+  rewriter.replaceOpWithNewOp<kernel::EvalChebyshevOp>(op, op.getType(), xInput,
+                                                       coefficients);
   return success();
 }
 
