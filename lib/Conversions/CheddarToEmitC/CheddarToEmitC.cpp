@@ -1005,29 +1005,37 @@ static void emitLinearTransformPreamble(OpBuilder& builder, Location loc,
                      "StripedMatrix _lt_matrix(" + std::to_string(width) +
                          ", " + std::to_string(width) + ");",
                      ValueRange{});
-  for (int64_t row = 0; row < static_cast<int64_t>(diagonalIndices.size());
-       ++row) {
-    int32_t index = diagonalIndices.asArrayRef()[row];
-    int64_t sourceRow =
-        sourceRowIndices ? sourceRowIndices.asArrayRef()[row] : row;
-    if (isa<emitc::PointerType>(diagonals.getType())) {
-      int64_t offset = sourceRow * width;
-      VerbatimOp::create(builder, loc,
-                         "_lt_matrix[" + std::to_string(index) +
-                             "] = std::vector<Complex>({} + " +
-                             std::to_string(offset) + ", {} + " +
-                             std::to_string(offset + width) + ");",
-                         ValueRange{diagonals, diagonals});
-    } else {
-      VerbatimOp::create(builder, loc,
-                         "_lt_matrix[" + std::to_string(index) +
-                             "] = std::vector<Complex>(&{}[" +
-                             std::to_string(sourceRow) + "][0], &{}[" +
-                             std::to_string(sourceRow) + "][0] + " +
-                             std::to_string(width) + ");",
-                         ValueRange{diagonals, diagonals});
+  // One table-driven loop instead of one statement per diagonal: a transform
+  // can have thousands of diagonals, and a function with that many vector
+  // temporaries takes the C++ compiler very long to build.
+  size_t count = diagonalIndices.size();
+  auto table = [&](StringRef type, StringRef name, auto valueAt) {
+    std::string code = ("static const " + type + " " + name + "[] = {").str();
+    for (size_t row = 0; row < count; ++row) {
+      if (row) code += ", ";
+      code += std::to_string(valueAt(row));
     }
+    VerbatimOp::create(builder, loc, code + "};", ValueRange{});
+  };
+  table("int", "_lt_idx",
+        [&](size_t row) { return diagonalIndices.asArrayRef()[row]; });
+  std::string sourceRow = "_k";
+  if (sourceRowIndices) {
+    table("size_t", "_lt_src",
+          [&](size_t row) { return sourceRowIndices.asArrayRef()[row]; });
+    sourceRow = "_lt_src[_k]";
   }
+  std::string loop = "for (size_t _k = 0; _k < " + std::to_string(count) +
+                     "; ++_k) _lt_matrix[_lt_idx[_k]] = std::vector<Complex>(";
+  std::string widthStr = std::to_string(width);
+  if (isa<emitc::PointerType>(diagonals.getType())) {
+    loop += "{} + " + sourceRow + " * " + widthStr + ", {} + (" + sourceRow +
+            " + 1) * " + widthStr + ");";
+  } else {
+    loop += "&{}[" + sourceRow + "][0], &{}[" + sourceRow + "][0] + " +
+            widthStr + ");";
+  }
+  VerbatimOp::create(builder, loc, loop, ValueRange{diagonals, diagonals});
 }
 
 static std::string linearTransformPayloadRef(Type type) {

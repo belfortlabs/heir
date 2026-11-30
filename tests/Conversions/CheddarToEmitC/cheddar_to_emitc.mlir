@@ -308,8 +308,9 @@ func.func @eval_poly_level_key(%ctx: !context, %ct: tensor<!ciphertext>, %evk: !
 // payloads as one-element tensors. Both direct and prepared transforms must
 // therefore pass the array element, not the std::array itself.
 // CHECK: func.func @linear_transform
-// CHECK: emitc.verbatim "_lt_matrix[0] = std::vector<Complex>({} + 4, {} + 8);"
-// CHECK: emitc.verbatim "_lt_matrix[1] = std::vector<Complex>({} + 12, {} + 16);"
+// CHECK: emitc.verbatim "static const int _lt_idx[] = {0, 1};"
+// CHECK: emitc.verbatim "static const size_t _lt_src[] = {1, 3};"
+// CHECK: emitc.verbatim "for (size_t _k = 0; _k < 2; ++_k) _lt_matrix[_lt_idx[_k]] = std::vector<Complex>({} + _lt_src[_k] * 4, {} + (_lt_src[_k] + 1) * 4);"
 // CHECK: emitc.verbatim "LinearTransform<word> _lt(_lt_cp, _lt_matrix, 1, {}->param_.GetScale(1), 2, 1);"
 // CHECK: emitc.verbatim "_lt.Evaluate(_lt_cp, {}[0], {}[0], {});"
 func.func @linear_transform(
