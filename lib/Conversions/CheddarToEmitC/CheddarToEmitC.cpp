@@ -1693,6 +1693,31 @@ struct ConvertSubViewSubscript
   }
 };
 
+// memref.collapse_shape of a payload array with a single element to a rank-0
+// payload -> `base[0...]`.
+struct ConvertPayloadCollapseToElement
+    : public OpConversionPattern<mlir::memref::CollapseShapeOp> {
+  using OpConversionPattern::OpConversionPattern;
+  LogicalResult matchAndRewrite(
+      mlir::memref::CollapseShapeOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    Value base = adaptor.getSrc();
+    if (!isPayloadArray(base.getType())) return failure();
+    Type resultTy = getTypeConverter()->convertType(op.getResultType());
+    if (!isa_and_present<emitc::LValueType>(resultTy))
+      return rewriter.notifyMatchFailure(
+          op, "payload collapse must produce a single element");
+    auto sizeT = emitc::SizeTType::get(getContext());
+    SmallVector<Value> idx;
+    for (int64_t i = 0; i < op.getSrcType().getRank(); ++i)
+      idx.push_back(
+          emitc::LiteralOp::create(rewriter, op.getLoc(), sizeT, "0"));
+    rewriter.replaceOp(op, emitc::SubscriptOp::create(rewriter, op.getLoc(),
+                                                      resultTy, base, idx));
+    return success();
+  }
+};
+
 // memref.cast between layouts of the same payload buffer is a no-op in C++.
 struct ConvertPayloadCast : public OpConversionPattern<mlir::memref::CastOp> {
   using OpConversionPattern::OpConversionPattern;
@@ -1932,14 +1957,16 @@ struct CheddarToEmitCDialectInterface : public ConvertToEmitCPatternInterface {
     // Stock MemRefToEmitC patterns at default benefit; ours below win at 2.
     mlir::populateMemRefToEmitCConversionPatterns(patterns, typeConverter);
 
-    patterns.add<
-        ConvertAllocLocal, EraseDealloc, ConvertLoadPointer, ConvertLoadArray,
-        ConvertStoreArray, ConvertMemRefCopyPrimitive, ConvertSubViewSubscript,
-        ConvertSubViewToPointer, ConvertPayloadCast, ConvertGlobalDropAlign,
-        ConvertGetGlobalPointer, ConvertLoadResource,
-        ConvertReshapePointer<mlir::memref::CollapseShapeOp>,
-        ConvertReshapePointer<mlir::memref::ExpandShapeOp>>(typeConverter, ctx,
-                                                            /*benefit=*/2);
+    patterns.add<ConvertAllocLocal, EraseDealloc, ConvertLoadPointer,
+                 ConvertLoadArray, ConvertStoreArray,
+                 ConvertMemRefCopyPrimitive, ConvertSubViewSubscript,
+                 ConvertSubViewToPointer, ConvertPayloadCollapseToElement,
+                 ConvertPayloadCast, ConvertGlobalDropAlign,
+                 ConvertGetGlobalPointer, ConvertLoadResource,
+                 ConvertReshapePointer<mlir::memref::CollapseShapeOp>,
+                 ConvertReshapePointer<mlir::memref::ExpandShapeOp>>(
+        typeConverter, ctx,
+        /*benefit=*/2);
     patterns.add<ConvertPayloadCopy>(typeConverter, ctx, /*benefit=*/3);
     patterns.add<MoveCopyFromDeadLocal>(typeConverter, ctx, /*benefit=*/4);
 
