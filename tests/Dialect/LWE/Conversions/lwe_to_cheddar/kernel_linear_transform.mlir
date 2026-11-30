@@ -112,4 +112,17 @@ module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN =
     %0 = kernel.linear_transform %ct, %diagonals {diagonal_indices = array<i64: 0, 1, 3>} : !ct_in, tensor<3x4096xf64> -> !ct_out
     return %0 : !ct_out
   }
+
+  // The baby steps here are {1, 2} and the giant steps {0, 3}. Both progressions
+  // are complete, but the minimum-key-switch path derives each baby step from
+  // the unrotated input, which this transform does not use.
+  // CHECK: func.func @linear_transform_no_zero_baby_step
+  // CHECK: cheddar.linear_transform
+  // CHECK-NOT: min_ks = true
+  // CHECK: return
+  func.func @linear_transform_no_zero_baby_step(%ct: !ct_in) -> !ct_out {
+    %diagonals = arith.constant dense<1.0> : tensor<2x8xf64>
+    %0 = kernel.linear_transform %ct, %diagonals <diagonal_indices = [1, 5]> : !ct_in, tensor<2x8xf64> -> !ct_out
+    return %0 : !ct_out
+  }
 }
