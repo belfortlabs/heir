@@ -810,6 +810,9 @@ void cheddarToEmitCPipelineBuilder(OpPassManager& pm) {
   pm.addNestedPass<func::FuncOp>(createConvertLinalgToLoopsPass());
   pm.addPass(createInlinerPass());
   pm.addPass(memref::createFoldMemRefAliasOpsPass());
+  // Folding a load or store through a reshape leaves affine index ops behind.
+  pm.addNestedPass<func::FuncOp>(affine::createAffineExpandIndexOpsPass());
+  pm.addPass(createLowerAffinePass());
   pm.addPass(createCSEPass());
   pm.addPass(createCanonicalizerPass());
 
