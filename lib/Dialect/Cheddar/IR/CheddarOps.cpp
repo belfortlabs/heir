@@ -44,7 +44,11 @@ struct LinearTransformRotationPlan {
       }
       return nonZeroCount > 0 && stride > 0 && nonZeroCount * stride == maximum;
     };
-    return bs > 1 && gs > 1 && isCompleteProgression(babySteps, babyStride) &&
+    // The runtime builds each baby step by rotating the previous one, starting
+    // from the unrotated input, so the baby steps must include zero. The giant
+    // steps need not: every giant-step accumulator is rotated by the stride.
+    return bs > 1 && gs > 1 && babySteps.contains(0) &&
+           isCompleteProgression(babySteps, babyStride) &&
            isCompleteProgression(giantSteps, giantStride);
   }
 };
