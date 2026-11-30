@@ -81,6 +81,9 @@ cc_binary(
         "${fn}_lib.cc",
         "${fn}_main.cc",
     ],
+    # The generated code is glue around library calls; full optimization of
+    # its very large functions takes clang tens of minutes.
+    copts = ["${GEN_COPT:--O0}"],
     linkstatic = False,
     deps = [
         "//include/heir/runtime:CheddarRuntime",
