@@ -423,6 +423,7 @@ int main(int argc, char** argv) {
       "cheddar-bufferize",
       "Bufferize cheddar programs into out-params with One-Shot Bufferize",
       cheddar::buildCheddarBufferizationPipeline);
+  registerPass(cheddar::createDeallocateAtLastUsePass);
   registerCheddarEmitCBoundaryPasses();
   cheddar::registerCheddarBuildEntryInterfacePasses();
   cheddar::registerCheddarConfigureCryptoContextPasses();
