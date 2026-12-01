@@ -819,6 +819,7 @@ void cheddarToEmitCPipelineBuilder(OpPassManager& pm) {
   pm.addPass(bufferization::createOwnershipBasedBufferDeallocationPass());
   pm.addPass(createCanonicalizerPass());
   pm.addPass(bufferization::createBufferDeallocationSimplificationPass());
+  pm.addPass(cheddar::createDeallocateAtLastUsePass());
   pm.addPass(bufferization::createLowerDeallocationsPass());
 
   // MathToEmitC lowers the math ops that have a <cmath> function. Expand

@@ -2,15 +2,19 @@
 
 #include <memory>
 
+#include "llvm/include/llvm/ADT/DenseSet.h"        // from @llvm-project
 #include "llvm/include/llvm/ADT/SCCIterator.h"     // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"     // from @llvm-project
 #include "mlir/include/mlir/Analysis/CallGraph.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Bufferization/IR/Bufferization.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Bufferization/Transforms/Passes.h"  // from @llvm-project
-#include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
+#include "mlir/include/mlir/Dialect/MemRef/IR/MemRef.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/MemRef/Transforms/Passes.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinOps.h"             // from @llvm-project
+#include "mlir/include/mlir/IR/Matchers.h"               // from @llvm-project
 #include "mlir/include/mlir/Pass/Pass.h"                 // from @llvm-project
 #include "mlir/include/mlir/Pass/PassManager.h"          // from @llvm-project
 #include "mlir/include/mlir/Transforms/Passes.h"         // from @llvm-project
@@ -89,7 +93,95 @@ struct PromoteBufferResults
   }
 };
 
+// Returns false if the buffer can outlive its last use in `block`, in which
+// case the deallocation must stay where it is. Otherwise sets `last` to the
+// last operation of `block` that uses the buffer or a value that refers to it.
+bool findLastUse(Value buffer, Operation* deallocation, Block* block,
+                 Operation*& last) {
+  SmallVector<Value> worklist = {buffer};
+  llvm::DenseSet<Value> aliases = {buffer};
+  auto addAlias = [&](Value value) {
+    if (aliases.insert(value).second) worklist.push_back(value);
+  };
+  while (!worklist.empty()) {
+    Value alias = worklist.pop_back_val();
+    for (OpOperand& use : alias.getUses()) {
+      Operation* user = use.getOwner();
+      if (user == deallocation) continue;
+      // A terminator hands the buffer to another block or to the caller, and a
+      // store keeps a reference to it in another buffer.
+      if (user->hasTrait<OpTrait::IsTerminator>()) return false;
+      if (auto store = dyn_cast<memref::StoreOp>(user);
+          store && store.getValueToStore() == alias)
+        return false;
+      // Views and casts of the buffer refer to its storage. So does an element
+      // that is not a plain number, such as a ciphertext loaded from it.
+      for (Value result : user->getResults()) {
+        Type type = result.getType();
+        if (isa<BaseMemRefType>(type) ||
+            (isa<memref::LoadOp>(user) && !type.isIntOrIndexOrFloat()))
+          addAlias(result);
+      }
+      Operation* ancestor = user;
+      while (ancestor && ancestor->getBlock() != block)
+        ancestor = ancestor->getParentOp();
+      if (!ancestor) return false;
+      if (last->isBeforeInBlock(ancestor)) last = ancestor;
+    }
+  }
+  return true;
+}
+
+// Upstream's ownership-based deallocation releases a buffer at the end of the
+// block that allocates it. A lowered network is one long block, so every
+// intermediate ciphertext would stay on the device until evaluation returns.
+// Move each unconditional deallocation of a locally allocated buffer to just
+// after the last use of that buffer.
+struct DeallocateAtLastUse
+    : PassWrapper<DeallocateAtLastUse, OperationPass<ModuleOp>> {
+  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(DeallocateAtLastUse)
+
+  StringRef getArgument() const final {
+    return "cheddar-deallocate-at-last-use";
+  }
+
+  StringRef getDescription() const final {
+    return "Move unconditional deallocations to the last use of their buffer";
+  }
+
+  void runOnOperation() override {
+    SmallVector<bufferization::DeallocOp> deallocations;
+    getOperation().walk([&](bufferization::DeallocOp deallocation) {
+      deallocations.push_back(deallocation);
+    });
+    for (bufferization::DeallocOp deallocation : deallocations) {
+      if (deallocation.getMemrefs().size() != 1 ||
+          !deallocation.getRetained().empty())
+        continue;
+      Value condition = deallocation.getConditions().front();
+      if (!matchPattern(condition, m_One())) continue;
+      Value buffer = deallocation.getMemrefs().front();
+      Block* block = deallocation->getBlock();
+      auto allocation = buffer.getDefiningOp<memref::AllocOp>();
+      if (!allocation || allocation->getBlock() != block) continue;
+
+      Operation* last = allocation;
+      if (!findLastUse(buffer, deallocation, block, last)) continue;
+      Operation* conditionOp = condition.getDefiningOp();
+      if (conditionOp->getBlock() == block &&
+          last->isBeforeInBlock(conditionOp))
+        last = conditionOp;
+      if (last->getNextNode() != deallocation.getOperation())
+        deallocation->moveAfter(last);
+    }
+  }
+};
+
 }  // namespace
+
+std::unique_ptr<Pass> createDeallocateAtLastUsePass() {
+  return std::make_unique<DeallocateAtLastUse>();
+}
 
 void buildCheddarBufferizationPipeline(OpPassManager& pm) {
   pm.addPass(std::make_unique<SeparateEmptyDestinations>());

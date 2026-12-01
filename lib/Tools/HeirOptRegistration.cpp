@@ -448,6 +448,7 @@ void registerAllHEIRPasses() {
   cheddar::registerCheddarConfigureCryptoContextPasses();
   cheddar::registerCheddarFuseOpsPasses();
   cheddar::registerCheddarPlanEvaluationKeysPasses();
+  registerPass(cheddar::createDeallocateAtLastUsePass);
   lwe::registerLWEToCheddarPasses();
   kernel::registerKernelPasses();
   lattigo::registerLattigoPasses();
