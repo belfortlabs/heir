@@ -24,8 +24,9 @@ enum KernelName : int {
   // (transpose of MatvecDiagonal).
   VecmatDiagonal,
 
-  // LHS matrix is secret, RHS is a plaintext matrix. This expands the matmul
-  // into a single matvec using the diagonal matrix vector kernel.
+  // Ciphertext-plaintext matmul of any shape: the plaintext operand expands
+  // into a Kronecker product with an identity, and the matmul becomes a single
+  // Halevi-Shoup matvec on the flattened secret operand.
   MatmulDiagonal,
 
   // Ciphertext-ciphertext matmul using the bicyclic packing method.
