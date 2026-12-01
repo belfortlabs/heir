@@ -166,12 +166,28 @@ struct AnnotateMgmt : impl::AnnotateMgmtBase<AnnotateMgmt> {
           effectiveBaseLevel, op.getMinimumBootstrapEndLevel() - maxLevel +
                                   bootstrapLevelsConsumed);
     });
-    // A pinned top cannot move up to make room for such a kernel.
+    // An op can need more levels in its input than it drops, for example a
+    // max pool whose league compares at a higher level than its output. The
+    // chain is only as long as the net depth, so the input of such an op,
+    // at level maxLevel - consumed + base, can be too low.
+    getOperation()->walk([&](ReducesLevelOpInterface op) {
+      int requiredInputLevels = op.getRequiredInputLevels();
+      if (requiredInputLevels <= op.getLevelsToDrop()) return;
+      for (OpOperand* operand : op.getOperandsToReduce(&solver)) {
+        const auto* lattice = solver.lookupState<LevelLattice>(operand->get());
+        if (!lattice || !lattice->getValue().isInt()) continue;
+        int consumed = lattice->getValue().getInt();
+        effectiveBaseLevel = std::max<int>(
+            effectiveBaseLevel, requiredInputLevels - (maxLevel - consumed));
+      }
+    });
+    // A pinned top cannot move up to make room for such an op.
     if (module && effectiveBaseLevel > base &&
         module->hasAttr(MgmtDialect::kTopLevelAttrName)) {
-      module.emitError() << "a kernel that bootstraps internally needs the top "
-                            "level raised by "
-                         << effectiveBaseLevel - base << ", but "
+      module.emitError() << "an op needs the top level raised by "
+                         << effectiveBaseLevel - base
+                         << " for its bootstrap end level or its input "
+                            "level, but "
                          << MgmtDialect::kTopLevelAttrName << " pins it";
       signalPassFailure();
       return;
