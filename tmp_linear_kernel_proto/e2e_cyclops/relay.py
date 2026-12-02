@@ -86,6 +86,20 @@ for side, peer in (('client', 'server'), ('server', 'client')):
   )
   thread.start()
   threads.append(thread)
+# When one side exits, the other can block forever on a full or silent pipe.
+# Stop it once its peer is gone and the relays have had time to drain.
+import time
+
+while any(thread.is_alive() for thread in threads):
+  exited = [
+      side for side, process in processes.items() if process.poll() is not None
+  ]
+  if exited and any(processes[side].returncode for side in exited):
+    time.sleep(2)
+    for process in processes.values():
+      if process.poll() is None:
+        process.terminate()
+  time.sleep(0.2)
 for thread in threads:
   thread.join()
 codes = {side: process.wait() for side, process in processes.items()}
