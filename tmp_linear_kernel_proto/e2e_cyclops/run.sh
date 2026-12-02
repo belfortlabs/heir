@@ -1,14 +1,14 @@
 #!/bin/bash
 # usage: run.sh Model; lowers a corpus model for the Cyclops runtime, builds
 # medusa's client and server runners against it and checks the decrypted result.
-# CUDA_ARCH names the GPU architecture (e.g. 120) when the build runs in a job
+# CYC_OUT is the output root (default ~/cyc). CUDA_ARCH names the GPU architecture (e.g. 120) when the build runs in a job
 # that cannot see the GPU. Needs setup.sh to have run, and medusa's runner sources in ~/medusa-runner/src
 # (cyclops_runner/ and cheddar_runner/cheddar_runner.h).
 m=$1
 E=~/sky_workdir/tmp_linear_kernel_proto/e2e_cyclops
 src=~/sky_workdir/tmp_linear_kernel_proto/corpus/michiel_$m.mlir
 fn=$(grep -o 'func.func @[A-Za-z0-9_]*' $src | head -1 | cut -d@ -f2)
-out=~/cyc/$m; rm -rf $out; mkdir -p $out/data
+out=${CYC_OUT:-$HOME/cyc}/$m; rm -rf $out; mkdir -p $out/data
 export PATH=$HOME/.local/bin:$PATH
 export LD_LIBRARY_PATH=$HOME/cyclops-planner-install:${LD_LIBRARY_PATH:-}
 cd ~/sky_workdir
