@@ -104,7 +104,7 @@ bool emitCompilationTargetRegistration(const llvm::RecordKeeper& records,
        << ", " << supportsSingleDiagonalPreparedLinearTransform << ", "
        << requiresMatchingCiphertextPlaintextLevels << ", "
        << canEmitAdjustScale << ", " << hasKernelMaxPool << ", "
-       << maxRingDegree << "});
+       << maxRingDegree << "});\n"
        << "}\n\n";
   }
   return false;

@@ -78,6 +78,28 @@ SmallVector<LinearTransformKeyShape> collectLinearTransformKeyShapes(
   return shapes;
 }
 
+// One distinct cheddar.max_pool, for Cyclops' MaxPool key planner.
+SmallVector<DictionaryAttr> collectMaxPoolKeyShapes(ModuleOp moduleOp) {
+  SmallVector<DictionaryAttr> shapes;
+  llvm::SmallDenseSet<Attribute> seen;
+  moduleOp->walk([&](MaxPoolOp op) {
+    Builder b(op.getContext());
+    auto shape = b.getDictionaryAttr({
+        b.getNamedAttr("num_slots", op.getNumSlotsAttr()),
+        b.getNamedAttr("input_length", op.getInputLengthAttr()),
+        b.getNamedAttr("window_size", op.getWindowSizeAttr()),
+        b.getNamedAttr("stride", op.getStrideAttr()),
+        b.getNamedAttr("dilation", op.getDilationAttr()),
+        b.getNamedAttr("ceil_mode", op.getCeilModeAttr()),
+        b.getNamedAttr("value_bound", op.getValueBoundAttr()),
+        b.getNamedAttr("level", op.getLevelAttr()),
+        b.getNamedAttr("level_consumption", op.getLevelConsumptionAttr()),
+    });
+    if (seen.insert(shape).second) shapes.push_back(shape);
+  });
+  return shapes;
+}
+
 // The levels the program relinearizes at, for the Cyclops client's key
 // request: the ops keyed by the evaluation-key map and the levels a polynomial
 // evaluation descends through.
@@ -104,28 +126,6 @@ SmallVector<int64_t> collectMultiplicationKeyLevels(ModuleOp moduleOp) {
   SmallVector<int64_t> sorted(levels.begin(), levels.end());
   llvm::sort(sorted);
   return sorted;
-}
-
-// One distinct cheddar.max_pool, for Cyclops' MaxPool key planner.
-SmallVector<DictionaryAttr> collectMaxPoolKeyShapes(ModuleOp moduleOp) {
-  SmallVector<DictionaryAttr> shapes;
-  llvm::SmallDenseSet<Attribute> seen;
-  moduleOp->walk([&](MaxPoolOp op) {
-    Builder b(op.getContext());
-    auto shape = b.getDictionaryAttr({
-        b.getNamedAttr("num_slots", op.getNumSlotsAttr()),
-        b.getNamedAttr("input_length", op.getInputLengthAttr()),
-        b.getNamedAttr("window_size", op.getWindowSizeAttr()),
-        b.getNamedAttr("stride", op.getStrideAttr()),
-        b.getNamedAttr("dilation", op.getDilationAttr()),
-        b.getNamedAttr("ceil_mode", op.getCeilModeAttr()),
-        b.getNamedAttr("value_bound", op.getValueBoundAttr()),
-        b.getNamedAttr("level", op.getLevelAttr()),
-        b.getNamedAttr("level_consumption", op.getLevelConsumptionAttr()),
-    });
-    if (seen.insert(shape).second) shapes.push_back(shape);
-  });
-  return shapes;
 }
 
 // Build setup and key-generation functions in destination-passing tensor form:

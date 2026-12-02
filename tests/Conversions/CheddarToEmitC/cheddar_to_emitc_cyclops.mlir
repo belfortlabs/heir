@@ -61,17 +61,6 @@ module attributes {cheddar.runtime = "cyclops"} {
     return %result : tensor<!ciphertext>
   }
 
-  // Cyclops' max encryption level is the top of the chain, where a
-  // bootstrap's ModRaise lands, even when fresh ciphertexts sit below it.
-  // CHECK: func.func @parameter
-  // CHECK: emitc.verbatim "static Parameter<word> cheddar_param(14, static_cast<double>(UINT64_C(1) << 45), 2, std::vector<std::pair<int, int>>{{[{][{]}}1, 0}, {2, 0}, {3, 0}}, std::vector<word>{1ULL, 2ULL, 3ULL}, std::vector<word>{4ULL, 5ULL});"
-  func.func @parameter() -> tensor<!context> {
-    %p = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5], defaultEncryptionLevel = 1>} : !cheddar.parameter
-    %dest = tensor.empty() : tensor<!context>
-    %context = cheddar.create_context %p, %dest : (!cheddar.parameter, tensor<!context>) -> tensor<!context>
-    return %context : tensor<!context>
-  }
-
   // One Cyclops MaxPool call on the boot context. The asserts fail fast if
   // Cyclops disagrees with HEIR's level model, and the module is marked so
   // that the entry interface includes extension/max/MaxPool.h (checked
@@ -99,5 +88,16 @@ module attributes {cheddar.runtime = "cyclops"} {
     %dest = tensor.empty() : tensor<1x!ciphertext>
     %result = cheddar.max_pool %ctx, %ct, %evk, %dest {num_slots = 8192 : i64, input_length = 4736 : i64, window_size = 2 : i64, stride = 2 : i64, dilation = 1 : i64, ceil_mode = false, level = 9 : i64, levelConsumption = 4 : i64, value_bound = 0.5 : f64} : (!cheddar.boot_context, tensor<1x!ciphertext>, !evk_map, tensor<1x!ciphertext>) -> tensor<1x!ciphertext>
     return %result : tensor<1x!ciphertext>
+  }
+
+  // Cyclops' max encryption level is the top of the chain, where a
+  // bootstrap's ModRaise lands, even when fresh ciphertexts sit below it.
+  // CHECK: func.func @parameter
+  // CHECK: emitc.verbatim "static Parameter<word> cheddar_param(14, static_cast<double>(UINT64_C(1) << 45), 2, std::vector<std::pair<int, int>>{{[{][{]}}1, 0}, {2, 0}, {3, 0}}, std::vector<word>{1ULL, 2ULL, 3ULL}, std::vector<word>{4ULL, 5ULL});"
+  func.func @parameter() -> tensor<!context> {
+    %p = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5], defaultEncryptionLevel = 1>} : !cheddar.parameter
+    %dest = tensor.empty() : tensor<!context>
+    %context = cheddar.create_context %p, %dest : (!cheddar.parameter, tensor<!context>) -> tensor<!context>
+    return %context : tensor<!context>
   }
 }

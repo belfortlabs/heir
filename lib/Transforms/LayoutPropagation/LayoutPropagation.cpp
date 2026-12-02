@@ -1269,22 +1269,6 @@ LogicalResult LayoutPropagation::visitOperation(Conv1DNcwFcwOp op) {
                                    resultLayoutAttr);
 }
 
-// The layout of a 2-D conv result pixel-shuffled by `gap`, as the list of
-// layouts to compose: the row-major result, then the shuffle.
-static ArrayAttr get2dConvGappedLayouts(MLIRContext* ctx,
-                                        RankedTensorType resultType,
-                                        int64_t gap, int64_t minSlotCount) {
-  SmallVector<int64_t> gaps = {gap, gap};
-  IntegerRelation rowMajor =
-      get2dConvResultRelation(resultType, gaps, /*padding=*/0, minSlotCount,
-                              /*interchangeRows=*/true);
-  IntegerRelation shuffle =
-      get2dConvRowInterchangeLayoutRelation(resultType, gaps, minSlotCount);
-  return ArrayAttr::get(ctx,
-                        {LayoutAttr::getFromIntegerRelation(ctx, rowMajor),
-                         LayoutAttr::getFromIntegerRelation(ctx, shuffle)});
-}
-
 // A max pool lowers to one Cyclops MaxPool call over the channels laid end to
 // end in one ciphertext. The windows tile each channel exactly, so no window
 // crosses into the next channel. The input may repeat after the data (the
@@ -1334,6 +1318,22 @@ LogicalResult LayoutPropagation::visitOperation(PoolingNcwMaxOp op) {
   setResultLayoutAttr(op,
                       makeUngappedKernelInfoAttr(ctx, outputType.getShape()));
   return success();
+}
+
+// The layout of a 2-D conv result pixel-shuffled by `gap`, as the list of
+// layouts to compose: the row-major result, then the shuffle.
+static ArrayAttr get2dConvGappedLayouts(MLIRContext* ctx,
+                                        RankedTensorType resultType,
+                                        int64_t gap, int64_t minSlotCount) {
+  SmallVector<int64_t> gaps = {gap, gap};
+  IntegerRelation rowMajor =
+      get2dConvResultRelation(resultType, gaps, /*padding=*/0, minSlotCount,
+                              /*interchangeRows=*/true);
+  IntegerRelation shuffle =
+      get2dConvRowInterchangeLayoutRelation(resultType, gaps, minSlotCount);
+  return ArrayAttr::get(ctx,
+                        {LayoutAttr::getFromIntegerRelation(ctx, rowMajor),
+                         LayoutAttr::getFromIntegerRelation(ctx, shuffle)});
 }
 
 LogicalResult LayoutPropagation::visitOperation(Conv2DNchwFchwOp op) {
