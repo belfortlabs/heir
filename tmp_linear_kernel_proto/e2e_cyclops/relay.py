@@ -102,7 +102,15 @@ while any(thread.is_alive() for thread in threads):
   time.sleep(0.2)
 for thread in threads:
   thread.join()
-codes = {side: process.wait() for side, process in processes.items()}
+# With both relays closed, a side that has not finished can only be blocked on
+# a pipe that nobody reads any more.
+codes = {}
+for side, process in processes.items():
+  try:
+    codes[side] = process.wait(timeout=10)
+  except subprocess.TimeoutExpired:
+    process.kill()
+    codes[side] = process.wait()
 if any(codes.values()) or any(len(s) != 1 for s in summaries.values()):
   print(f'E2E runner exit codes {codes}')
   sys.exit(2)
