@@ -1428,11 +1428,47 @@ struct UndilateConv2DNchwFchw
   }
 };
 
+// Returns true if each window of an NCW max pool reads at least one element of
+// the pad source. The pad must be static, and must not pad the batch or the
+// channel dimension: a padded batch or channel holds only padding.
+static bool everyPoolWindowReadsSource(linalg::PoolingNcwMaxOp poolOp,
+                                       tensor::PadOp padOp) {
+  ArrayRef<int64_t> low = padOp.getStaticLow();
+  ArrayRef<int64_t> high = padOp.getStaticHigh();
+  for (int64_t dim : {0, 1})
+    if (low[dim] != 0 || high[dim] != 0) return false;
+
+  auto windowType = dyn_cast<RankedTensorType>(poolOp.getInputs()[1].getType());
+  auto outputType =
+      dyn_cast<RankedTensorType>(poolOp.getOutputs()[0].getType());
+  if (!windowType || !windowType.hasStaticShape() || !outputType ||
+      !outputType.hasStaticShape())
+    return false;
+  int64_t window = windowType.getDimSize(0);
+  int64_t outputLength = outputType.getDimSize(2);
+  int64_t stride = poolOp.getStrides().getValues<int64_t>()[0];
+  int64_t dilation = poolOp.getDilations().getValues<int64_t>()[0];
+  int64_t sourceBegin = low[2];
+  int64_t sourceEnd = sourceBegin + padOp.getSourceType().getDimSize(2);
+
+  for (int64_t o = 0; o < outputLength; ++o) {
+    bool readsSource = false;
+    for (int64_t j = 0; j < window && !readsSource; ++j) {
+      int64_t position = o * stride + j * dilation;
+      readsSource = position >= sourceBegin && position < sourceEnd;
+    }
+    if (!readsSource) return false;
+  }
+  return true;
+}
+
 // Replaces the -inf padding of a max pool by the lower bound of its domain.
 //
 // torch-mlir lowers a ceil-mode (or padded) max pool to a pool over a
-// tensor.pad whose padding value is -inf. Every window holds at least one real
-// element, and no real element is less than `domain_lower`, so padding with
+// tensor.pad whose padding value is -inf. PyTorch makes sure that each window
+// holds at least one real element; the pattern checks it, because a window of
+// only padding has the maximum -inf, which no finite padding gives. No real
+// element is less than `domain_lower`, so padding with
 // `domain_lower` gives the same maxima. An FHE max pool cannot compare against
 // -inf, and Cyclops' MaxPool accepts only values in [-value_bound,
 // value_bound], which `domain_lower` satisfies.
@@ -1463,6 +1499,9 @@ struct ReplaceMaxPoolNegativeInfinityPad
     if (!paddedType.hasStaticShape() || !sourceType.hasStaticShape() ||
         !padOp.getLow().empty() || !padOp.getHigh().empty())
       return rewriter.notifyMatchFailure(poolOp, "padding is not static");
+    if (!everyPoolWindowReadsSource(poolOp, padOp))
+      return rewriter.notifyMatchFailure(
+          poolOp, "a window reads only padding, so its maximum is -inf");
 
     Location loc = padOp.getLoc();
     auto elementType = cast<FloatType>(paddedType.getElementType());

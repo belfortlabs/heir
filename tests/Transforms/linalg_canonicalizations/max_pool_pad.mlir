@@ -140,6 +140,76 @@ func.func @ceil_mode_finite_init(%arg0: tensor<1x4x7xf32>) -> tensor<1x4x4xf32> 
 
 // -----
 
+// A -inf pad stays when a window reads only padding: the maximum of that
+// window is -inf, and a finite pad would change it. Here the first and the
+// last windows read only padding.
+
+// CHECK: func.func @all_padding_window
+// CHECK: %[[negInf:.*]] = arith.constant 0xFF800000 : f32
+// CHECK: tensor.pad
+// CHECK: tensor.yield %[[negInf]]
+// CHECK-NOT: arith.addf
+func.func @all_padding_window(%arg0: tensor<1x1x2xf32>) -> tensor<1x1x3xf32> {
+  %neg_inf = arith.constant 0xFF800000 : f32
+  %padded = tensor.pad %arg0 low[0, 0, 2] high[0, 0, 2] {
+  ^bb0(%i: index, %j: index, %k: index):
+    tensor.yield %neg_inf : f32
+  } : tensor<1x1x2xf32> to tensor<1x1x6xf32>
+  %0 = tensor.empty() : tensor<1x1x3xf32>
+  %1 = linalg.fill ins(%neg_inf : f32) outs(%0 : tensor<1x1x3xf32>) -> tensor<1x1x3xf32>
+  %window = tensor.empty() : tensor<2xf32>
+  %2 = linalg.pooling_ncw_max {dilations = dense<1> : vector<1xi64>, domain_lower = -2.0 : f64, domain_upper = 6.0 : f64, strides = dense<2> : vector<1xi64>} ins(%padded, %window : tensor<1x1x6xf32>, tensor<2xf32>) outs(%1 : tensor<1x1x3xf32>) -> tensor<1x1x3xf32>
+  return %2 : tensor<1x1x3xf32>
+}
+
+// -----
+
+// A dilated window can step over the source: with a dilation of 3, the window
+// of the first output reads positions 0 and 3, which are both padding.
+
+// CHECK: func.func @dilated_all_padding_window
+// CHECK: %[[negInf:.*]] = arith.constant 0xFF800000 : f32
+// CHECK: tensor.pad
+// CHECK: tensor.yield %[[negInf]]
+// CHECK-NOT: arith.addf
+func.func @dilated_all_padding_window(%arg0: tensor<1x1x2xf32>) -> tensor<1x1x2xf32> {
+  %neg_inf = arith.constant 0xFF800000 : f32
+  %padded = tensor.pad %arg0 low[0, 0, 1] high[0, 0, 2] {
+  ^bb0(%i: index, %j: index, %k: index):
+    tensor.yield %neg_inf : f32
+  } : tensor<1x1x2xf32> to tensor<1x1x5xf32>
+  %0 = tensor.empty() : tensor<1x1x2xf32>
+  %1 = linalg.fill ins(%neg_inf : f32) outs(%0 : tensor<1x1x2xf32>) -> tensor<1x1x2xf32>
+  %window = tensor.empty() : tensor<2xf32>
+  %2 = linalg.pooling_ncw_max {dilations = dense<3> : vector<1xi64>, domain_lower = -2.0 : f64, domain_upper = 6.0 : f64, strides = dense<1> : vector<1xi64>} ins(%padded, %window : tensor<1x1x5xf32>, tensor<2xf32>) outs(%1 : tensor<1x1x2xf32>) -> tensor<1x1x2xf32>
+  return %2 : tensor<1x1x2xf32>
+}
+
+// -----
+
+// A -inf pad on the channel dimension stays: the padded channel holds only
+// padding.
+
+// CHECK: func.func @channel_padding
+// CHECK: %[[negInf:.*]] = arith.constant 0xFF800000 : f32
+// CHECK: tensor.pad
+// CHECK: tensor.yield %[[negInf]]
+// CHECK-NOT: arith.addf
+func.func @channel_padding(%arg0: tensor<1x1x4xf32>) -> tensor<1x2x2xf32> {
+  %neg_inf = arith.constant 0xFF800000 : f32
+  %padded = tensor.pad %arg0 low[0, 0, 0] high[0, 1, 0] {
+  ^bb0(%i: index, %j: index, %k: index):
+    tensor.yield %neg_inf : f32
+  } : tensor<1x1x4xf32> to tensor<1x2x4xf32>
+  %0 = tensor.empty() : tensor<1x2x2xf32>
+  %1 = linalg.fill ins(%neg_inf : f32) outs(%0 : tensor<1x2x2xf32>) -> tensor<1x2x2xf32>
+  %window = tensor.empty() : tensor<2xf32>
+  %2 = linalg.pooling_ncw_max {dilations = dense<1> : vector<1xi64>, domain_lower = -2.0 : f64, domain_upper = 6.0 : f64, strides = dense<2> : vector<1xi64>} ins(%padded, %window : tensor<1x2x4xf32>, tensor<2xf32>) outs(%1 : tensor<1x2x2xf32>) -> tensor<1x2x2xf32>
+  return %2 : tensor<1x2x2xf32>
+}
+
+// -----
+
 // A floor-mode pool over 75 elements with k = 2 reads only 74 of them, so the
 // last one is sliced off.
 
