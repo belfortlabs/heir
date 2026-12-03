@@ -46,6 +46,7 @@
 #include "mlir/include/mlir/Support/LLVM.h"              // from @llvm-project
 #include "mlir/include/mlir/Support/LogicalResult.h"     // from @llvm-project
 #include "mlir/include/mlir/Transforms/DialectConversion.h"  // from @llvm-project
+#include "mlir/include/mlir/Transforms/GreedyPatternRewriteDriver.h"  // from @llvm-project
 
 #define DEBUG_TYPE "lwe-to-cheddar"
 
@@ -1011,6 +1012,26 @@ struct ConvertPayloadSplat : public OpConversionPattern<tensor::SplatOp> {
   }
 };
 
+// Reading one element back out of a splatted payload yields the payload that
+// was splatted. Forward it, so that a payload that is only replicated to match
+// the shape of its consumer is not copied: Cheddar payloads are move-only.
+struct ForwardSplattedPayload
+    : public OpRewritePattern<tensor::ExtractSliceOp> {
+  using OpRewritePattern::OpRewritePattern;
+  LogicalResult matchAndRewrite(tensor::ExtractSliceOp op,
+                                PatternRewriter& rewriter) const override {
+    auto splat = op.getSource().getDefiningOp<tensor::SplatOp>();
+    if (!splat) return failure();
+    auto scalar = splat.getInput().getDefiningOp<tensor::ExtractOp>();
+    if (!scalar || scalar.getTensor().getType() != op.getType() ||
+        op.getType().getRank() != 0 ||
+        !isCheddarPayload(op.getType().getElementType()))
+      return failure();
+    rewriter.replaceOp(op, scalar.getTensor());
+    return success();
+  }
+};
+
 //===----------------------------------------------------------------------===//
 // Context-argument threading (mirrors LWEToLattigo)
 //===----------------------------------------------------------------------===//
@@ -1464,6 +1485,15 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
                                       config))) {
       return signalPassFailure();
     }
+
+    RewritePatternSet cleanup(context);
+    cleanup.add<ForwardSplattedPayload>(context);
+    // The greedy driver also erases the splat once nothing reads it.
+    GreedyRewriteConfig cleanupConfig;
+    cleanupConfig.enableFolding(false);
+    cleanupConfig.setRegionSimplificationLevel(
+        GreedySimplifyRegionLevel::Disabled);
+    (void)applyPatternsGreedily(module, std::move(cleanup), cleanupConfig);
 
     // Name every support argument, including ones a function already carried
     // before conversion, so later stages read the role off the argument.
