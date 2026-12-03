@@ -9,6 +9,12 @@ E=~/sky_workdir/tmp_linear_kernel_proto/e2e_cyclops
 src=~/sky_workdir/tmp_linear_kernel_proto/corpus/michiel_$m.mlir
 fn=$(grep -o 'func.func @[A-Za-z0-9_]*' $src | head -1 | cut -d@ -f2)
 out=${CYC_OUT:-$HOME/cyc}/$m; rm -rf $out; mkdir -p $out/data
+# The entry interface takes encrypted inputs only: cleartext entry arguments
+# (exported batch-norm statistics) become constants, as in medusa's export.
+if [ -s ~/e2e/$m/args.txt ]; then
+  python3 $E/bind_args.py $src ~/e2e/$m/args.txt > $out/bound.mlir || exit 1
+  src=$out/bound.mlir
+fi
 export PATH=$HOME/.local/bin:$PATH
 export LD_LIBRARY_PATH=$HOME/cyclops-planner-install:${LD_LIBRARY_PATH:-}
 cd ~/sky_workdir
