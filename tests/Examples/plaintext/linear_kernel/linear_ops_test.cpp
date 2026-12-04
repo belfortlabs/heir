@@ -38,6 +38,10 @@ void _mlir_ciface_sum_pool__decrypt__result0(Tensor<4>* res, Ct* arg);
 void _mlir_ciface_conv_grouped(Ct* res, Ct* x, Tensor<5>* w);
 void _mlir_ciface_conv_grouped__encrypt__arg0(Ct* res, Tensor<4>* arg);
 void _mlir_ciface_conv_grouped__decrypt__result0(Tensor<4>* res, Ct* arg);
+
+void _mlir_ciface_dot_bias(Ct* res, Ct* x, Tensor<1>* w, Tensor<1>* bias);
+void _mlir_ciface_dot_bias__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_dot_bias__decrypt__result0(Tensor<2>* res, Ct* arg);
 }
 
 namespace {
@@ -245,6 +249,25 @@ TEST(LinearKernelTest, ConvGrouped) {
   _mlir_ciface_conv_grouped__encrypt__arg0(&enc, &xRef);
   _mlir_ciface_conv_grouped(&res, &enc, &wRef);
   _mlir_ciface_conv_grouped__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelTest, DotBias) {
+  std::mt19937 rng(10);
+  std::vector<float> x = randomValues(rng, 16);
+  std::vector<float> w = randomValues(rng, 16);
+  std::vector<float> bias = randomValues(rng, 1);
+  std::vector<float> expected(1, bias[0]);
+  for (int64_t j = 0; j < 16; ++j) expected[0] += w[j] * x[j];
+
+  Tensor<2> xRef = view<2>(x, {1, 16});
+  Tensor<1> wRef = view<1>(w, {16});
+  Tensor<1> biasRef = view<1>(bias, {1});
+  Ct enc, res;
+  Tensor<2> out;
+  _mlir_ciface_dot_bias__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_dot_bias(&res, &enc, &wRef, &biasRef);
+  _mlir_ciface_dot_bias__decrypt__result0(&out, &res);
   expectNear(out, expected);
 }
 
