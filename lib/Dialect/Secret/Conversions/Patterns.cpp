@@ -457,6 +457,7 @@ FailureOr<Operation*> ConvertExtractSlice::matchAndRewriteInner(
 // of `ciphertextTy`.
 static FailureOr<Value> trivialEncryptCleartext(
     Operation* op, mgmt::InitOp initOp, lwe::LWECiphertextType ciphertextTy,
+    polynomial::RingAttr plaintextRing,
     ContextAwareConversionPatternRewriter& rewriter) {
   mgmt::MgmtAttr mgmtAttr = mgmt::findMgmtAttrAssociatedWith(initOp);
   if (!mgmtAttr) {
@@ -475,13 +476,14 @@ static FailureOr<Value> trivialEncryptCleartext(
   llvm::raw_string_ostream errStream(errMsg);
   ImplicitLocOpBuilder b(op->getLoc(), rewriter);
   FailureOr<Value> encoded = encodeCleartextAsPlaintext(
-      b, initOp.getInput(), ciphertextTy, mgmtAttr, errStream);
+      b, initOp.getInput(), ciphertextTy, plaintextRing, mgmtAttr, errStream);
   if (failed(encoded)) return op->emitError() << errMsg;
 
   Type encodedTy = encoded.value().getType();
   auto plaintextTy =
       cast<lwe::LWEPlaintextType>(getElementTypeOrSelf(encodedTy));
-  if (plaintextTy.getPlaintextSpace() != ciphertextTy.getPlaintextSpace()) {
+  if (plaintextTy.getPlaintextSpace().getEncoding() !=
+      ciphertextTy.getEncoding()) {
     return op->emitError()
            << "cleartext operand has scale " << mgmtAttr.getScale()
            << ", which is not the scale of the ciphertexts it is combined "
@@ -545,8 +547,9 @@ FailureOr<Operation*> ConvertInsertSlice::matchAndRewriteInner(
     } else {
       // A cleartext tensor that a ciphertext is inserted into: its rows become
       // ciphertexts.
-      FailureOr<Value> encrypted =
-          trivialEncryptCleartext(op, initOp, ciphertextTy, rewriter);
+      FailureOr<Value> encrypted = trivialEncryptCleartext(
+          op, initOp, ciphertextTy,
+          rlweTypeConverter.getPlaintextRing(op.getContext()), rewriter);
       if (failed(encrypted)) return failure();
       dest = *encrypted;
     }
@@ -555,8 +558,9 @@ FailureOr<Operation*> ConvertInsertSlice::matchAndRewriteInner(
   // of zeros that a linear transform writes no value to. The tensor's
   // elements all are ciphertexts, so the row is trivially encrypted.
   if (auto initOp = dyn_cast_or_null<mgmt::InitOp>(scalar.getDefiningOp())) {
-    FailureOr<Value> encrypted =
-        trivialEncryptCleartext(op, initOp, ciphertextTy, rewriter);
+    FailureOr<Value> encrypted = trivialEncryptCleartext(
+        op, initOp, ciphertextTy,
+        rlweTypeConverter.getPlaintextRing(op.getContext()), rewriter);
     if (failed(encrypted)) return failure();
     scalar = *encrypted;
   }
@@ -613,7 +617,7 @@ bool hasSecretOperandsOrResults(Operation* op) {
 
 void addSecretToSchemeDefaultConversionTargetsAndPatterns(
     RewritePatternSet& patterns, ConversionTarget& target,
-    ContextAwareTypeConverter& typeConverter) {
+    RlweTypeConverterBase& typeConverter) {
   target.addLegalDialect<lwe::LWEDialect, arith::ArithDialect,
                          tensor::TensorDialect>();
   target.addIllegalDialect<secret::SecretDialect>();
