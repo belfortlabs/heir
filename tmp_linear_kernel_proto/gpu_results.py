@@ -140,7 +140,8 @@ print(
 
 print('\n## Cyclops with transform diagonals encoded on the device\n')
 print(
-    'Cyclops patched with e2e_cyclops/cyclops_device_encode.py, so that the '
+    'Cyclops with the commit "Encode linear transform diagonals on the device" '
+    '(measured with that function applied to revision 68bd672), so that the '
     'diagonals of a linear transform are encoded by its device encoder. All '
     'runs are without split preprocessing. "before" is the best earlier '
     'Cyclops result of the model in any mode, named in the next column.\n'
