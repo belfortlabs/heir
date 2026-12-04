@@ -87,13 +87,20 @@ struct ConvertExtractSlice
 struct ConvertInsertSlice
     : public SecretGenericOpConversion<tensor::InsertSliceOp,
                                        tensor::InsertOp> {
-  using SecretGenericOpConversion<tensor::InsertSliceOp,
-                                  tensor::InsertOp>::SecretGenericOpConversion;
+  ConvertInsertSlice(const RlweTypeConverterBase& converter,
+                     mlir::MLIRContext* context)
+      : SecretGenericOpConversion<tensor::InsertSliceOp, tensor::InsertOp>(
+            converter, context),
+        rlweTypeConverter(converter) {}
 
   FailureOr<Operation*> matchAndRewriteInner(
       secret::GenericOp op, TypeRange outputTypes, ValueRange inputs,
       ArrayRef<NamedAttribute> attributes,
       ContextAwareConversionPatternRewriter& rewriter) const override;
+
+ private:
+  // Gives the plaintext ring a cleartext row is encoded in.
+  const RlweTypeConverterBase& rlweTypeConverter;
 };
 
 // An empty ciphertext-semantic tensor can be used as the initializer of a
@@ -132,7 +139,7 @@ class SecretToRlweTypeConverter : public RlweTypeConverterBase {
 // secret-to-scheme conversions.
 void addSecretToSchemeDefaultConversionTargetsAndPatterns(
     RewritePatternSet& patterns, ConversionTarget& target,
-    ContextAwareTypeConverter& typeConverter);
+    RlweTypeConverterBase& typeConverter);
 
 }  // namespace heir
 }  // namespace mlir
