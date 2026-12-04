@@ -515,6 +515,23 @@ LogicalResult addKeygenDefinition(OpBuilder& builder, Location loc,
                        "{}.storage->PrepareRotationKey(GetKeyRequest(), "
                        "{}->NativeSecretId());",
                        ValueRange{keyPair, function.getArgument(0)});
+  // A ring-switch key into each output ring, under that ring's secret derived
+  // from the same seed. Literal braces are doubled in a verbatim with
+  // operands.
+  if (auto rings = functions.setup->getAttrOfType<DenseI64ArrayAttr>(
+          cheddar::kOutputRingLogDegreesAttrName)) {
+    for (int64_t logDegree : rings.asArrayRef())
+      VerbatimOp::create(
+          builder, loc,
+          "{{ UserInterface<word> heir_output_ring("
+          "heir::cyclops::outputRingContext<ClientContext<word>>({}->param_, " +
+              std::to_string(logDegree) +
+              "), true, ::cyclops::prng::Backend::kShake128, false, "
+              "{}.storage->GetSecretSeed()); "
+              "{}.storage->PrepareRingSwitchKeys(heir_output_ring, "
+              "std::vector<int>{{0}); }",
+          ValueRange{function.getArgument(0), keyPair, keyPair});
+  }
   for (StringRef field : {"secret_key", "public_key"}) {
     if (split && field == "public_key") continue;
     Type aliasType =

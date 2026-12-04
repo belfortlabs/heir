@@ -825,13 +825,91 @@ struct ConvertDecode : public OpConversionPattern<cheddar::DecodeOp> {
             slots ? "{}.DecodeSlots({}, {});" : "{}.Decode({}, {});",
             ValueRange{adaptor.getEncoder(), vec, adaptor.getPlaintext()}),
         1);
+    // A cyclic decode repeats the output ring's fewer slots.
+    bool cyclic = op.getCyclic().value_or(false);
+    SmallVector<Value> copyOperands{dst, vec};
+    if (cyclic) copyOperands.push_back(vec);
     markDestination(
         VerbatimOp::create(rewriter, op.getLoc(),
                            "for (size_t _i = 0; _i < " + std::to_string(n) +
-                               "; ++_i) {}[_i] = {}.at(_i)" +
+                               "; ++_i) {}[_i] = {}.at(" +
+                               (cyclic ? "_i % {}.size()" : "_i") + ")" +
                                (slots ? "" : ".real()") + ";",
-                           ValueRange{dst, vec}),
+                           copyOperands),
         0);
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
+// The output ring's encoder, which the runtime derives from the context's
+// parameter set (Cyclops only).
+struct ConvertOutputRingEncoder
+    : public OpConversionPattern<cheddar::GetEncoderOp> {
+  ConvertOutputRingEncoder(const TypeConverter& tc, MLIRContext* ctx)
+      : OpConversionPattern(tc, ctx, /*benefit=*/2) {}
+  LogicalResult matchAndRewrite(
+      cheddar::GetEncoderOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    IntegerAttr logDegree = op.getRingLogDegreeAttr();
+    if (!logDegree)
+      return rewriter.notifyMatchFailure(op, "the scheme's own encoder");
+    ensureInclude(op, rewriter, "heir/runtime/CyclopsRuntime.h");
+    auto* ctx = rewriter.getContext();
+    rewriter.replaceOpWithNewOp<CallOpaqueOp>(
+        op, TypeRange{getTypeConverter()->convertType(op.getType())},
+        "heir::cyclops::outputRingEncoder<ClientContext<word>>",
+        adaptor.getOperands(),
+        rewriter.getArrayAttr({rewriter.getIndexAttr(0),
+                               emitc::OpaqueAttr::get(ctx, intLit(logDegree))}),
+        /*template_args=*/ArrayAttr{});
+    return success();
+  }
+};
+
+// cheddar.ring_switch: coset 0 of Cyclops' SplitToLowerRing, through the
+// runtime, which builds the output ring's context once.
+struct ConvertRingSwitch : public OpConversionPattern<cheddar::RingSwitchOp> {
+  using OpConversionPattern::OpConversionPattern;
+  LogicalResult matchAndRewrite(
+      cheddar::RingSwitchOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    ensureInclude(op, rewriter, "heir/runtime/CyclopsRuntime.h");
+    markDestination(
+        VerbatimOp::create(
+            rewriter, op.getLoc(),
+            "heir::cyclops::ringSwitch<Context<word>>(*{}, {}, {}, {}, " +
+                intLit(op.getRingLogDegreeAttr()) + ");",
+            ValueRange{adaptor.getCtx(), adaptor.getOutput(),
+                       adaptor.getInput(), adaptor.getEvkMap()}),
+        1);
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
+// cheddar.output_ring_decrypt: the output ring's client, rebuilt from the
+// secret seed without evaluation keys, decrypts. Literal braces are doubled
+// in a verbatim with operands.
+struct ConvertOutputRingDecrypt
+    : public OpConversionPattern<cheddar::OutputRingDecryptOp> {
+  using OpConversionPattern::OpConversionPattern;
+  LogicalResult matchAndRewrite(
+      cheddar::OutputRingDecryptOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    ensureInclude(op, rewriter, "heir/runtime/CyclopsRuntime.h");
+    markDestination(
+        VerbatimOp::create(
+            rewriter, op.getLoc(),
+            "{{ UserInterface<word> heir_output_ring("
+            "heir::cyclops::outputRingContext<ClientContext<word>>({}->param_,"
+            " " +
+                intLit(op.getRingLogDegreeAttr()) +
+                "), true, ::cyclops::prng::Backend::kShake128, false, "
+                "{}->GetSecretSeed()); heir_output_ring.Decrypt({}, {}); }",
+            ValueRange{adaptor.getCtx(), adaptor.getUi(), adaptor.getOutput(),
+                       adaptor.getCiphertext()}),
+        2);
     rewriter.eraseOp(op);
     return success();
   }
@@ -1950,7 +2028,8 @@ struct CheddarToEmitCDialectInterface : public ConvertToEmitCPatternInterface {
         ConvertHConj, ConvertHConjAdd, ConvertLinearTransform,
         ConvertPrepareLinearTransform, ConvertApplyPreparedLinearTransform,
         ConvertEvalPoly, ConvertPrepareLinearTransformKeys, ConvertGetEvkMap,
-        ConvertCreateUserInterface>(typeConverter, ctx);
+        ConvertCreateUserInterface, ConvertOutputRingEncoder, ConvertRingSwitch,
+        ConvertOutputRingDecrypt>(typeConverter, ctx);
     patterns.add<ConvertMapKeyedRelinearize<cheddar::RelinearizeOp>>(
         typeConverter, ctx, "Relinearize");
     patterns.add<ConvertMapKeyedRelinearize<cheddar::RelinearizeRescaleOp>>(

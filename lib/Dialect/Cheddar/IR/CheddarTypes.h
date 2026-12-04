@@ -49,6 +49,11 @@ constexpr ::llvm::StringLiteral kBootstrapSlotsAttrName =
 constexpr ::llvm::StringLiteral kLinearTransformKeysAttrName =
     "cheddar.linear_transform_keys";
 
+// The log2 degrees of the output rings cheddar.ring_switch moves results to;
+// the Cyclops client prepares a ring-switch key into each.
+constexpr ::llvm::StringLiteral kOutputRingLogDegreesAttrName =
+    "cheddar.output_ring_log_degrees";
+
 // What cheddar-plan-evaluation-keys leaves in place of the attributes above:
 // the resolved key list, as flat (family, rot_idx, level, key_mode,
 // required_num_aux) tuples.

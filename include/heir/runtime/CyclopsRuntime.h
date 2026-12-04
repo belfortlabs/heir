@@ -8,6 +8,9 @@
 #include <cstdint>
 #include <functional>
 #include <istream>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <ostream>
 #include <span>
 #include <stdexcept>
@@ -127,6 +130,76 @@ EvaluationKeys<Word> readKeys(const Parameter<Word>& parameter,
       result.insert_or_assign(index, std::move(value));
   }
   return result;
+}
+
+// The output ring of degree 2^logDegree that ckks.ring_switch moves results
+// to: the upper ring's primes and level-0 layout, with only level 0 and the
+// default dense secret and modulus budget of its degree.
+template <typename Word>
+Parameter<Word> makeOutputRingParameter(const Parameter<Word>& upper,
+                                        int logDegree) {
+  std::vector<std::pair<int, int>> levels(upper.level_config_.begin(),
+                                          upper.level_config_.begin() + 1);
+  Parameter<Word> ring(logDegree, upper.base_scale_, /*max_encryption_level=*/0,
+                       std::move(levels), upper.main_primes_, upper.aux_primes_,
+                       upper.ter_primes_, upper.additional_base_, upper.alpha_);
+  ring.SetLevelSpecificKS(upper.IsLevelSpecificKS());
+  ring.SetMaxKeySwitchAux(upper.GetMaxKeySwitchAux());
+  return ring;
+}
+
+// The context of the output ring of degree 2^logDegree below `upper`, built
+// once per parameter set and degree. `ContextT` is the context class to build
+// (Context<word> on the server, ClientContext<word> on the client). The rings
+// are never destroyed: a device context must not outlive the runtime that
+// static destruction may already have torn down.
+template <typename ContextT, typename Word>
+const std::shared_ptr<ContextT>& outputRingContext(const Parameter<Word>& upper,
+                                                   int logDegree) {
+  using Key = std::tuple<int, int, std::vector<Word>, std::vector<Word>,
+                         std::vector<Word>>;
+  struct Ring {
+    std::unique_ptr<Parameter<Word>> parameter;
+    std::shared_ptr<ContextT> context;
+  };
+  static auto* mutex = new std::mutex;
+  static auto* rings = new std::map<Key, Ring>;
+  std::lock_guard lock(*mutex);
+  Key key{logDegree, upper.log_degree_, upper.main_primes_, upper.aux_primes_,
+          upper.ter_primes_};
+  auto it = rings->find(key);
+  if (it == rings->end()) {
+    Ring ring;
+    ring.parameter = std::make_unique<Parameter<Word>>(
+        makeOutputRingParameter(upper, logDegree));
+    ring.context = ContextT::Create(*ring.parameter);
+    it = rings->emplace(std::move(key), std::move(ring)).first;
+  }
+  return it->second.context;
+}
+
+// The encoder of that output ring.
+template <typename ContextT, typename UpperContext>
+decltype(auto) outputRingEncoder(const UpperContext* upper, int logDegree) {
+  return (outputRingContext<ContextT>(upper->param_, logDegree)->encoder_);
+}
+
+// Moves `input`, at level 0, to the output ring of degree 2^logDegree with
+// one key switch: coset 0 of SplitToLowerRing, whose slot j averages the
+// input's slots j + k * 2^(logDegree - 1).
+template <typename ContextT, typename Word>
+void ringSwitch(const ContextT& upper, Ciphertext<Word>& result,
+                const Ciphertext<Word>& input, const EvaluationKeys<Word>& keys,
+                int logDegree) {
+  const auto& lower = outputRingContext<ContextT>(upper.param_, logDegree);
+  int ratio = 1 << (upper.param_.log_degree_ - logDegree);
+  std::vector<Ciphertext<Word>> otherCosets(ratio - 1);
+  std::vector<Ciphertext<Word>*> cosets{&result};
+  for (auto& coset : otherCosets) cosets.push_back(&coset);
+  const Ciphertext<Word>* packed[] = {&input};
+  upper.SplitToLowerRing(std::span<Ciphertext<Word>* const>(cosets), *lower,
+                         std::span<const Ciphertext<Word>* const>(packed),
+                         keys);
 }
 
 // Encrypted intermediate values for debugging. The evaluator passes them to
