@@ -2,6 +2,10 @@
 
 usage: relay.py <output dir> <func name> <expected.txt>
 
+RUNNER_DEBUG=1 runs both runners in debug mode: the server sends each
+checkpoint of a debug build to the client, which logs the decrypted values to
+client_stderr.log. An empty expected.txt skips the comparison.
+
 The relay between the two processes follows medusa's src/cyclops.py: a message
 is one kind byte followed by length-prefixed chunks and a zero-length end, and
 each side finishes with a JSON summary message that is consumed here.
@@ -67,7 +71,12 @@ for side in ('client', 'server'):
   if side == 'client':
     env['CUDA_VISIBLE_DEVICES'] = ''
   processes[side] = subprocess.Popen(
-      [os.path.join(out, f'{fn}_{side}_run'), out, '1', '0'],
+      [
+          os.path.join(out, f'{fn}_{side}_run'),
+          out,
+          '1',
+          os.environ.get('RUNNER_DEBUG', '0'),
+      ],
       stdin=subprocess.PIPE,
       stdout=subprocess.PIPE,
       stderr=open(os.path.join(out, f'{side}_stderr.log'), 'wb'),
@@ -128,6 +137,14 @@ for key in (
   if f'{key}_ms' in result:
     print(f'E2E {key} {result[key + "_ms"] / 1000:.3f}s')
 expected = [float(x) for x in open(expected_path).read().split()]
+if not expected:
+  for key in ('debug_exchange_ms',):
+    print(f'E2E {key} {result.get(key)}')
+  print(
+      'E2E result (no reference) '
+      + ' '.join(f'{float(x):.4g}' for x in result['result'][:10])
+  )
+  sys.exit(0)
 got = [float(x) for x in result['result']][: len(expected)]
 if len(got) < len(expected):
   print(f'E2E result has {len(got)} values, expected {len(expected)}')
