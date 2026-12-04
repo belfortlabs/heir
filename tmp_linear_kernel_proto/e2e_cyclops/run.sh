@@ -46,12 +46,8 @@ ns=$(echo "$fn" | sed 's/[^A-Za-z0-9]/_/g')
 cache=~/cyc_build
 s=$(date +%s)
 for side in client server; do
-  # Cyclops 68bd672 does not compile with Clang 18 (an explicit default
-  # constructor in copy-list-initialization in EvalPoly.cpp), so the GPU
-  # runtime is built with GCC. SERVER_CXX and SERVER_CC override that.
   cxx=$(which clang++); cc=$(which clang); extra=""
   if [ $side = server ]; then
-    cxx=$(which ${SERVER_CXX:-g++}); cc=$(which ${SERVER_CC:-gcc})
     extra="-DMEDUSA_CYCLOPS_SERVER=ON -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCH:-native} -DCMAKE_CUDA_HOST_COMPILER=$cxx -DCUDAToolkit_ROOT=/usr/local/cuda -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc"
   fi
   cmake -S ~/medusa-runner/src/cyclops_runner -B $cache/$side -DCMAKE_BUILD_TYPE=Release \
