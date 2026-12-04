@@ -1906,6 +1906,8 @@ LogicalResult LayoutPropagation::visitOperation(MatmulOp op) {
   auto kernelAttr =
       secret::KernelAttr::get(ctx, KernelName::MatmulDiagonal, /*force=*/false);
   op->setAttr(secret::SecretDialect::kKernelAttrName, kernelAttr);
+  op->setAttr(kMatmulSecretOperandAttrName,
+              builder.getI64IntegerAttr(inputSecret ? 0 : 1));
 
   // The kernel adds the accumulator (init) to its output.
   return alignInitWithResultLayout(op, op.getOutputs()[0], outputLayoutAttr);

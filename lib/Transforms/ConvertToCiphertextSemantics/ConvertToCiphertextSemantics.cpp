@@ -3451,14 +3451,6 @@ struct ConvertLinalgMatmul : public ConversionBase<linalg::MatmulOp> {
     return kernelAttr && kernelAttr.getName() == KernelName::MatmulDiagonal;
   }
 
-  // Whether `value` is a packed cleartext: an assign_layout, possibly behind
-  // layout conversions.
-  static bool isCleartext(Value value) {
-    while (auto convertOp = value.getDefiningOp<tensor_ext::ConvertLayoutOp>())
-      value = convertOp.getValue();
-    return isa_and_present<tensor_ext::AssignLayoutOp>(value.getDefiningOp());
-  }
-
   // A ciphertext-plaintext matmul of any shape, as one Halevi-Shoup matvec on
   // the flattened secret operand. Layout propagation packed the plaintext
   // operand as the diagonals of its Kronecker expansion (see
@@ -3471,15 +3463,18 @@ struct ConvertLinalgMatmul : public ConversionBase<linalg::MatmulOp> {
                << "Converting linalg.matmul op with diagonal kernel: " << op
                << "\n");
 
-    bool lhsCleartext = isCleartext(op.getInputs()[0]);
-    bool rhsCleartext = isCleartext(op.getInputs()[1]);
-    if (lhsCleartext == rhsCleartext) {
+    // Layout propagation chose this kernel from the secretness analysis, and
+    // recorded which operand is secret.
+    auto secretIndexAttr =
+        op->getAttrOfType<IntegerAttr>(kMatmulSecretOperandAttrName);
+    if (!secretIndexAttr || secretIndexAttr.getInt() < 0 ||
+        secretIndexAttr.getInt() > 1) {
       return op.emitError()
-             << "the diagonal matmul kernel needs exactly one cleartext "
-                "operand";
+             << "the diagonal matmul kernel needs a "
+             << kMatmulSecretOperandAttrName << " attribute of 0 or 1";
     }
-    bool secretLhs = rhsCleartext;
-    int64_t secretIndex = secretLhs ? 0 : 1;
+    int64_t secretIndex = secretIndexAttr.getInt();
+    bool secretLhs = secretIndex == 0;
     int64_t plaintextIndex = 1 - secretIndex;
 
     auto vector =
@@ -3512,12 +3507,14 @@ struct ConvertLinalgMatmul : public ConversionBase<linalg::MatmulOp> {
     if (auto arrayAttr = dyn_cast_or_null<ArrayAttr>(resultLayout)) {
       resultLayout = LayoutAttr::composeLayouts(arrayAttr, op.getContext());
     }
+    if (!resultLayout) {
+      return op.emitError() << "missing layout for the matmul result";
+    }
 
     // Backends that evaluate a linear transform directly take the compact
     // form, as the matvec and convolution paths do.
     auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
-    if (resultLayout && succeeded(target) &&
-        target->has_kernel_linear_transform) {
+    if (succeeded(target) && target->has_kernel_linear_transform) {
       FailureOr<Value> compact = emitCompactLinearTransform(
           rewriter, op.getLoc(), vector, matrix, op.getInputs()[plaintextIndex],
           expandedShape, resultLayout, zeroDiagonals);
@@ -3535,11 +3532,11 @@ struct ConvertLinalgMatmul : public ConversionBase<linalg::MatmulOp> {
                              /*unroll=*/unrollKernels);
 
     rewriter.setInsertionPointAfter(op);
-    auto layoutAttr = cast<LayoutAttr>(op->getAttr(kLayoutAttrName));
-    Value finalOutput = materializeKernel(
-        rewriter, op.getLoc(), implementedKernel, vector.getType(), layoutAttr);
+    Value finalOutput =
+        materializeKernel(rewriter, op.getLoc(), implementedKernel,
+                          vector.getType(), resultLayout);
     addBiasAndReplace(rewriter, op, finalOutput, adaptor.getOutputs()[0],
-                      layoutAttr);
+                      resultLayout);
     return success();
   }
 
