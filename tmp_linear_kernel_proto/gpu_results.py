@@ -1,7 +1,7 @@
 """Builds the GPU results table from the batch outputs on a GPU box.
 
 usage: gpu_results.py > GPU_RESULTS.md   (run on the box; reads ~/chd_r*.out
-and ~/cyc_c*.out, the outputs of e2e_cheddar/batch.sh and of batch.sh,
+~/cyc_c*.out and ~/cyc_d*.out, the outputs of e2e_cheddar/batch.sh and of batch.sh,
 retry_nosplit.sh and budget_batch.sh in e2e_cyclops)
 """
 
@@ -91,6 +91,7 @@ chd = parse(['chd_r%d.out' % i for i in (1, 2, 3, 4, 6, 9, 10, 13)])
 split = parse(['cyc_c1.out', 'cyc_c2.out', 'cyc_c4.out'])
 nosplit = parse(['cyc_c3.out', 'cyc_c5.out', 'cyc_c7.out'])
 budget = parse(['cyc_c6.out', 'cyc_c8.out'])
+device = parse(['cyc_d1.out', 'cyc_d2.out'])
 models = sorted(set(chd) | set(split) | set(nosplit))
 
 print('# GPU results, RTX PRO 6000 (97 GB)\n')
@@ -183,3 +184,47 @@ for m in sorted(budget):
       )
   )
 print('\nPassing under a budget: %d of %d.' % (passing, len(budget)))
+
+print('\n## Cyclops with transform diagonals encoded on the device\n')
+print(
+    'Cyclops patched with e2e_cyclops/cyclops_device_encode.py, so that the '
+    'diagonals of a linear transform are encoded by its device encoder. All '
+    'runs are without split preprocessing. "before" is the best earlier '
+    'Cyclops result of the model in any mode, named in the next column.\n'
+)
+print(
+    '| Model | result | eval | GPU | eval, host encode, no split '
+    '| eval, before | mode | GPU, before | max err / ref |'
+)
+print('|---|---|---|---|---|---|---|---|---|')
+passing = 0
+for m in sorted(device):
+  d, n = device[m], nosplit.get(m)
+  best, mode = None, '–'
+  for c, name in (
+      (split.get(m), 'split'),
+      (budget.get(m), 'budget'),
+      (n, 'no split'),
+  ):
+    if (
+        c
+        and c.get('rc') == 0
+        and (best is None or c['inference'] < best['inference'])
+    ):
+      best, mode = c, name
+  passing += status(d) == 'pass'
+  print(
+      '| %s | %s | %s | %s | %s | %s | %s | %s | %s |'
+      % (
+          m,
+          status(d),
+          cell(d, 'inference'),
+          cell(d, 'gpu'),
+          cell(n, 'inference'),
+          cell(best, 'inference'),
+          mode,
+          cell(best, 'gpu'),
+          cell(d, 'err'),
+      )
+  )
+print('\nPassing with device encoding: %d of %d.' % (passing, len(device)))
