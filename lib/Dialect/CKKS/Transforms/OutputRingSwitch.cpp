@@ -125,23 +125,11 @@ func::FuncOp findDecryptHelper(ModuleOp module, StringRef entryName,
   return found;
 }
 
-polynomial::RingAttr withDegree(polynomial::RingAttr ring, int64_t degree,
-                                MLIRContext* ctx) {
-  polynomial::IntPolynomial xnPlusOne =
-      polynomial::IntPolynomial::fromMonomials(
-          {polynomial::IntMonomial(1, degree), polynomial::IntMonomial(1, 0)})
-          .value();
-  return polynomial::RingAttr::get(
-      ring.getCoefficientType(),
-      polynomial::IntPolynomialAttr::get(ctx, xnPlusOne));
-}
-
 // Retypes the decrypt helper: its ciphertext becomes `switched`, and the
 // plaintexts and secret keys derived from it move to the same ring.
 void retypeDecryptHelper(func::FuncOp helper, lwe::LWECiphertextType switched,
                          int64_t fromDegree) {
   MLIRContext* ctx = helper.getContext();
-  int64_t toDegree = lwe::getRingDegree(switched);
   AttrTypeReplacer replacer;
   replacer.addReplacement(
       [&](lwe::LWECiphertextType type) -> std::optional<Type> {
@@ -163,8 +151,10 @@ void retypeDecryptHelper(func::FuncOp helper, lwe::LWECiphertextType switched,
         if (type.getRing().getPolynomialModulus().getPolynomial().getDegree() !=
             fromDegree)
           return std::nullopt;
+        // The key's ring is the ciphertext's: the smaller degree and only
+        // the level-0 prime.
         return lwe::LWESecretKeyType::get(
-            ctx, type.getKey(), withDegree(type.getRing(), toDegree, ctx));
+            ctx, type.getKey(), switched.getCiphertextSpace().getRing());
       });
   replacer.recursivelyReplaceElementsIn(helper, /*replaceAttrs=*/true,
                                         /*replaceLocs=*/false,
