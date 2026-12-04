@@ -13,7 +13,11 @@ def AddDebugPort : Pass<"lwe-add-debug-port"> {
   the same name in their code.
 
   If the option `insert-debug-after-every-op` is set to true, it will insert a `debug.validate`
-  op after every homomorphic operation.
+  op after every homomorphic operation. With `entry-function`, these go into the
+  function that has the `server.evaluate` interface role for that entry (after
+  `split-preprocessing`, the `__preprocessed` function the entry forwards to),
+  or into the entry itself when no function has that role. Without it, they go
+  into every function that takes a ciphertext, except the client helpers.
 
   Regardless of the `insert-debug-after-every-op` option, this pass will lower all
   `debug.validate` ops it encounters to function calls.

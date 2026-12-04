@@ -10,8 +10,8 @@
 // CHECK: const DebugSink*
 
 func.func @split(%input: tensor<4xf32> {secret.secret}) -> tensor<4xf32> {
-  debug.validate %input {name = "split/input/0"} : tensor<4xf32>
+  debug.validate %input <name = "split/input/0"> : tensor<4xf32>
   %result = arith.mulf %input, %input : tensor<4xf32>
-  debug.validate %result {name = "split/output/0"} : tensor<4xf32>
+  debug.validate %result <name = "split/output/0"> : tensor<4xf32>
   return %result : tensor<4xf32>
 }

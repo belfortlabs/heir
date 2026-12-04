@@ -901,6 +901,7 @@ void torchLinalgToCkksBuilder(OpPassManager& manager,
       options.plaintextExecutionResultFileName;
   suboptions.codegenStrategy = options.codegenStrategy;
   suboptions.parameterFile = options.parameterFile;
+  suboptions.debug = options.debug;
 
   mlirToRLWEPipelineBuilder(mlir::heir::RLWEScheme::ckksScheme)(manager,
                                                                 suboptions);
