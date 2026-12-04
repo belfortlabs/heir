@@ -1,6 +1,7 @@
 #include "lib/Dialect/LWE/Transforms/AddDebugPort.h"
 
 #include <cassert>
+#include <cstdint>
 #include <string>
 
 #include "lib/Dialect/Debug/IR/DebugOps.h"
@@ -124,10 +125,19 @@ func::FuncOp getOrCreateExternalDebugFunc(
 void insertValidationOps(func::FuncOp op,
                          const llvm::DenseSet<StringRef>& debugFuncNames) {
   int count = 0;
+  // The debug hooks decrypt with the keys of the function's input rings. A
+  // result moved to another ring (ckks.ring_switch) is under another key.
+  llvm::SmallDenseSet<int64_t> inputRingDegrees;
+  for (Type type : op.getArgumentTypes())
+    if (auto ctType = dyn_cast<LWECiphertextType>(getElementTypeOrSelf(type)))
+      inputRingDegrees.insert(getRingDegree(ctType));
   auto insertValidate = [&](Value value, OpBuilder& b) {
     Type valueType = value.getType();
     auto ctType = dyn_cast<LWECiphertextType>(getElementTypeOrSelf(valueType));
     if (!ctType) return;
+    if (!inputRingDegrees.empty() &&
+        !inputRingDegrees.contains(getRingDegree(ctType)))
+      return;
     // Skip non-canonical (dimension > 2) ciphertexts. The raw product of two
     // ciphertexts before relinearization carries an s^2 term that the
     // decrypt-based debug hook cannot decrypt .
