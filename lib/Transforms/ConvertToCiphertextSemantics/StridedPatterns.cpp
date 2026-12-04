@@ -542,6 +542,17 @@ struct ConvertStridedTensorOp : public StridedPattern {
       break;
     }
     if (!linear || !in) return failure();
+    // A padded view carries the layout of the tensor that was padded, and is
+    // only meaningful to an operation that folds the pad. If something that
+    // `resolveView` does not follow sits between the two, the layout no
+    // longer describes the tensor this operation reads.
+    if (ArrayRef<int64_t>(in->shape) !=
+        cast<RankedTensorType>(linear->source.getType()).getShape()) {
+      return op->emitOpError()
+             << "reads a tensor of type " << linear->source.getType()
+             << " whose layout is for another shape; a padded view must be "
+                "read directly by the operation that folds the pad";
+    }
 
     Operation* before = op->getPrevNode();
     rewriter.setInsertionPoint(op);
