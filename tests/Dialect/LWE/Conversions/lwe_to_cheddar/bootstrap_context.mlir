@@ -7,11 +7,11 @@
 #ring_f64 = #polynomial.ring<coefficientType = f64, polynomialModulus = <1 + x**65536>>
 !rns = !rns.rns<!mod_arith.int<36028797019488257 : i64>, !mod_arith.int<1099512938497 : i64>>
 #ring_rns = #polynomial.ring<coefficientType = !rns, polynomialModulus = <1 + x**65536>>
-#ct_space = #lwe.ciphertext_space<ring = #ring_rns, encryption_type = mix>
-!ct = !lwe.lwe_ciphertext<plaintext_space = <ring = #ring_f64, encoding = #enc>, ciphertext_space = #ct_space, key = #key, modulus_chain = #chain>
+#ct_space = #lwe.ciphertext_space<ring = #ring_rns, encryption_type = ckks>
+!ct = !lwe.lwe_ciphertext<encoding = #enc, ciphertext_space = #ct_space, key = #key, modulus_chain = #chain>
 
-#ct_space3 = #lwe.ciphertext_space<ring = #ring_rns, encryption_type = mix, size = 3>
-!ct3 = !lwe.lwe_ciphertext<plaintext_space = <ring = #ring_f64, encoding = #enc>, ciphertext_space = #ct_space3, key = #key, modulus_chain = #chain>
+#ct_space3 = #lwe.ciphertext_space<ring = #ring_rns, encryption_type = ckks, size = 3>
+!ct3 = !lwe.lwe_ciphertext<encoding = #enc, ciphertext_space = #ct_space3, key = #key, modulus_chain = #chain>
 
 module attributes {
   scheme.ckks,

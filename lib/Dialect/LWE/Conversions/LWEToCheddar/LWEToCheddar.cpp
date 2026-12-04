@@ -399,7 +399,7 @@ struct ConvertCKKSRotateOp : public OpConversionPattern<ckks::RotateOp> {
       dynamicShift = Value();
     }
     if (staticShift) {
-      int64_t ringDegree = inputType.getPlaintextSpace()
+      int64_t ringDegree = inputType.getCiphertextSpace()
                                .getRing()
                                .getPolynomialModulus()
                                .getPolynomial()
@@ -1340,7 +1340,7 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
           // modulus x^N + 1. SecretToCKKS currently uses that RLWE polynomial
           // for the plaintext-space type as well, so its degree is the ring
           // dimension, not the represented slot count.
-          int64_t ringDegree = ctType.getPlaintextSpace()
+          int64_t ringDegree = ctType.getCiphertextSpace()
                                    .getRing()
                                    .getPolynomialModulus()
                                    .getPolynomial()
