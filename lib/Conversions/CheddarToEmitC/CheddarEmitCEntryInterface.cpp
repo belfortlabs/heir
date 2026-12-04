@@ -472,7 +472,8 @@ void addKeyPairClass(OpBuilder& builder, Location loc, Type storageType,
 }
 
 LogicalResult addSetupDefinition(OpBuilder& builder, Location loc,
-                                 EntryFunctions& functions) {
+                                 ModuleOp module, EntryFunctions& functions,
+                                 bool buildOutputRings) {
   OpBuilder::InsertionGuard guard(builder);
   auto* ctx = builder.getContext();
   auto function = createEmitCFunction(
@@ -481,6 +482,23 @@ LogicalResult addSetupDefinition(OpBuilder& builder, Location loc,
   builder.setInsertionPointToStart(&function.getBody().front());
   Value context = createLocal(builder, loc, "std::shared_ptr<Context>");
   callInternal(builder, loc, functions.setup, context);
+  // The server builds the context of each output ring up front, so the first
+  // evaluation does not pay for it.
+  if (buildOutputRings)
+    if (auto rings =
+            module->getAttrOfType<DictionaryAttr>(kOutputRingsAttrName))
+      if (auto degrees = rings.getAs<DenseI64ArrayAttr>(functions.entryName)) {
+        SmallVector<int64_t> distinct;
+        for (int64_t degree : degrees.asArrayRef())
+          if (degree != 0 && !llvm::is_contained(distinct, degree))
+            distinct.push_back(degree);
+        for (int64_t degree : distinct)
+          VerbatimOp::create(
+              builder, loc,
+              "heir::cyclops::outputRingContext<Context>({}->param_, " +
+                  std::to_string(degree) + ");",
+              ValueRange{context});
+      }
   Value result = moveValue(builder, loc, context, "std::shared_ptr<Context>");
   ReturnOp::create(builder, loc, result);
   return success();
@@ -515,6 +533,22 @@ LogicalResult addKeygenDefinition(OpBuilder& builder, Location loc,
                        "{}.storage->PrepareRotationKey(GetKeyRequest(), "
                        "{}->NativeSecretId());",
                        ValueRange{keyPair, function.getArgument(0)});
+  // A ring-switch key into each output ring, under that ring's secret derived
+  // from the same seed. Literal braces are doubled in a verbatim with
+  // operands.
+  if (auto rings = functions.setup->getAttrOfType<DenseI64ArrayAttr>(
+          cheddar::kOutputRingLogDegreesAttrName)) {
+    for (int64_t logDegree : rings.asArrayRef())
+      VerbatimOp::create(
+          builder, loc,
+          "{}.storage->PrepareRingSwitchKeys("
+          "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, "
+          "*{}.storage, " +
+              std::to_string(logDegree) +
+              ", true, ::cyclops::prng::Backend::kShake128, false), "
+              "std::vector<int>{{0});",
+          ValueRange{keyPair, function.getArgument(0), keyPair});
+  }
   for (StringRef field : {"secret_key", "public_key"}) {
     if (split && field == "public_key") continue;
     Type aliasType =
@@ -1113,7 +1147,8 @@ LogicalResult buildInterface(ModuleOp module, EntryFunctions functions,
   emitVerbatim(builder, loc, "}  // namespace " + detailNamespace);
   emitVerbatim(builder, loc, "namespace " + namespaceName + " {");
 
-  if (failed(addSetupDefinition(builder, loc, functions))) return failure();
+  if (failed(addSetupDefinition(builder, loc, module, functions, server)))
+    return failure();
   if (split && client) addKeyRequestDefinition(builder, loc, functions);
   if (client && (failed(addKeygenDefinition(builder, loc, functions,
                                             keygenDestinations.front(),
