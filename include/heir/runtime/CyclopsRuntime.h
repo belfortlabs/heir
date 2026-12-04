@@ -59,45 +59,86 @@ void forEachLeaf(T&& value, Fn&& fn) {
   }
 }
 
+// Calls fn(index, leaf) for each leaf of each element of a tuple of outputs,
+// with the element's index: the index to pass to the generated
+// OutputParameter, which says which parameter serializes that output.
+template <typename Tuple, typename Fn>
+void forEachOutputLeaf(Tuple&& outputs, Fn&& fn) {
+  constexpr std::size_t size = std::tuple_size_v<std::remove_cvref_t<Tuple>>;
+  [&]<std::size_t... I>(std::index_sequence<I...>) {
+    (forEachLeaf(std::get<I>(outputs), [&](auto&& leaf) { fn(I, leaf); }), ...);
+  }(std::make_index_sequence<size>{});
+}
+
+template <typename Word, typename T>
+void writeLeaf(cereal::PortableBinaryOutputArchive& ar,
+               const Parameter<Word>& parameter, const T& value) {
+  if constexpr (std::is_same_v<T, Ciphertext<Word>>) {
+    ar(::cyclops::SendCiphertextCereal(parameter, value));
+  } else if constexpr (std::is_same_v<T, Plaintext<Word>>) {
+    ar(::cyclops::SendPlaintextCereal(parameter, value,
+                                      parameter.NPToLevel(value.GetNP())));
+  } else {
+    static_assert(std::is_arithmetic_v<T>, "unsupported input/output leaf");
+    ar(value);
+  }
+}
+
+template <typename Word, typename T>
+void readLeaf(cereal::PortableBinaryInputArchive& ar,
+              const Parameter<Word>& parameter, T& value) {
+  if constexpr (std::is_same_v<T, Ciphertext<Word>>) {
+    std::string bytes;
+    ar(bytes);
+    auto received = ::cyclops::ReceiveCiphertextCereal(parameter, bytes);
+    require(!received.boosted_deflation, "unsupported ciphertext encoding");
+    value = std::move(received.ct);
+  } else if constexpr (std::is_same_v<T, Plaintext<Word>>) {
+    std::string bytes;
+    ar(bytes);
+    auto received = ::cyclops::ReceivePlaintextCereal(parameter, bytes);
+    value = std::move(received.value);
+  } else {
+    static_assert(std::is_arithmetic_v<T>, "unsupported input/output leaf");
+    ar(value);
+  }
+}
+
 template <typename Word, typename Aggregate>
 void writeValues(const Parameter<Word>& parameter, const Aggregate& values,
                  std::ostream& out) {
   cereal::PortableBinaryOutputArchive ar(out);
-  forEachLeaf(values, [&](const auto& value) {
-    using T = std::remove_cvref_t<decltype(value)>;
-    if constexpr (std::is_same_v<T, Ciphertext<Word>>) {
-      ar(::cyclops::SendCiphertextCereal(parameter, value));
-    } else if constexpr (std::is_same_v<T, Plaintext<Word>>) {
-      ar(::cyclops::SendPlaintextCereal(parameter, value,
-                                        parameter.NPToLevel(value.GetNP())));
-    } else {
-      static_assert(std::is_arithmetic_v<T>, "unsupported input/output leaf");
-      ar(value);
-    }
-  });
+  forEachLeaf(values,
+              [&](const auto& value) { writeLeaf(ar, parameter, value); });
 }
 
 template <typename Aggregate, typename Word>
 Aggregate readValues(const Parameter<Word>& parameter, std::istream& in) {
   cereal::PortableBinaryInputArchive ar(in);
   Aggregate result{};
-  forEachLeaf(result, [&](auto& value) {
-    using T = std::remove_cvref_t<decltype(value)>;
-    if constexpr (std::is_same_v<T, Ciphertext<Word>>) {
-      std::string bytes;
-      ar(bytes);
-      auto received = ::cyclops::ReceiveCiphertextCereal(parameter, bytes);
-      require(!received.boosted_deflation, "unsupported ciphertext encoding");
-      value = std::move(received.ct);
-    } else if constexpr (std::is_same_v<T, Plaintext<Word>>) {
-      std::string bytes;
-      ar(bytes);
-      auto received = ::cyclops::ReceivePlaintextCereal(parameter, bytes);
-      value = std::move(received.value);
-    } else {
-      static_assert(std::is_arithmetic_v<T>, "unsupported input/output leaf");
-      ar(value);
-    }
+  forEachLeaf(result, [&](auto& value) { readLeaf(ar, parameter, value); });
+  return result;
+}
+
+// Like writeValues and readValues for EncryptedOutputs, with the parameter of
+// each output from `parameterFor(index)`, e.g.
+// [&](std::size_t k) -> auto& { return OutputParameter(context, k); }:
+// an output may be returned in a smaller ring than the inputs.
+template <typename Outputs, typename ParameterFor>
+void writeOutputs(ParameterFor&& parameterFor, const Outputs& outputs,
+                  std::ostream& out) {
+  cereal::PortableBinaryOutputArchive ar(out);
+  forEachOutputLeaf(outputs, [&](std::size_t index, const auto& value) {
+    writeLeaf(ar, parameterFor(index), value);
+  });
+}
+
+template <typename Outputs, typename ParameterFor>
+Outputs readOutputs(ParameterFor&& parameterFor, std::istream& in) {
+  cereal::PortableBinaryInputArchive ar(in);
+  Outputs result{};
+  forEachOutputLeaf(result, [&](std::size_t index, auto& value) {
+    readLeaf(ar, parameterFor(index), value);
   });
   return result;
 }
@@ -148,34 +189,54 @@ Parameter<Word> makeOutputRingParameter(const Parameter<Word>& upper,
   return ring;
 }
 
-// The context of the output ring of degree 2^logDegree below `upper`, built
-// once per parameter set and degree. `ContextT` is the context class to build
-// (Context<word> on the server, ClientContext<word> on the client). The rings
-// are never destroyed: a device context must not outlive the runtime that
-// static destruction may already have torn down.
+template <typename Word>
+using OutputRingKey = std::tuple<int, int, std::vector<Word>, std::vector<Word>,
+                                 std::vector<Word>>;
+
+template <typename Word>
+OutputRingKey<Word> outputRingKey(const Parameter<Word>& upper, int logDegree) {
+  return {logDegree, upper.log_degree_, upper.main_primes_, upper.aux_primes_,
+          upper.ter_primes_};
+}
+
+// The parameter of the output ring of degree 2^logDegree below `upper`, built
+// once per parameter set and degree and never destroyed, so contexts may
+// reference it. Serialize an output in that ring with this parameter.
+template <typename Word>
+const Parameter<Word>& outputRingParameter(const Parameter<Word>& upper,
+                                           int logDegree) {
+  static auto* mutex = new std::mutex;
+  static auto* rings =
+      new std::map<OutputRingKey<Word>, std::unique_ptr<Parameter<Word>>>;
+  std::lock_guard lock(*mutex);
+  auto key = outputRingKey(upper, logDegree);
+  auto it = rings->find(key);
+  if (it == rings->end())
+    it = rings
+             ->emplace(std::move(key),
+                       std::make_unique<Parameter<Word>>(
+                           makeOutputRingParameter(upper, logDegree)))
+             .first;
+  return *it->second;
+}
+
+// The context of that output ring. `ContextT` is the context class to build
+// (Context<word> on the server, ClientContext<word> on the client). The
+// contexts are never destroyed: a device context must not outlive the runtime
+// that static destruction may already have torn down.
 template <typename ContextT, typename Word>
 const std::shared_ptr<ContextT>& outputRingContext(const Parameter<Word>& upper,
                                                    int logDegree) {
-  using Key = std::tuple<int, int, std::vector<Word>, std::vector<Word>,
-                         std::vector<Word>>;
-  struct Ring {
-    std::unique_ptr<Parameter<Word>> parameter;
-    std::shared_ptr<ContextT> context;
-  };
   static auto* mutex = new std::mutex;
-  static auto* rings = new std::map<Key, Ring>;
+  static auto* rings =
+      new std::map<OutputRingKey<Word>, std::shared_ptr<ContextT>>;
+  const Parameter<Word>& parameter = outputRingParameter(upper, logDegree);
   std::lock_guard lock(*mutex);
-  Key key{logDegree, upper.log_degree_, upper.main_primes_, upper.aux_primes_,
-          upper.ter_primes_};
+  auto key = outputRingKey(upper, logDegree);
   auto it = rings->find(key);
-  if (it == rings->end()) {
-    Ring ring;
-    ring.parameter = std::make_unique<Parameter<Word>>(
-        makeOutputRingParameter(upper, logDegree));
-    ring.context = ContextT::Create(*ring.parameter);
-    it = rings->emplace(std::move(key), std::move(ring)).first;
-  }
-  return it->second.context;
+  if (it == rings->end())
+    it = rings->emplace(std::move(key), ContextT::Create(parameter)).first;
+  return it->second;
 }
 
 // The encoder of that output ring.
