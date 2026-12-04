@@ -12,9 +12,35 @@ cc_library(
     deps = [
         ":CKKSToLWE",
         ":DecomposeRelinearize",
+        ":OutputRingSwitch",
         ":pass_inc_gen",
         "@heir//lib/Dialect/CKKS/IR:Dialect",
         "@llvm-project//mlir:Pass",
+    ],
+)
+
+cc_library(
+    name = "OutputRingSwitch",
+    srcs = ["OutputRingSwitch.cpp"],
+    hdrs = ["OutputRingSwitch.h"],
+    deps = [
+        ":pass_inc_gen",
+        "@heir//lib/Dialect:ModuleAttributes",
+        "@heir//lib/Dialect/CKKS/IR:Dialect",
+        "@heir//lib/Dialect/LWE/IR:Dialect",
+        "@heir//lib/Dialect/Mgmt/IR:Dialect",
+        "@heir//lib/Dialect/Polynomial/IR:Dialect",
+        "@heir//lib/Dialect/TensorExt/IR:Dialect",
+        "@heir//lib/Parameters:RLWESecurityParams",
+        "@heir//lib/Utils/Layout:IslConversion",
+        "@heir//lib/Utils/Polynomial",
+        "@isl",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:FuncDialect",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:Pass",
+        "@llvm-project//mlir:PresburgerLib",
+        "@llvm-project//mlir:Support",
     ],
 )
 
