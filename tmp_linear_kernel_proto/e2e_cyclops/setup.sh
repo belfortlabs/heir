@@ -6,11 +6,11 @@
 set -e
 # The synced workdir carries a worktree .git file that git cannot resolve here.
 cd ~
-# "Encode linear transform diagonals on the device", on the Cyclops branch
-# alex/device-encode-diagonals.
-REV=4824130a2e2ea39b719f4ec072d4c2a108738b5a
-# Cyclops releases the planner for commits of main only. This is the parent of
-# REV, which does not change the planner, and the revision
+# The Cyclops branch alex/heir-pin: main with "Encode linear transform diagonals
+# on the device" and "Build the lane inputs of EvalPoly with Clang".
+REV=6e1ef9f7641a57b50461b947d834ecfabfcee1c4
+# Cyclops releases the planner for commits of main only. This is the commit of
+# main under REV, whose two commits do not change the planner, and the revision
 # bazel/cyclops/cyclops_planner.h matches.
 PLANNER_REV=2b5eb18d2211fcc58cbc4305a1bd9519627775a4
 [ -n "${GIT_TOKEN:-}" ] || { echo "GIT_TOKEN is required"; exit 1; }
