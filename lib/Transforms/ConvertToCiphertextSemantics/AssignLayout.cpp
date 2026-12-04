@@ -18,6 +18,7 @@
 #include "lib/Utils/Layout/IslConversion.h"
 #include "lib/Utils/Layout/Utils.h"
 #include "llvm/include/llvm/ADT/BitVector.h"          // from @llvm-project
+#include "llvm/include/llvm/ADT/DenseMap.h"           // from @llvm-project
 #include "llvm/include/llvm/ADT/DynamicAPInt.h"       // from @llvm-project
 #include "llvm/include/llvm/ADT/STLExtras.h"          // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"        // from @llvm-project
@@ -333,13 +334,154 @@ static bool foldsRegardlessOfSize(Value input, CodegenStrategy strategy) {
          (isResourceConstant || matchPattern(input, m_Constant(&constantAttr)));
 }
 
+// Folds a constant into the nonzero rows of its 2-D packed form (see
+// getSparsePackedRows). A row buffer is allocated when a point first reaches
+// the row, so the rows that the layout leaves empty cost nothing
+static FailureOr<Value> foldSparseRows(
+    ImplicitLocOpBuilder& builder,
+    const std::function<void(Operation*)>& createdOpCallback,
+    RankedTensorType targetType, const presburger::IntegerRelation& rel,
+    ArrayRef<presburger::IntegerRelation> stages, ArrayRef<char> srcRaw,
+    ArrayRef<int64_t> srcStrides, unsigned byteWidth, bool srcIsSplat,
+    DenseResourceElementsAttr resourceAttr) {
+  int64_t numRows = targetType.getDimSize(0);
+  int64_t rowLength = targetType.getDimSize(1);
+  size_t rowBytes = static_cast<size_t>(rowLength) * byteWidth;
+
+  llvm::DenseMap<int64_t, unsigned> bufferOfRow;
+  std::vector<std::vector<char>> buffers;
+  std::vector<std::vector<bool>> written;
+  int64_t conflictingSlot = -1;
+  auto packPoint = [&](ArrayRef<int64_t> domainPoint,
+                       ArrayRef<int64_t> rangePoint) {
+    int64_t row = rangePoint[0];
+    int64_t col = rangePoint[1];
+    if (row < 0 || row >= numRows || col < 0 || col >= rowLength) return;
+    auto [it, inserted] = bufferOfRow.try_emplace(row, buffers.size());
+    if (inserted) {
+      buffers.emplace_back(rowBytes, 0);
+      if (!srcIsSplat) written.emplace_back(rowLength, false);
+    }
+    int64_t srcFlat = 0;
+    if (!srcIsSplat) {
+      for (size_t i = 0; i < domainPoint.size(); ++i)
+        srcFlat += domainPoint[i] * srcStrides[i];
+    }
+    char* dst =
+        buffers[it->second].data() + static_cast<size_t>(col) * byteWidth;
+    const char* src = srcRaw.data() + static_cast<size_t>(srcFlat) * byteWidth;
+    if (!srcIsSplat) {
+      std::vector<bool>::reference isWritten = written[it->second][col];
+      if (isWritten && std::memcmp(dst, src, byteWidth) != 0) {
+        if (conflictingSlot < 0) conflictingSlot = row * rowLength + col;
+        return;
+      }
+      isWritten = true;
+    }
+    std::memcpy(dst, src, byteWidth);
+  };
+  if (failed(forEachComposedRelationPoint(stages, packPoint)))
+    forEachPointPair(rel, packPoint);
+  if (conflictingSlot >= 0) {
+    return builder.emitError()
+           << "layout maps two distinct data values to the same slot "
+           << conflictingSlot << "; a non-replicated value cannot be "
+           << "packed into this (non-injective) layout";
+  }
+
+  // Keep the rows that hold a nonzero value, in increasing order.
+  SmallVector<std::pair<int64_t, unsigned>> kept;
+  for (auto [row, buffer] : bufferOfRow) {
+    if (llvm::any_of(buffers[buffer], [](char c) { return c != 0; }))
+      kept.push_back({row, buffer});
+  }
+  llvm::sort(kept);
+
+  if (kept.empty()) {
+    auto zeroOp = arith::ConstantOp::create(builder, targetType,
+                                            builder.getZeroAttr(targetType));
+    createdOpCallback(zeroOp);
+    return zeroOp.getResult();
+  }
+
+  int64_t numKept = kept.size();
+  auto rowsType =
+      RankedTensorType::get({numKept, rowLength}, targetType.getElementType());
+  size_t numBytes = static_cast<size_t>(numKept) * rowBytes;
+  std::optional<AsmResourceBlob> blob;
+  std::vector<char> rawBuffer;
+  char* rowsData;
+  if (resourceAttr) {
+    blob = HeapAsmResourceBlob::allocate(
+        numBytes, resourceAttr.getRawHandle().getBlob()->getDataAlignment(),
+        /*dataIsMutable=*/true);
+    rowsData = blob->getMutableData().data();
+  } else {
+    rawBuffer.resize(numBytes);
+    rowsData = rawBuffer.data();
+  }
+  SmallVector<int64_t> indices;
+  for (auto [i, entry] : llvm::enumerate(kept)) {
+    indices.push_back(entry.first);
+    std::memcpy(rowsData + i * rowBytes, buffers[entry.second].data(),
+                rowBytes);
+  }
+  // The full row buffers are no longer needed.
+  buffers.clear();
+  written.clear();
+
+  TypedAttr rowsAttr;
+  if (resourceAttr) {
+    std::string resourceName = resourceAttr.getRawHandle().getKey().str();
+    resourceName += "_packed";
+    rowsAttr = DenseResourceElementsAttr::get(rowsType, resourceName,
+                                              std::move(*blob));
+  } else {
+    rowsAttr = DenseElementsAttr::getFromRawBuffer(rowsType, rawBuffer);
+  }
+  auto rowsOp = arith::ConstantOp::create(builder, rowsAttr);
+  createdOpCallback(rowsOp);
+  auto indicesType = RankedTensorType::get({numKept, 1}, builder.getI64Type());
+  auto indicesOp = arith::ConstantOp::create(
+      builder, DenseElementsAttr::get(indicesType, ArrayRef<int64_t>(indices)));
+  createdOpCallback(indicesOp);
+  auto zerosOp = arith::ConstantOp::create(builder, targetType,
+                                           builder.getZeroAttr(targetType));
+  createdOpCallback(zerosOp);
+  auto scatterOp = tensor::ScatterOp::create(
+      builder, targetType, rowsOp.getResult(), zerosOp.getResult(),
+      indicesOp.getResult(), builder.getDenseI64ArrayAttr({0}),
+      builder.getUnitAttr());
+  createdOpCallback(scatterOp);
+  return scatterOp.getResult();
+}
+
+std::optional<SparsePackedRows> getSparsePackedRows(Value packed) {
+  auto scatterOp = packed.getDefiningOp<tensor::ScatterOp>();
+  if (!scatterOp || scatterOp.getScatterDims() != ArrayRef<int64_t>{0} ||
+      !isZeroScalarOrSplat(scatterOp.getDest()))
+    return std::nullopt;
+  auto rows = dyn_cast<TypedValue<RankedTensorType>>(scatterOp.getSource());
+  if (!rows || rows.getType().getRank() != 2 ||
+      !rows.getDefiningOp<arith::ConstantOp>())
+    return std::nullopt;
+  DenseIntElementsAttr indicesAttr;
+  if (!matchPattern(scatterOp.getIndices(), m_Constant(&indicesAttr)))
+    return std::nullopt;
+  SparsePackedRows result{rows, {}};
+  for (const APInt& index : indicesAttr.getValues<APInt>())
+    result.indices.push_back(index.getSExtValue());
+  return result;
+}
+
 static FailureOr<Value> implementAssignLayoutStep(
     Value input, LayoutAttr layout, Type targetTypeTy,
     ImplicitLocOpBuilder& builder,
     const std::function<void(Operation*)>& createdOpCallback,
     ArrayRef<int64_t> domainSchedule = {},
     CodegenStrategy strategy = CodegenStrategy::AUTO,
-    ArrayRef<presburger::IntegerRelation> stages = {}) {
+    ArrayRef<presburger::IntegerRelation> stages = {},
+    bool sparseRows = false) {
   presburger::IntegerRelation rel = layout.getIntegerRelation();
   RankedTensorType targetType = cast<RankedTensorType>(targetTypeTy);
   auto elementType = getElementTypeOrSelf(input.getType());
@@ -465,6 +607,11 @@ static FailureOr<Value> implementAssignLayoutStep(
       unsigned byteWidth = elementType.getIntOrFloatBitWidth() / 8;
       ArrayRef<char> srcRaw =
           isDenseConstant ? constantAttr.getRawData() : resourceRaw;
+      if (sparseRows && targetType.getRank() == 2) {
+        return foldSparseRows(builder, createdOpCallback, targetType, rel,
+                              stages, srcRaw, srcStrides, byteWidth, srcIsSplat,
+                              resourceAttr);
+      }
       // Pack directly into the buffer the constant takes over: a heap blob for
       // a resource constant, a byte vector for a dense one.
       size_t numBytes = static_cast<size_t>(numTargetElements) * byteWidth;
@@ -681,7 +828,8 @@ FailureOr<Value> implementAssignLayout(
     Value input, Attribute layout, int64_t minSlotCount,
     ImplicitLocOpBuilder& builder,
     const std::function<void(Operation*)>& createdOpCallback,
-    ArrayRef<int64_t> domainSchedule, CodegenStrategy strategy) {
+    ArrayRef<int64_t> domainSchedule, CodegenStrategy strategy,
+    bool sparseRows) {
   OpBuilder::InsertionGuard guard(builder);
 
   if (auto arrayAttr = dyn_cast<ArrayAttr>(layout)) {
@@ -698,7 +846,7 @@ FailureOr<Value> implementAssignLayout(
       return implementAssignLayoutStep(
           input, LayoutAttr::composeLayouts(arrayAttr, builder.getContext()),
           targetType, builder, createdOpCallback, /*domainSchedule=*/{},
-          strategy, stages);
+          strategy, stages, sparseRows);
     }
 
     Value currentInput = input;
@@ -717,7 +865,8 @@ FailureOr<Value> implementAssignLayout(
       }
       auto result = implementAssignLayoutStep(
           currentInput, layoutAttr, targetType, builder, createdOpCallback,
-          /*domainSchedule=*/{}, strategy);
+          /*domainSchedule=*/{}, strategy, /*stages=*/{},
+          /*sparseRows=*/sparseRows && isLast);
       if (failed(result)) {
         return failure();
       }
@@ -731,7 +880,7 @@ FailureOr<Value> implementAssignLayout(
     Type targetType = materializeLayout(elementType, layoutAttr, minSlotCount);
     return implementAssignLayoutStep(input, layoutAttr, targetType, builder,
                                      createdOpCallback, domainSchedule,
-                                     strategy);
+                                     strategy, /*stages=*/{}, sparseRows);
   } else if (DenseIntElementsAttr elementAttr =
                  dyn_cast<DenseIntElementsAttr>(layout)) {
     Type targetType = materializePermutationLayout(input.getType(), elementAttr,
