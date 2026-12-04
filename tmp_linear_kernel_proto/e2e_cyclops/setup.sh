@@ -6,8 +6,13 @@
 set -e
 # The synced workdir carries a worktree .git file that git cannot resolve here.
 cd ~
-# The revision bazel/cyclops/cyclops_planner.h was copied from.
-REV=68bd6724db5bb9ffb53cd52ea078f19162870981
+# "Encode linear transform diagonals on the device", on the Cyclops branch
+# alex/device-encode-diagonals.
+REV=4824130a2e2ea39b719f4ec072d4c2a108738b5a
+# Cyclops releases the planner for commits of main only. This is the parent of
+# REV, which does not change the planner, and the revision
+# bazel/cyclops/cyclops_planner.h matches.
+PLANNER_REV=2b5eb18d2211fcc58cbc4305a1bd9519627775a4
 [ -n "${GIT_TOKEN:-}" ] || { echo "GIT_TOKEN is required"; exit 1; }
 export PATH=$HOME/.local/bin:$PATH
 command -v uv >/dev/null || curl -fsSL https://astral.sh/uv/install.sh | sh
@@ -24,8 +29,6 @@ if [ "$(git -C ~/cyclops-src rev-parse HEAD 2>/dev/null)" != "$REV" ]; then
   git remote add origin git@github.com:belfortlabs/cyclops.git
   git fetch -q --depth 1 origin "$REV" && git checkout -q FETCH_HEAD
 fi
-# The pinned revision encodes transform diagonals on the host.
-python3 ~/sky_workdir/tmp_linear_kernel_proto/e2e_cyclops/cyclops_device_encode.py ~/cyclops-src/src/extension/linalg/Hoist.cu
-GH_TOKEN="$GIT_TOKEN" uv run --script ~/fetch_cyclops.py planner ~/cyclops-planner-install --rev $REV
+GH_TOKEN="$GIT_TOKEN" uv run --script ~/fetch_cyclops.py planner ~/cyclops-planner-install --rev $PLANNER_REV
 echo "cyclops $(git -C ~/cyclops-src rev-parse --short HEAD)"; ls ~/cyclops-planner-install ~/cyclops-planner-install/lib 2>/dev/null | head
 cmake --version | head -1; clang --version | head -1; ls /usr/local | grep cuda
