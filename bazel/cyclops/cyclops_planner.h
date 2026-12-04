@@ -2,7 +2,7 @@
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
 // The functions of Cyclops' planner/include/cyclops_planner.h (at commit
-// 68bd6724db5bb9ffb53cd52ea078f19162870981), and the constants HEIR uses, for
+// 2b5eb18d2211fcc58cbc4305a1bd9519627775a4), and the constants HEIR uses, for
 // loading the planner at run time.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
