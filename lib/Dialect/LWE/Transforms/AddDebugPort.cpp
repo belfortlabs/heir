@@ -5,6 +5,8 @@
 
 #include "lib/Dialect/Debug/IR/DebugOps.h"
 #include "lib/Dialect/LWE/IR/LWETypes.h"
+#include "lib/Dialect/ModuleAttributes.h"
+#include "lib/Utils/EntryInterfaceUtils.h"
 #include "lib/Utils/Utils.h"
 #include "llvm/include/llvm/ADT/DenseMap.h"              // from @llvm-project
 #include "llvm/include/llvm/ADT/DenseSet.h"              // from @llvm-project
@@ -264,6 +266,18 @@ struct AddDebugPort : impl::AddDebugPortBase<AddDebugPort> {
     func::FuncOp entryFunc;
     if (!entryFunction.empty()) {
       entryFunc = symbolTable.lookup<func::FuncOp>(entryFunction);
+      // After split-preprocessing the entry only forwards to the function
+      // holding the ciphertext workload, and callers of the generated
+      // interface invoke that function directly. Debug that one; its callers
+      // receive the key through the propagation below.
+      for (auto funcOp : module.getOps<func::FuncOp>()) {
+        if (funcOp.isExternal()) continue;
+        if (getRoleEntry(funcOp, kServerEvaluateRole) ==
+            StringRef(entryFunction)) {
+          entryFunc = funcOp;
+          break;
+        }
+      }
     }
 
     if (entryFunc) {
@@ -288,7 +302,11 @@ struct AddDebugPort : impl::AddDebugPortBase<AddDebugPort> {
       if (funcOp.isExternal()) continue;
 
       bool shouldProcess = containsAnyOperations<debug::ValidateOp>(funcOp);
-      if (!shouldProcess && insertDebugAfterEveryOp) {
+      // The client helpers only encrypt the entry's inputs and decrypt its
+      // results, which the entry's own debug calls already cover. A client
+      // also has no debug handler when it is built apart from the server.
+      if (!shouldProcess && insertDebugAfterEveryOp &&
+          !isClientHelper(funcOp)) {
         shouldProcess = succeeded(getPrivateKeyType(funcOp));
       }
 
