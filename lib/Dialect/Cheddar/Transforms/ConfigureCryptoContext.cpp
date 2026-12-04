@@ -1,6 +1,7 @@
 #include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -44,6 +45,10 @@ constexpr int64_t kMinBootstrapSlots = 256;
 // generation supplies at least 50-bit CtS/EvalMod primes so rounding noise
 // remains small when the message is scaled back up after the bootstrap.
 constexpr int64_t kGeneratedChainLogMessageRatio = 8;
+// Cyclops encrypts the dense-to-sparse key of its bootstrap under the sparse
+// companion secret, whose key modulus may have at most this many bits
+// (kSparseMaxLogPQ in Cyclops' Parameter.h).
+constexpr double kCyclopsSparseMaxLogPQ = 120.0;
 
 struct LinearTransformKeyShape {
   DenseI32ArrayAttr indices;
@@ -364,6 +369,27 @@ struct CheddarConfigureCryptoContext
             << kBootstrapEvalModLevels << " EvalMod + " << bootNumStc
             << " StC levels";
         return failure();
+      }
+      // The parameter set below has no terminal primes and no additional
+      // base, so Cyclops switches the dense-to-sparse key over the first Q
+      // prime and one P prime. Its client sums the primes' logarithms the
+      // same way and refuses the key at run time.
+      if (useCyclopsRuntime) {
+        int64_t q0 = Q.asArrayRef()[0];
+        int64_t p0 = P.asArrayRef()[0];
+        double logModulus = std::log2(static_cast<double>(q0)) +
+                            std::log2(static_cast<double>(p0));
+        if (logModulus > kCyclopsSparseMaxLogPQ) {
+          entry.emitOpError()
+              << "the first Q prime " << q0 << " and the first P prime " << p0
+              << " have a product above 2^"
+              << static_cast<int64_t>(kCyclopsSparseMaxLogPQ)
+              << ", the largest key modulus of the sparse secret that "
+                 "Cyclops encrypts its dense-to-sparse bootstrapping key "
+                 "under; generate the chain with a smaller first modulus "
+                 "(first-mod-bits of at most 59 with 60-bit P primes)";
+          return failure();
+        }
       }
       denseHammingWeight = int64_t{1} << (schemeParam.getLogN() - 1);
       sparseHammingWeight = 32;
