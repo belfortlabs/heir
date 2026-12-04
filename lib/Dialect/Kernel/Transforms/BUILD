@@ -29,6 +29,7 @@ cc_library(
         "@heir//lib/Dialect/CKKS/IR:Dialect",
         "@heir//lib/Dialect/Kernel/IR:Dialect",
         "@heir//lib/Dialect/LWE/IR:Dialect",
+        "@heir//lib/Dialect/Polynomial/IR:Dialect",
         "@heir//lib/Target/CompilationTarget",
         "@llvm-project//mlir:IR",
         "@llvm-project//mlir:Pass",

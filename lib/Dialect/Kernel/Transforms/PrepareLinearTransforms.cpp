@@ -13,6 +13,7 @@
 #include "lib/Dialect/LWE/IR/LWEOps.h"
 #include "lib/Dialect/LWE/IR/LWETypes.h"
 #include "lib/Dialect/ModuleAttributes.h"
+#include "lib/Dialect/Polynomial/IR/PolynomialAttributes.h"
 #include "lib/Target/CompilationTarget/CompilationTarget.h"
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
@@ -90,16 +91,21 @@ LogicalResult lowerSingleDiagonalTransform(LinearTransformOp op,
                                    builder.getIndexAttr(rotation));
   }
 
+  // The CKKS plaintext ring: float coefficients over the ciphertext ring's
+  // polynomial modulus, as secret-to-ckks builds it.
+  MLIRContext* ctx = op.getContext();
+  auto encoding = inputType.getEncoding();
+  auto plaintextRing = polynomial::RingAttr::get(
+      ctx, Float64Type::get(ctx),
+      inputType.getCiphertextSpace().getRing().getPolynomialModulus());
   auto plaintextElementType = lwe::LWEPlaintextType::get(
-      op.getContext(), inputType.getPlaintextSpace());
+      ctx, lwe::PlaintextSpaceAttr::get(ctx, plaintextRing, encoding));
   Type plaintextType = plaintextElementType;
   if (inputTensorType)
     plaintextType =
         RankedTensorType::get(inputTensorType.getShape(), plaintextElementType);
-  auto encoding = inputType.getPlaintextSpace().getEncoding();
   auto encoded = lwe::RLWEEncodeOp::create(
-      builder, op.getLoc(), plaintextType, diagonal, encoding,
-      inputType.getPlaintextSpace().getRing(),
+      builder, op.getLoc(), plaintextType, diagonal, encoding, plaintextRing,
       builder.getI64IntegerAttr(inputType.getModulusChain().getCurrent()),
       builder.getI64IntegerAttr(
           lwe::getScalingFactorFromEncodingAttr(encoding)));
