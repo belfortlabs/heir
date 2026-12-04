@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -93,6 +94,10 @@ static Value emitStridedLoopNest(
       values->push_back(constant);
     }
   }
+  // The operations the nest is emitted between.
+  Block* block = builder.getInsertionBlock();
+  Block::iterator end = builder.getInsertionPoint();
+  Operation* last = end == block->begin() ? nullptr : &*std::prev(end);
   scf::LoopNest nest = scf::buildLoopNest(
       builder, builder.getLoc(), lbs, ubs, steps, {init},
       [&](OpBuilder& b, Location loc, ValueRange ivs,
@@ -104,7 +109,15 @@ static Value emitStridedLoopNest(
         Value slot = arith::RemSIOp::create(b, loc, position, numSlots);
         return {body(b, loc, ivs, ct, slot, args[0])};
       });
-  createdOpCallback(nest.loops.front());
+  if (nest.loops.empty()) {
+    // A tensor of rank zero has one element and no loop: the body was emitted
+    // in place, and its operations are the created ones.
+    Block::iterator it =
+        last ? std::next(Block::iterator(last)) : block->begin();
+    for (; it != end; ++it) createdOpCallback(&*it);
+  } else {
+    createdOpCallback(nest.loops.front());
+  }
   return nest.results.front();
 }
 

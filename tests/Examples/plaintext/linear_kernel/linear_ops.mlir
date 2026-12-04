@@ -63,3 +63,14 @@ func.func @conv_grouped(%x: tensor<1x4x6x6xf32> {secret.secret}, %w: tensor<2x3x
   %out = tensor.collapse_shape %conv [[0], [1, 2], [3], [4]] : tensor<1x2x3x6x6xf32> into tensor<1x6x6x6xf32>
   return %out : tensor<1x6x6x6xf32>
 }
+
+// A dense layer with one output, in the form it has once its unit dimensions
+// are dropped: a dot product that accumulates into the bias, a tensor of rank
+// zero, and a reshape to the 1x1 result.
+func.func @dot_bias(%x: tensor<1x16xf32> {secret.secret}, %w: tensor<16xf32>, %bias: tensor<1xf32>) -> tensor<1x1xf32> {
+  %flat = tensor.collapse_shape %x [[0, 1]] : tensor<1x16xf32> into tensor<16xf32>
+  %init = tensor.collapse_shape %bias [] : tensor<1xf32> into tensor<f32>
+  %dot = linalg.dot ins(%flat, %w : tensor<16xf32>, tensor<16xf32>) outs(%init : tensor<f32>) -> tensor<f32>
+  %out = tensor.expand_shape %dot [] output_shape [1, 1] : tensor<f32> into tensor<1x1xf32>
+  return %out : tensor<1x1xf32>
+}
