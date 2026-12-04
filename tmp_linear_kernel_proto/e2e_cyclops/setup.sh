@@ -24,6 +24,8 @@ if [ "$(git -C ~/cyclops-src rev-parse HEAD 2>/dev/null)" != "$REV" ]; then
   git remote add origin git@github.com:belfortlabs/cyclops.git
   git fetch -q --depth 1 origin "$REV" && git checkout -q FETCH_HEAD
 fi
+# The pinned revision encodes transform diagonals on the host.
+python3 ~/sky_workdir/tmp_linear_kernel_proto/e2e_cyclops/cyclops_device_encode.py ~/cyclops-src/src/extension/linalg/Hoist.cu
 GH_TOKEN="$GIT_TOKEN" uv run --script ~/fetch_cyclops.py planner ~/cyclops-planner-install --rev $REV
 echo "cyclops $(git -C ~/cyclops-src rev-parse --short HEAD)"; ls ~/cyclops-planner-install ~/cyclops-planner-install/lib 2>/dev/null | head
 cmake --version | head -1; clang --version | head -1; ls /usr/local | grep cuda
