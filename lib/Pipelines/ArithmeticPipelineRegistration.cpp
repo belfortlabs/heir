@@ -6,6 +6,7 @@
 #include "lib/Conversions/CheddarToEmitC/CheddarToEmitC.h"
 #include "lib/Dialect/BGV/Conversions/BGVToLWE/BGVToLWE.h"
 #include "lib/Dialect/CKKS/Transforms/CKKSToLWE.h"
+#include "lib/Dialect/CKKS/Transforms/OutputRingSwitch.h"
 #include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
 #include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
 #include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
@@ -569,6 +570,7 @@ void mlirToRLWEPipeline(OpPassManager& pm,
       auto secretToCKKSOpts = SecretToCKKSOptions{};
       secretToCKKSOpts.minSlotCount = options.minSlotCount;
       pm.addPass(createSecretToCKKS(secretToCKKSOpts));
+      if (options.outputRingSwitch) pm.addPass(ckks::createOutputRingSwitch());
       break;
     }
     case RLWEScheme::bgvScheme:
@@ -893,6 +895,7 @@ void torchLinalgToCkksBuilder(OpPassManager& manager,
   suboptions.firstModBits = options.firstModBits;
   suboptions.cheddarParameterFile = options.cheddarParameterFile;
   suboptions.enableSplitPreprocessing = options.enableSplitPreprocessing;
+  suboptions.outputRingSwitch = options.outputRingSwitch;
   suboptions.unrollFheKernelLoops = options.unrollFheKernelLoops;
   suboptions.usePublicKey = options.usePublicKey;
   suboptions.encryptionTechniqueExtended = options.encryptionTechniqueExtended;

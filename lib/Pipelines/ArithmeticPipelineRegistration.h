@@ -113,6 +113,12 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
       llvm::cl::desc("File name to import execution result from (c.f. --secret-"
                      "import-execution-result)"),
       llvm::cl::init("")};
+  PassOptions::Option<bool> outputRingSwitch{
+      *this, "output-ring-switch",
+      llvm::cl::desc("Return CKKS results in the smallest ring their layout "
+                     "allows (ckks-output-ring-switch). Cheddar backend with "
+                     "the Cyclops runtime only."),
+      llvm::cl::init(false)};
   PassOptions::Option<bool> enableSplitPreprocessing{
       *this, "enable-split-preprocessing",
       llvm::cl::desc(
