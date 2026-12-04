@@ -31,6 +31,7 @@
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"     // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinOps.h"            // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinTypes.h"          // from @llvm-project
+#include "mlir/include/mlir/IR/OperationSupport.h"      // from @llvm-project
 #include "mlir/include/mlir/Support/LLVM.h"             // from @llvm-project
 
 #define DEBUG_TYPE "output-ring-switch"
@@ -205,6 +206,24 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
     }
   }
 
+  // Records in kOutputRingsAttrName that result `index` of `entry` leaves in
+  // the ring of degree 2^logDegree, so the interface can serialize it.
+  static void recordOutputRing(ModuleOp module, func::FuncOp entry,
+                               int64_t index, int64_t logDegree) {
+    MLIRContext* ctx = module.getContext();
+    NamedAttrList entries;
+    if (auto rings =
+            module->getAttrOfType<DictionaryAttr>(kOutputRingsAttrName))
+      entries.append(rings.getValue());
+    SmallVector<int64_t> degrees(entry.getNumResults(), 0);
+    if (auto existing = dyn_cast_or_null<DenseI64ArrayAttr>(
+            entries.get(entry.getSymName())))
+      llvm::copy(existing.asArrayRef(), degrees.begin());
+    degrees[index] = logDegree;
+    entries.set(entry.getSymNameAttr(), DenseI64ArrayAttr::get(ctx, degrees));
+    module->setAttr(kOutputRingsAttrName, entries.getDictionary(ctx));
+  }
+
   LogicalResult switchResult(ModuleOp module, func::FuncOp entry, int64_t index,
                              func::FuncOp helper, SchemeParamAttr schemeParam) {
     if (index < 0 || index >= entry.getNumResults()) return success();
@@ -277,6 +296,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
           mgmt::MgmtAttr::get(entry.getContext(), /*level=*/0,
                               mgmt.getDimension(), mgmt.getScale()));
 
+    recordOutputRing(module, entry, index, llvm::Log2_64(target));
     retypeDecryptHelper(helper, switched, degree);
     if (auto mgmt = helper.getArgAttrOfType<mgmt::MgmtAttr>(
             0, mgmt::MgmtDialect::kArgMgmtAttrName))

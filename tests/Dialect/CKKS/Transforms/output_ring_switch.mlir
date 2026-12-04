@@ -8,6 +8,7 @@
 #layout = #tensor_ext.layout<"{ [i0, i1] -> [ct, slot] : i0 = 0 and ct = 0 and (-i1 + slot) mod 16 = 0 and 0 <= i1 <= 9 and 0 <= slot <= 1023 }">
 #original_type = #tensor_ext.original_type<originalType = tensor<1x10xf32>, layout = #layout>
 module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [36028797019488257, 35184372744193, 35184373006337, 35184373989377, 35184376545281, 35184377331713, 35184378511361, 35184378707969], P = [36028797020209153], logDefaultScale = 45>, scheme.ckks} {
+  // CHECK: module attributes {{.*}}scheme.output_rings = {logits = array<i64: 13>}
   // CHECK: func.func public @logits(
   // CHECK-SAME: -> (tensor<1x!lwe.lwe_ciphertext<{{.*}}1 + x**8192{{.*}}current = 0>>
   // CHECK: %[[REDUCED:.*]] = ckks.level_reduce %{{.*}} {levelToDrop = 7 : i64}
@@ -55,6 +56,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
 #layout = #tensor_ext.layout<"{ [i0] -> [ct, slot] : ct = 0 and slot = i0 and 0 <= i0 <= 16383 }">
 #original_type = #tensor_ext.original_type<originalType = tensor<16384xf32>, layout = #layout>
 module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [36028797019488257, 35184372744193], P = [36028797020209153], logDefaultScale = 45>, scheme.ckks} {
+  // CHECK-NOT: scheme.output_rings
   // CHECK: func.func public @dense(
   // CHECK-NOT: ckks.ring_switch
   // CHECK: return
@@ -76,6 +78,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
 #layout = #tensor_ext.layout<"{ [i0] -> [ct, slot] : ct = 0 and 0 <= i0 <= 3 and slot = 2 * i0 }">
 #original_type = #tensor_ext.original_type<originalType = tensor<4xf32>, layout = #layout>
 module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [36028797019488257, 35184372744193], P = [36028797020209153], logDefaultScale = 45>, scheme.ckks} {
+  // CHECK: module attributes {{.*}}scheme.output_rings = {shifted = array<i64: 13>}
   // CHECK: func.func public @shifted(
   // CHECK: ckks.ring_switch
   // CHECK-SAME: 1 + x**8192

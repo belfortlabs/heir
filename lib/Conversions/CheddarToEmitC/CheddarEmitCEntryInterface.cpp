@@ -16,6 +16,7 @@
 #include "llvm/include/llvm/ADT/SmallVector.h"          // from @llvm-project
 #include "llvm/include/llvm/ADT/StringExtras.h"         // from @llvm-project
 #include "llvm/include/llvm/ADT/StringRef.h"            // from @llvm-project
+#include "llvm/include/llvm/Support/raw_ostream.h"      // from @llvm-project
 #include "mlir/include/mlir/Conversion/FuncToEmitC/FuncToEmitC.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/EmitC/IR/EmitC.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"  // from @llvm-project
@@ -1063,6 +1064,27 @@ LogicalResult buildInterface(ModuleOp module, EntryFunctions functions,
   addTupleAlias(builder, loc, "EncryptedInputs", wrapper.fields.inputs);
   addTupleAlias(builder, loc, "EncryptedOutputs", wrapper.fields.outputs);
   if (split) {
+    // The parameter that serializes each output: the scheme's, or that of the
+    // smaller ring ckks-output-ring-switch returns it in.
+    SmallVector<int64_t> outputRings(outputNames.size(), 0);
+    if (auto rings =
+            module->getAttrOfType<DictionaryAttr>(kOutputRingsAttrName))
+      if (auto degrees = rings.getAs<DenseI64ArrayAttr>(functions.entryName))
+        for (auto [index, degree] : llvm::enumerate(degrees.asArrayRef()))
+          if (index < outputRings.size()) outputRings[index] = degree;
+    std::string ringList;
+    llvm::raw_string_ostream ringStream(ringList);
+    llvm::interleaveComma(outputRings, ringStream);
+    emitVerbatim(
+        builder, loc,
+        "inline const Parameter<word>& OutputParameter(const Context& "
+        "context, std::size_t output) { static constexpr int kLogDegrees[] = "
+        "{" +
+            ringList +
+            "}; return output < std::size(kLogDegrees) && "
+            "kLogDegrees[output] != 0 ? "
+            "::heir::cyclops::outputRingParameter(context.param_, "
+            "kLogDegrees[output]) : context.param_; }");
     emitVerbatim(builder, loc,
                  "using EvaluationKeyRequest = ::cyclops::EvkRequest;");
     emitVerbatim(builder, loc,
