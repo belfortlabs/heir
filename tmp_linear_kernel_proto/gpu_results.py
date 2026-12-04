@@ -2,7 +2,7 @@
 
 usage: gpu_results.py > GPU_RESULTS.md   (run on the box; reads ~/chd_r*.out
 ~/cyc_c*.out and ~/cyc_d*.out, the outputs of e2e_cheddar/batch.sh and of batch.sh,
-retry_nosplit.sh and budget_batch.sh in e2e_cyclops)
+and retry_nosplit.sh in e2e_cyclops)
 """
 
 import os
@@ -37,16 +37,6 @@ def parse(files):
         cur.setdefault('fail', 'compile: cleartext entry argument')
       elif 'driver generation failed' in line:
         cur.setdefault('fail', 'test driver generation')
-      m = re.match(r'== \S+ budget=(\d+)MiB', line)
-      if m:
-        cur['budget'] = int(m.group(1))
-      m = re.match(
-          r'== \S+ preprocessing (\d+) of (\d+) encode sites, (\d+) of (\d+)',
-          line,
-      )
-      if m:
-        cur['sites'] = '%s of %s' % m.group(1, 2)
-        cur['share'] = 100.0 * int(m.group(3)) / int(m.group(4))
       m = re.match(r'== (\S+) rc=(\d+) wall=(\d+)s gpu_mem_peak=(\d+)MiB', line)
       if m:
         cur['rc'], cur['gpu'] = int(m.group(2)), int(m.group(4))
@@ -90,7 +80,6 @@ def cell(c, key):
 chd = parse(['chd_r%d.out' % i for i in (1, 2, 3, 4, 6, 9, 10, 13)])
 split = parse(['cyc_c1.out', 'cyc_c2.out', 'cyc_c4.out'])
 nosplit = parse(['cyc_c3.out', 'cyc_c5.out', 'cyc_c7.out'])
-budget = parse(['cyc_c6.out', 'cyc_c8.out'])
 device = parse(['cyc_d1.out', 'cyc_d2.out'])
 models = sorted(set(chd) | set(split) | set(nosplit))
 
@@ -99,8 +88,7 @@ print(
     'Times in seconds, memory in GiB. "split" is split preprocessing; '
     'without it every diagonal is encoded during evaluation. A Cyclops model '
     'is listed with split preprocessing when that passed, otherwise with the '
-    'rerun without it. The second table reruns the models that only pass '
-    'without split preprocessing under a preprocessing memory budget.\n'
+    'rerun without it.\n'
 )
 print(
     '| Model | Boots | scale-snu | mode | prep | eval | GPU | max err / ref '
@@ -150,41 +138,6 @@ print(
     % (counts['chd'], len(models), counts['cyc'], len(models))
 )
 
-print('\n## Cyclops with a preprocessing memory budget\n')
-print(
-    'The budget is 92% of what the GPU has left over the peak of the run '
-    'without split preprocessing. Encode sites are preprocessed in ascending '
-    'limb count until the budget is full; the rest are encoded during '
-    'evaluation. "stored" is the share of all encoded bytes that is '
-    'preprocessed.\n'
-)
-print(
-    '| Model | budget | sites preprocessed | stored | result | prep | eval '
-    '| eval, no split | GPU | GPU, no split | max err / ref |'
-)
-print('|---|---|---|---|---|---|---|---|---|---|---|')
-passing = 0
-for m in sorted(budget):
-  b, n = budget[m], nosplit.get(m)
-  passing += status(b) == 'pass'
-  print(
-      '| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |'
-      % (
-          m,
-          num(b['budget'] / 1024 if 'budget' in b else None, '%.1f'),
-          b.get('sites', '–'),
-          num(b.get('share'), '%.1f%%'),
-          status(b),
-          cell(b, 'preprocessing'),
-          cell(b, 'inference'),
-          cell(n, 'inference'),
-          cell(b, 'gpu'),
-          cell(n, 'gpu'),
-          cell(b, 'err'),
-      )
-  )
-print('\nPassing under a budget: %d of %d.' % (passing, len(budget)))
-
 print('\n## Cyclops with transform diagonals encoded on the device\n')
 print(
     'Cyclops patched with e2e_cyclops/cyclops_device_encode.py, so that the '
@@ -203,7 +156,6 @@ for m in sorted(device):
   best, mode = None, '–'
   for c, name in (
       (split.get(m), 'split'),
-      (budget.get(m), 'budget'),
       (n, 'no split'),
   ):
     if (
