@@ -132,3 +132,23 @@ func.func @product_reduce(%x: tensor<4x6xf32> {secret.secret}) -> tensor<4xf32> 
     }
   return %out : tensor<4xf32>
 }
+
+// Secret and cleartext tensors concatenated: the first secret tensor is
+// inserted into a cleartext tensor, and the second cleartext tensor is
+// inserted into a secret one.
+func.func @concat_cleartext(%x: tensor<2x4xf32> {secret.secret}, %y: tensor<1x4xf32> {secret.secret}, %c1: tensor<3x4xf32>, %c2: tensor<2x4xf32>) -> tensor<8x4xf32> {
+  %out = tensor.concat dim(0) %c1, %x, %c2, %y : (tensor<3x4xf32>, tensor<2x4xf32>, tensor<2x4xf32>, tensor<1x4xf32>) -> tensor<8x4xf32>
+  return %out : tensor<8x4xf32>
+}
+
+// A secret tensor that overwrites a box of a cleartext tensor.
+func.func @insert_into_cleartext(%x: tensor<2x4xf32> {secret.secret}, %d: tensor<8x4xf32>) -> tensor<8x4xf32> {
+  %out = tensor.insert_slice %x into %d[3, 0] [2, 4] [1, 1] : tensor<2x4xf32> into tensor<8x4xf32>
+  return %out : tensor<8x4xf32>
+}
+
+// A cleartext tensor that overwrites a box of a secret tensor.
+func.func @insert_cleartext(%x: tensor<8x4xf32> {secret.secret}, %c: tensor<2x4xf32>) -> tensor<8x4xf32> {
+  %out = tensor.insert_slice %c into %x[3, 0] [2, 4] [1, 1] : tensor<2x4xf32> into tensor<8x4xf32>
+  return %out : tensor<8x4xf32>
+}

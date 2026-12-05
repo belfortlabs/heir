@@ -118,6 +118,7 @@ struct StridedLayoutPropagation
       return;
     }
     rewriteCleartextDivisions();
+    clearCleartextDestinations();
     apply();
   }
 
@@ -132,6 +133,9 @@ struct StridedLayoutPropagation
   // The layouts of the secret values, in the order they were assigned.
   llvm::MapVector<Value, StridedLayout> layouts;
   std::vector<Conversion> conversions;
+  // The insertions of a secret tensor into a cleartext tensor that is not
+  // zero.
+  std::vector<tensor::InsertSliceOp> cleartextDestinations;
 
   LogicalResult analyze() {
     // With `skipUnsupported`, the diagnostics of a failed analysis are not
@@ -413,7 +417,13 @@ struct StridedLayoutPropagation
 
   // The inserted tensor is moved into its box by a transform. The result
   // keeps the layout of the tensor inserted into, or, when that tensor is
-  // empty, gets a layout that follows the inserted tensor.
+  // cleartext, gets a layout that follows the inserted tensor.
+  //
+  // One of the two tensors may be cleartext, which is what a concatenation
+  // of secret and cleartext tensors decomposes into. A cleartext tensor that
+  // is inserted is packed in the layout its box has within the result, so
+  // that it is added without moving. A cleartext tensor that is inserted
+  // into is packed in the layout of the result, with its box cleared.
   LogicalResult visitInsertSlice(tensor::InsertSliceOp op) {
     Value source = op.getSource();
     Value dest = op.getDest();
@@ -421,16 +431,61 @@ struct StridedLayoutPropagation
     if (!linear) {
       return op.emitOpError() << "requires static shapes and bounds";
     }
-    if (!isSecret(source) || isView(source) || isView(dest) ||
-        (!isSecret(dest) && !isZeroTensor(dest))) {
-      return op.emitOpError()
-             << "must insert a secret tensor into a secret or empty tensor";
+    if (isView(source) || isView(dest)) {
+      return op.emitOpError() << "reads a padded tensor";
     }
-    setLayout(op.getResult(),
-              isSecret(dest)
-                  ? StridedLayout(layouts[dest])
-                  : inducedOutputLayout(linear->spec, layouts[source]));
+    if (!isSecret(source)) {
+      StridedLayout out = layouts[dest];
+      std::optional<StridedLayout> box = insertedSourceLayout(op, out);
+      if (!box) {
+        return op.emitOpError()
+               << "inserts a cleartext tensor into a box that has no strided "
+                  "layout within the layout of the secret tensor";
+      }
+      convertOperand(op, op->getOpOperand(0), *box);
+      setLayout(op.getResult(), out);
+      return success();
+    }
+    if (isSecret(dest)) {
+      setLayout(op.getResult(), StridedLayout(layouts[dest]));
+      return success();
+    }
+    StridedLayout out = inducedOutputLayout(linear->spec, layouts[source]);
+    if (!isZeroTensor(dest)) {
+      cleartextDestinations.push_back(op);
+      convertOperand(op, op->getOpOperand(1), out);
+    }
+    setLayout(op.getResult(), out);
     return success();
+  }
+
+  // Prepares the cleartext tensors that secret tensors are inserted into for
+  // being packed: what is undefined in them becomes zero, and so does the box
+  // of the insertion unless it is known to be zero.
+  void clearCleartextDestinations() {
+    for (tensor::InsertSliceOp insert : cleartextDestinations) {
+      OpBuilder builder(insert);
+      Location loc = insert.getLoc();
+      // The tensor at the root of a chain of insertions.
+      OpOperand* root = &insert->getOpOperand(1);
+      while (auto earlier =
+                 root->get().getDefiningOp<tensor::InsertSliceOp>()) {
+        root = &earlier->getOpOperand(1);
+      }
+      if (auto empty = root->get().getDefiningOp<tensor::EmptyOp>()) {
+        OpBuilder rootBuilder(root->getOwner());
+        root->set(arith::ConstantOp::create(
+            rootBuilder, empty.getLoc(),
+            rootBuilder.getZeroAttr(empty.getType())));
+      }
+      if (isZeroWhereInserted(insert)) continue;
+      Value zeros = arith::ConstantOp::create(
+          builder, loc, builder.getZeroAttr(insert.getSourceType()));
+      Value cleared = tensor::InsertSliceOp::create(
+          builder, loc, zeros, insert.getDest(), insert.getMixedOffsets(),
+          insert.getMixedSizes(), insert.getMixedStrides());
+      insert->getOpOperand(1).set(cleared);
+    }
   }
 
   LogicalResult visitSlotwise(Operation* op) {

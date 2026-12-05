@@ -89,8 +89,16 @@ bool isZeroTensor(Value value);
 
 /// True if the tensor a `tensor.insert_slice` inserts into is zero at every
 /// position of the box: it is a zero tensor, or a chain of earlier insertions
-/// into one whose boxes are disjoint from this one.
+/// into one whose boxes are disjoint from this one or that put zeros into
+/// this box. The chain is followed through `tensor_ext.assign_layout`.
 bool isZeroWhereInserted(tensor::InsertSliceOp insert);
+
+/// The layout of the tensor a `tensor.insert_slice` inserts such that no
+/// element has to move when the result has the layout `result`: the layout
+/// of the box within the result. Nullopt if the bounds are not static or
+/// that layout has no strided form.
+std::optional<StridedLayout> insertedSourceLayout(tensor::InsertSliceOp insert,
+                                                  const StridedLayout& result);
 
 }  // namespace heir
 }  // namespace mlir

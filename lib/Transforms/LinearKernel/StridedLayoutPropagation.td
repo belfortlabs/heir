@@ -29,7 +29,9 @@ def StridedLayoutPropagation : Pass<"strided-layout-propagation"> {
   - `tensor.insert_slice` of a secret tensor keeps the layout of the tensor
     inserted into; the inserted tensor is moved into place. Chains of
     insertions into an empty tensor, which is what `tensor.concat` decomposes
-    into, are sums of such moves.
+    into, are sums of such moves. One of the two tensors may be cleartext: it
+    gets a `tensor_ext.assign_layout` to the layout in which it is added
+    without moving.
   - Other operations must have operands and results of one shape and are
     applied slot by slot. Secret operands whose layouts differ are converted
     with `tensor_ext.convert_layout` to the layout among them that needs the
