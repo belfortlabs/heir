@@ -22,6 +22,11 @@ def TensorExt_Dialect : Dialect {
         kLayoutAttrName = "tensor_ext.layout";
     constexpr const static ::llvm::StringLiteral
         kOriginalTypeAttrName = "tensor_ext.original_type";
+    // Set by strided-layout-propagation, when it leaves a module unchanged, on
+    // the operation it does not support (StringAttr: the reason).
+    // layout-propagation removes it and quotes it in its own diagnostics.
+    constexpr const static ::llvm::StringLiteral
+        kStridedUnsupportedAttrName = "tensor_ext.strided_unsupported";
     // Marks a rotate_and_reduce that is a linear transform the backend can take
     // directly, so implement-rotate-and-reduce leaves it alone.
     constexpr const static ::llvm::StringLiteral

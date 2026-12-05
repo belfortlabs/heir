@@ -1,14 +1,16 @@
 // RUN: heir-opt --strided-layout-propagation=skip-unsupported=true --split-input-file %s 2>&1 | FileCheck %s
 
 // A module with an operation outside the supported set is left as it was,
-// including the division that would otherwise become a multiplication.
+// including the division that would otherwise become a multiplication. The
+// operation is marked with the reason, for the diagnostics of
+// layout-propagation.
 
 // CHECK-NOT: error
 // CHECK: func.func @two_secret_inputs
 // CHECK-NOT: tensor_ext.layout
 // CHECK-NOT: tensor_ext.assign_layout
 // CHECK: arith.divf
-// CHECK: linalg.matmul
+// CHECK: linalg.matmul {tensor_ext.strided_unsupported = "'linalg.matmul' op has more than one secret input; only operations that are linear in one secret tensor are supported"}
 // CHECK-NOT: tensor_ext.layout
 func.func @two_secret_inputs(%a: !secret.secret<tensor<4x4xf32>>, %b: !secret.secret<tensor<4x4xf32>>) -> !secret.secret<tensor<4x4xf32>> {
   %init = arith.constant dense<0.0> : tensor<4x4xf32>
