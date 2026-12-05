@@ -241,6 +241,9 @@ struct LayoutPropagation : impl::LayoutPropagationBase<LayoutPropagation> {
 
   DenseMap<Value, Attribute> assignedLayouts;
   DataFlowSolver* solver;
+  // The operation at which `strided-layout-propagation` left this module
+  // unchanged, and its reason.
+  std::optional<std::pair<Location, std::string>> stridedUnsupported;
 };
 
 FailureOr<AssignLayoutOp> LayoutPropagation::assignDefaultLayoutForOpOperand(
@@ -297,11 +300,15 @@ LogicalResult LayoutPropagation::visitOperation(Operation* op) {
   // matrix have a kernel only over strided layouts.
   if (isa<linalg::MatvecOp, linalg::VecmatOp, linalg::ConvolutionOpInterface>(
           op)) {
-    return op->emitOpError()
-           << "is only supported with strided layouts, and "
-              "strided-layout-propagation did not apply to this module; run "
-              "that pass on its own to see which operation it does not "
+    InFlightDiagnostic diag = op->emitOpError()
+                              << "is only supported with strided layouts, and "
+                                 "strided-layout-propagation did not apply to "
+                                 "this module";
+    if (!stridedUnsupported) {
+      diag << "; run that pass on its own to see which operation it does not "
               "support";
+    }
+    return diag;
   }
 
   // If an operand has no layout, it may for example be produced as a plaintext
@@ -1699,6 +1706,25 @@ void LayoutPropagation::setResultLayoutAttr(Operation* op,
 void LayoutPropagation::runOnOperation() {
   // `strided-layout-propagation` has assigned the layouts of this module.
   if (tensor_ext::usesStridedLayouts(getOperation())) return;
+
+  getOperation()->walk([&](Operation* op) {
+    StringRef name = tensor_ext::TensorExtDialect::kStridedUnsupportedAttrName;
+    if (auto reason = op->getAttrOfType<StringAttr>(name)) {
+      stridedUnsupported = {op->getLoc(), reason.getValue().str()};
+      op->removeAttr(name);
+    }
+  });
+  // A program that the relation-based layouts do not handle may be one that
+  // was meant to get strided layouts, so every error names the operation that
+  // prevented those.
+  ScopedDiagnosticHandler handler(&getContext(), [&](Diagnostic& diag) {
+    if (stridedUnsupported && diag.getSeverity() == DiagnosticSeverity::Error) {
+      diag.attachNote(stridedUnsupported->first)
+          << "strided-layout-propagation stopped at this operation: "
+          << stridedUnsupported->second;
+    }
+    return failure();
+  });
 
   DataFlowSolver solver;
   dataflow::loadBaselineAnalyses(solver);

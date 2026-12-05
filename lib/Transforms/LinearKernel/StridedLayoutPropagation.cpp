@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "lib/Dialect/Secret/IR/SecretOps.h"
@@ -134,19 +135,29 @@ struct StridedLayoutPropagation
 
   LogicalResult analyze() {
     // With `skipUnsupported`, the diagnostics of a failed analysis are not
-    // errors of the compilation.
+    // errors of the compilation. The reason is recorded on the operation that
+    // is not supported, for the diagnostics of `layout-propagation`.
+    std::string reason;
     ScopedDiagnosticHandler handler(&getContext(), [&](Diagnostic& diag) {
       if (!skipUnsupported) return failure();
       LLVM_DEBUG(llvm::dbgs()
                  << "strided layouts do not apply: " << diag.str() << "\n");
+      if (reason.empty()) reason = diag.str();
       return success();
     });
-    WalkResult result =
-        getOperation()->walk<WalkOrder::PreOrder>([&](Operation* op) {
-          return failed(visit(op)) ? WalkResult::interrupt()
-                                   : WalkResult::advance();
-        });
-    return result.wasInterrupted() ? failure() : success();
+    Operation* unsupported = nullptr;
+    getOperation()->walk<WalkOrder::PreOrder>([&](Operation* op) {
+      if (succeeded(visit(op))) return WalkResult::advance();
+      unsupported = op;
+      return WalkResult::interrupt();
+    });
+    if (!unsupported) return success();
+    if (skipUnsupported) {
+      unsupported->setAttr(
+          tensor_ext::TensorExtDialect::kStridedUnsupportedAttrName,
+          StringAttr::get(&getContext(), reason));
+    }
+    return failure();
   }
 
   void apply() {
