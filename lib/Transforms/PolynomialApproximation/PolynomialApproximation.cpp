@@ -72,10 +72,15 @@ using polynomial::PolynomialType;
 using polynomial::RingAttr;
 using polynomial::TypedChebyshevPolynomialAttr;
 
-// Emit an error on `op` and return failure
-// if any coefficient in `poly` is non-finite (NaN or infinity).
+// Emit an error on `op` and return failure if any coefficient in `poly` is
+// non-finite (NaN or infinity), or is finite but overflows the floating-point
+// element type of `type`, the type the polynomial is evaluated in. The second
+// happens when the function is astronomically large on part of the domain, as
+// for exp on a domain that reaches far into the positive numbers.
 LogicalResult checkApproximationFinite(Operation* op,
-                                       const ChebyshevPolynomial& poly) {
+                                       const ChebyshevPolynomial& poly,
+                                       Type type) {
+  auto floatType = dyn_cast<FloatType>(getElementTypeOrSelf(type));
   for (const APFloat& c : poly.getTerms()) {
     if (!c.isFinite()) {
       return op->emitError()
@@ -84,6 +89,20 @@ LogicalResult checkApproximationFinite(Operation* op,
                 "defined on the requested domain. Set `domain_lower`/"
                 "`domain_upper` on the op to a domain where the function is "
                 "defined.";
+    }
+    if (!floatType) continue;
+    APFloat converted = c;
+    bool losesInfo = false;
+    converted.convert(floatType.getFloatSemantics(),
+                      APFloat::rmNearestTiesToEven, &losesInfo);
+    if (!converted.isFinite()) {
+      return op->emitError()
+             << "polynomial approximation produced a coefficient ("
+             << c.convertToDouble() << ") that overflows the element type "
+             << floatType
+             << "; the function is too large on part of the requested domain. "
+                "Set `domain_lower`/`domain_upper` on the op to the range of "
+                "values the operand takes.";
     }
   }
   return success();
@@ -295,7 +314,8 @@ struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
     polynomial::ChebyshevPolynomial poly =
         approximation::caratheodoryFejerApproximation(
             cppFunc, degreeAttr.getInt(), domainLower, domainUpper);
-    if (failed(checkApproximationFinite(op, poly))) return failure();
+    if (failed(checkApproximationFinite(op, poly, op->getResult(0).getType())))
+      return failure();
     PolynomialType polyType =
         PolynomialType::get(ctx, RingAttr::get(Float64Type::get(ctx)));
     TypedChebyshevPolynomialAttr polyAttr =
@@ -428,7 +448,8 @@ struct ConvertBinaryConstOp : public OpRewritePattern<OpTy> {
           "domain_lower must be strictly less than domain_upper");
     ChebyshevPolynomial poly = approximation::caratheodoryFejerApproximation(
         unaryFunc, degreeAttr.getInt(), domainLower, domainUpper);
-    if (failed(checkApproximationFinite(op, poly))) return failure();
+    if (failed(checkApproximationFinite(op, poly, op->getResult(0).getType())))
+      return failure();
     PolynomialType polyType =
         PolynomialType::get(ctx, RingAttr::get(Float64Type::get(ctx)));
     TypedChebyshevPolynomialAttr polyAttr =
@@ -612,7 +633,7 @@ struct GoldschmidtApproximation : public OpRewritePattern<arith::DivFOp> {
     polynomial::ChebyshevPolynomial poly =
         polynomial::goldschmidtInitialApproximation(domainLower, domainUpper,
                                                     split.chebyshevDegree);
-    if (failed(checkApproximationFinite(op, poly))) return failure();
+    if (failed(checkApproximationFinite(op, poly, type))) return failure();
 
     MLIRContext* ctx = rewriter.getContext();
     PolynomialType polyType =
