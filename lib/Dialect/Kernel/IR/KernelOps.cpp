@@ -88,6 +88,15 @@ namespace mlir {
 namespace heir {
 namespace kernel {
 
+unsigned cheddarChebyshevDegree(ArrayAttr coefficients) {
+  unsigned degree = coefficients.empty() ? 0 : coefficients.size() - 1;
+  while (degree > 0 &&
+         std::abs(cast<FloatAttr>(coefficients[degree]).getValueAsDouble()) <
+             kCheddarZeroCoefficientThreshold)
+    --degree;
+  return degree;
+}
+
 int EvalChebyshevOp::getLevelsToDrop() {
   BackendName backend = BackendName::Lattigo;
 
@@ -114,13 +123,9 @@ int EvalChebyshevOp::getLevelsToDrop() {
   }
 
   int baseDepth = 0;
-  uint32_t degree = coefficients.size() - 1;
-  if (backend == BackendName::Cheddar) {
-    while (degree > 0 &&
-           std::abs(cast<FloatAttr>(coefficients[degree]).getValueAsDouble()) <
-               1e-9)
-      --degree;
-  }
+  uint32_t degree = backend == BackendName::Cheddar
+                        ? cheddarChebyshevDegree(getCoefficients())
+                        : coefficients.size() - 1;
   switch (backend) {
     case BackendName::Lattigo:
       baseDepth = lattigoChebyshevDepth(degree);
