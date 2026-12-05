@@ -642,6 +642,10 @@ void addSecretToSchemeDefaultConversionTargetsAndPatterns(
       ConvertInsertSlice, SecretGenericFuncCallConversion,
       SecretGenericOpConversion<tensor::EmptyOp, tensor::EmptyOp>,
       SecretGenericOpConversion<tensor::PadOp, tensor::PadOp>,
+      // A ciphertext does not record the width of the cleartext it encrypts,
+      // so the casts between cleartext types are identities.
+      SecretGenericOpIdentityConversion<arith::ExtFOp>,
+      SecretGenericOpIdentityConversion<arith::TruncFOp>,
       SecretGenericOpIdentityConversion<arith::ExtSIOp>,
       SecretGenericOpIdentityConversion<arith::ExtUIOp>,
       SecretGenericOpIdentityConversion<arith::FPToSIOp>,
