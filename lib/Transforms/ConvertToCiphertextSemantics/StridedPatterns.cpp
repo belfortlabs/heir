@@ -576,7 +576,9 @@ struct ConvertStridedTensorOp : public StridedPattern {
 // An insertion is the inserted tensor moved into its box, plus the tensor
 // inserted into with the box cleared. Clearing is skipped when the box is
 // known to be zero already, which is the case for the chains of insertions
-// that a concatenation decomposes into.
+// that a concatenation decomposes into. Nothing moves when the inserted
+// tensor already has the layout of its box, which is how a cleartext tensor
+// arrives.
 struct ConvertStridedInsertSlice : public StridedPattern {
   using StridedPattern::StridedPattern;
 
@@ -592,22 +594,57 @@ struct ConvertStridedInsertSlice : public StridedPattern {
 
     Operation* before = op->getPrevNode();
     rewriter.setInsertionPoint(op);
-    FailureOr<Value> moved = emitLinearTransform(
-        rewriter, op->getLoc(), *linear, *in, *out, operands[0], maxDiagonals);
-    if (failed(moved)) return failure();
-    Value result = *moved;
+    Location loc = op->getLoc();
+    Value result;
+    std::optional<StridedLayout> box = insertedSourceLayout(insert, *out);
+    if (box) box->normalize();
+    if (box == in) {
+      // The same slots, in a tensor with the result's number of ciphertexts.
+      result = operands[0];
+      int64_t numSlots = out->numSlots;
+      if (in->numCiphertexts() != out->numCiphertexts()) {
+        auto resultType = RankedTensorType::get(
+            {out->numCiphertexts(), numSlots},
+            cast<RankedTensorType>(result.getType()).getElementType());
+        Value zeros = arith::ConstantOp::create(
+            rewriter, loc, rewriter.getZeroAttr(resultType));
+        result = tensor::InsertSliceOp::create(
+            rewriter, loc, result, zeros,
+            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(0),
+                                   rewriter.getIndexAttr(0)},
+            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(in->numCiphertexts()),
+                                   rewriter.getIndexAttr(numSlots)},
+            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(1),
+                                   rewriter.getIndexAttr(1)});
+      }
+    } else {
+      FailureOr<Value> moved = emitLinearTransform(
+          rewriter, loc, *linear, *in, *out, operands[0], maxDiagonals);
+      if (failed(moved)) return failure();
+      result = *moved;
+    }
 
     if (!isZeroTensor(insert.getDest())) {
       Value kept = operands[1];
       if (!isZeroWhereInserted(insert)) {
         FailureOr<Value> cleared =
-            emitLinearTransform(rewriter, op->getLoc(), *matchLinearOp(op, 1),
-                                *out, *out, operands[1], maxDiagonals);
+            emitLinearTransform(rewriter, loc, *matchLinearOp(op, 1), *out,
+                                *out, operands[1], maxDiagonals);
         if (failed(cleared)) return failure();
         kept = *cleared;
       }
-      result = makeAppropriatelyTypedAddOp(rewriter, op->getLoc(), result, kept)
+      result = makeAppropriatelyTypedAddOp(rewriter, loc, result, kept)
                    ->getResult(0);
+    }
+    if (result == operands[0]) {
+      // A cast to the same type carries the new layout for the users; it is
+      // folded away after the conversion.
+      auto castOp = UnrealizedConversionCastOp::create(
+          rewriter, loc, result.getType(), result);
+      castOp->setAttr(kLayoutAttrName, op->getAttr(kLayoutAttrName));
+      markStridedConverted(castOp);
+      rewriter.replaceOp(op, castOp.getResult(0));
+      return success();
     }
     finish(op, result, before, rewriter);
     return success();

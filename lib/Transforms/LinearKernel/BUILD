@@ -11,7 +11,9 @@ cc_library(
     srcs = ["LinearOp.cpp"],
     hdrs = ["LinearOp.h"],
     deps = [
+        "@heir//lib/Dialect/TensorExt/IR:Dialect",
         "@heir//lib/Utils/Layout:LinearSpec",
+        "@heir//lib/Utils/Layout:StridedLayout",
         "@llvm-project//llvm:Support",
         "@llvm-project//mlir:ArithDialect",
         "@llvm-project//mlir:DialectUtils",
