@@ -8,13 +8,17 @@ def CompareToSignRewrite : Pass<"compare-to-sign-rewrite"> {
   let description = [{
     This pass rewrites arith.cmpi/cmpf <pred> %a, %b to some combination of
     add/mul and sign operations. Since `math_ext.sign` returns -1, 0, or 1 for
-    negative, zero, or positive inputs respectively, the strict comparisons
-    are rewritten as
+    negative, zero, or positive inputs respectively, the comparisons are
+    rewritten as
 
-      a < b  ->  0.5 * (sign(b - a) + 1)
-      a > b  ->  0.5 * (sign(a - b) + 1)
+      a < b, a <= b  ->  0.5 * (sign(b - a) + 1)
+      a > b, a >= b  ->  0.5 * (sign(a - b) + 1)
 
-    TODO(#1929): support the remaining predicates (equality, <=, >=).
+    The strict and the non-strict comparison only differ for `a == b`, where
+    the expression is 0.5 for both. The operands may be scalars or statically
+    shaped tensors.
+
+    TODO(#1929): support the equality predicates.
 
     (* example filepath=tests/Transforms/compare_to_sign_rewrite/doctest.mlir *)
   }];

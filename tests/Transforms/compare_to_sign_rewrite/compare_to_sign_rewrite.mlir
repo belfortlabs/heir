@@ -150,3 +150,79 @@ func.func @cmpi_eq(%a: i32, %b: i32) -> i1 {
   %0 = arith.cmpi eq, %a, %b : i32
   return %0 : i1
 }
+
+// The non-strict comparisons use the expression of the strict ones.
+
+// CHECK: func @cmpf_ole
+// CHECK-SAME: [[A:%.*]]: f32, [[B:%.*]]: f32
+func.func @cmpf_ole(%a: f32, %b: f32) -> i1 {
+  // CHECK: [[SUB:%.*]] = arith.subf [[B]], [[A]]
+  // CHECK: math_ext.sign [[SUB]]
+  // CHECK-NOT: arith.cmpf
+  %0 = arith.cmpf ole, %a, %b : f32
+  return %0 : i1
+}
+
+// CHECK: func @cmpf_uge
+// CHECK-SAME: [[A:%.*]]: f32, [[B:%.*]]: f32
+func.func @cmpf_uge(%a: f32, %b: f32) -> i1 {
+  // CHECK: [[SUB:%.*]] = arith.subf [[A]], [[B]]
+  // CHECK: math_ext.sign [[SUB]]
+  // CHECK-NOT: arith.cmpf
+  %0 = arith.cmpf uge, %a, %b : f32
+  return %0 : i1
+}
+
+// CHECK: func @cmpi_sle
+// CHECK-SAME: [[A:%.*]]: i32, [[B:%.*]]: i32
+func.func @cmpi_sle(%a: i32, %b: i32) -> i1 {
+  // CHECK-DAG: [[FA:%.*]] = arith.sitofp [[A]] : i32 to f32
+  // CHECK-DAG: [[FB:%.*]] = arith.sitofp [[B]] : i32 to f32
+  // CHECK: [[SUB:%.*]] = arith.subf [[FB]], [[FA]]
+  // CHECK: math_ext.sign [[SUB]]
+  // CHECK-NOT: arith.cmpi
+  %0 = arith.cmpi sle, %a, %b : i32
+  return %0 : i1
+}
+
+// Comparisons of tensors used to crash the pass, which built the constants
+// with the operand type as a float type.
+
+// CHECK: func @cmpf_tensor
+// CHECK-SAME: [[A:%.*]]: tensor<1x8xf64>, [[B:%.*]]: tensor<1x8xf64>
+func.func @cmpf_tensor(%a: tensor<1x8xf64>, %b: tensor<1x8xf64>) -> tensor<1x8xi1> {
+  // CHECK: [[SUB:%.*]] = arith.subf [[A]], [[B]] : tensor<1x8xf64>
+  // CHECK: [[SIGN:%.*]] = math_ext.sign [[SUB]] : tensor<1x8xf64>
+  // CHECK-DAG: [[ONE:%.*]] = arith.constant dense<1.0{{.*}}> : tensor<1x8xf64>
+  // CHECK-DAG: [[HALF:%.*]] = arith.constant dense<5.0{{.*}}> : tensor<1x8xf64>
+  // CHECK: [[ADD:%.*]] = arith.addf [[SIGN]], [[ONE]]
+  // CHECK: [[MUL:%.*]] = arith.mulf [[ADD]], [[HALF]]
+  // CHECK: [[RES:%.*]] = arith.fptosi [[MUL]] : tensor<1x8xf64> to tensor<1x8xi1>
+  // CHECK-NOT: arith.cmpf
+  %0 = arith.cmpf oge, %a, %b : tensor<1x8xf64>
+  // CHECK: return [[RES]]
+  return %0 : tensor<1x8xi1>
+}
+
+// CHECK: func @cmpi_tensor
+// CHECK-SAME: [[A:%.*]]: tensor<4xi32>, [[B:%.*]]: tensor<4xi32>
+func.func @cmpi_tensor(%a: tensor<4xi32>, %b: tensor<4xi32>) -> tensor<4xi1> {
+  // CHECK-DAG: [[FA:%.*]] = arith.sitofp [[A]] : tensor<4xi32> to tensor<4xf32>
+  // CHECK-DAG: [[FB:%.*]] = arith.sitofp [[B]] : tensor<4xi32> to tensor<4xf32>
+  // CHECK: [[SUB:%.*]] = arith.subf [[FB]], [[FA]] : tensor<4xf32>
+  // CHECK: math_ext.sign [[SUB]] : tensor<4xf32>
+  // CHECK: arith.fptosi {{.*}} : tensor<4xf32> to tensor<4xi1>
+  // CHECK-NOT: arith.cmpi
+  %0 = arith.cmpi slt, %a, %b : tensor<4xi32>
+  return %0 : tensor<4xi1>
+}
+
+// A tensor of unknown shape has no constant of its type; the comparison stays.
+
+// CHECK: func @cmpf_dynamic
+func.func @cmpf_dynamic(%a: tensor<?xf32>, %b: tensor<?xf32>) -> tensor<?xi1> {
+  // CHECK: arith.cmpf olt
+  // CHECK-NOT: math_ext.sign
+  %0 = arith.cmpf olt, %a, %b : tensor<?xf32>
+  return %0 : tensor<?xi1>
+}
