@@ -70,6 +70,25 @@ func.func @inverted_domain_default_lower_exp(%x: f32 {secret.secret}) -> f32 {
 
 // -----
 
+// exp reaches e^286 on this domain, so the coefficients of its approximation
+// (about 1e123) overflow f32. Such a domain comes from widening a calibrated
+// range of negative values about its centre.
+func.func @coefficient_overflow_exp(%x: tensor<4xf32> {secret.secret}) -> tensor<4xf32> {
+  // expected-error@+1 {{overflows the element type}}
+  %0 = math.exp %x {domain_lower = -865.418 : f64, domain_upper = 285.9055 : f64} : tensor<4xf32>
+  return %0 : tensor<4xf32>
+}
+
+// -----
+
+// The same function on the range its operand takes is accepted.
+func.func @no_coefficient_overflow_exp(%x: tensor<4xf32> {secret.secret}) -> tensor<4xf32> {
+  %0 = math.exp %x {domain_lower = -577.587 : f64, domain_upper = -1.925 : f64} : tensor<4xf32>
+  return %0 : tensor<4xf32>
+}
+
+// -----
+
 // A valid domain must NOT be rejected. --verify-diagnostics fails the test on
 // any unexpected diagnostic, so the absence of an expected-error here is the
 // assertion that the check does not over-trigger.
