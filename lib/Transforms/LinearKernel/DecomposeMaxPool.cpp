@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "llvm/include/llvm/ADT/APFloat.h"               // from @llvm-project
+#include "llvm/include/llvm/ADT/STLFunctionalExtras.h"   // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"           // from @llvm-project
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
@@ -71,12 +72,25 @@ struct Axis {
   }
 };
 
-struct DecomposeMaxPoolPattern
-    : public OpRewritePattern<linalg::PoolingNchwMaxOp> {
-  using OpRewritePattern::OpRewritePattern;
+// The first of the window dimensions of a max pooling operation, which are
+// consecutive, or -1 if `op` is not one.
+int64_t firstWindowDim(Operation* op) {
+  if (isa<linalg::PoolingNcwMaxOp, linalg::PoolingNchwMaxOp>(op)) return 2;
+  if (isa<linalg::PoolingNwcMaxOp, linalg::PoolingNhwcMaxOp,
+          linalg::PoolingNdhwcMaxOp>(op)) {
+    return 1;
+  }
+  return -1;
+}
 
-  LogicalResult matchAndRewrite(linalg::PoolingNchwMaxOp op,
+struct DecomposeMaxPoolPattern
+    : public OpInterfaceRewritePattern<linalg::LinalgOp> {
+  using OpInterfaceRewritePattern::OpInterfaceRewritePattern;
+
+  LogicalResult matchAndRewrite(linalg::LinalgOp op,
                                 PatternRewriter& rewriter) const override {
+    int64_t first = firstWindowDim(op);
+    if (first < 0) return failure();
     Location loc = op.getLoc();
     Value input = op.getDpsInputs()[0];
     Value window = op.getDpsInputs()[1];
@@ -95,16 +109,23 @@ struct DecomposeMaxPoolPattern
       return rewriter.notifyMatchFailure(
           op, "the initial value is not the identity of the maximum");
     }
+    int64_t rank = resultType.getRank();
+    int64_t numWindowDims = windowType.getRank();
+    auto isWindowDim = [&](int64_t dim) {
+      return dim >= first && dim < first + numWindowDims;
+    };
 
     // A pad with the identity of the maximum is replaced by a zero pad.
     Value source = input;
-    SmallVector<int64_t> low(4, 0);
+    SmallVector<int64_t> low(rank, 0);
     auto pad = input.getDefiningOp<tensor::PadOp>();
     bool foldPad = pad && pad.getLow().empty() && pad.getHigh().empty() &&
                    pad.getSourceType().hasStaticShape() &&
-                   isMaxIdentity(pad.getConstantPaddingValue()) &&
-                   pad.getStaticLow()[0] == 0 && pad.getStaticLow()[1] == 0 &&
-                   pad.getStaticHigh()[0] == 0 && pad.getStaticHigh()[1] == 0;
+                   isMaxIdentity(pad.getConstantPaddingValue());
+    for (int64_t dim = 0; foldPad && dim < rank; ++dim) {
+      if (isWindowDim(dim)) continue;
+      foldPad = pad.getStaticLow()[dim] == 0 && pad.getStaticHigh()[dim] == 0;
+    }
     if (foldPad) {
       source = pad.getSource();
       low.assign(pad.getStaticLow().begin(), pad.getStaticLow().end());
@@ -112,21 +133,20 @@ struct DecomposeMaxPoolPattern
     ArrayRef<int64_t> sourceShape =
         cast<RankedTensorType>(source.getType()).getShape();
 
-    auto strides = op.getStrides().getValues<int64_t>();
-    auto dilations = op.getDilations().getValues<int64_t>();
-    Axis axes[2];
-    for (int i = 0; i < 2; ++i) {
-      axes[i] = {sourceShape[2 + i],
-                 resultType.getShape()[2 + i],
-                 windowType.getShape()[i],
-                 strides[i],
-                 dilations[i],
-                 low[2 + i]};
+    auto strides =
+        cast<DenseIntElementsAttr>(op->getAttr("strides")).getValues<int64_t>();
+    auto dilations = cast<DenseIntElementsAttr>(op->getAttr("dilations"))
+                         .getValues<int64_t>();
+    SmallVector<Axis> axes;
+    for (int64_t i = 0; i < numWindowDims; ++i) {
+      axes.push_back({sourceShape[first + i], resultType.getShape()[first + i],
+                      windowType.getShape()[i], strides[i], dilations[i],
+                      low[first + i]});
     }
 
     // A tap that never reads padding stands in for the others where they do.
-    int64_t anchor[2] = {-1, -1};
-    for (int i = 0; i < 2; ++i) {
+    SmallVector<int64_t> anchor(numWindowDims, -1);
+    for (int64_t i = 0; i < numWindowDims; ++i) {
       for (int64_t tap = 0; tap < axes[i].kernel && anchor[i] < 0; ++tap) {
         if (!axes[i].tapReadsPadding(tap)) anchor[i] = tap;
       }
@@ -146,17 +166,21 @@ struct DecomposeMaxPoolPattern
                                        pad.getMixedHighPad(), zero);
     }
 
-    AffineMap identity = rewriter.getMultiDimIdentityMap(4);
-    SmallVector<utils::IteratorType> iterators(4,
+    AffineMap identity = rewriter.getMultiDimIdentityMap(rank);
+    SmallVector<utils::IteratorType> iterators(rank,
                                                utils::IteratorType::parallel);
-    auto emitTap = [&](int64_t tapH, int64_t tapW) -> Value {
-      AffineExpr n, c, h, w;
-      bindDims(rewriter.getContext(), n, c, h, w);
-      AffineMap read =
-          AffineMap::get(4, 0,
-                         {n, c, h * axes[0].stride + tapH * axes[0].dilation,
-                          w * axes[1].stride + tapW * axes[1].dilation},
-                         rewriter.getContext());
+    // `tap` holds one window position per window dimension.
+    auto emitTap = [&](ArrayRef<int64_t> tap) -> Value {
+      SmallVector<AffineExpr> exprs;
+      for (int64_t dim = 0; dim < rank; ++dim) {
+        AffineExpr expr = rewriter.getAffineDimExpr(dim);
+        if (isWindowDim(dim)) {
+          const Axis& axis = axes[dim - first];
+          expr = expr * axis.stride + tap[dim - first] * axis.dilation;
+        }
+        exprs.push_back(expr);
+      }
+      AffineMap read = AffineMap::get(rank, 0, exprs, rewriter.getContext());
       Value empty = tensor::EmptyOp::create(rewriter, loc,
                                             resultType.getShape(), elementType);
       return linalg::GenericOp::create(
@@ -169,47 +193,77 @@ struct DecomposeMaxPoolPattern
           .getResult(0);
     };
 
-    Value anchorTap = emitTap(anchor[0], anchor[1]);
-    std::vector<Value> taps;
-    for (int64_t tapH = 0; tapH < axes[0].kernel; ++tapH) {
-      for (int64_t tapW = 0; tapW < axes[1].kernel; ++tapW) {
-        if (tapH == anchor[0] && tapW == anchor[1]) {
-          taps.push_back(anchorTap);
-          continue;
-        }
-        Value tap = emitTap(tapH, tapW);
-        if (axes[0].tapReadsPadding(tapH) || axes[1].tapReadsPadding(tapW)) {
-          // Where this tap read padding it is zero; add the anchor there.
-          std::vector<APFloat> mask;
-          const llvm::fltSemantics& semantics =
-              cast<FloatType>(elementType).getFloatSemantics();
-          for (int64_t i = 0; i < axes[0].outputSize; ++i) {
-            for (int64_t j = 0; j < axes[1].outputSize; ++j) {
-              bool padding = axes[0].readsPadding(i, tapH) ||
-                             axes[1].readsPadding(j, tapW);
-              APFloat value(padding ? 1.0 : 0.0);
-              bool losesInfo;
-              value.convert(semantics, APFloat::rmNearestTiesToEven,
-                            &losesInfo);
-              mask.push_back(value);
-            }
-          }
-          auto maskType = RankedTensorType::get(
-              {axes[0].outputSize, axes[1].outputSize}, elementType);
-          Value maskValue = arith::ConstantOp::create(
-              rewriter, loc, DenseElementsAttr::get(maskType, mask));
-          Value empty = tensor::EmptyOp::create(
-              rewriter, loc, resultType.getShape(), elementType);
-          Value broadcast =
-              linalg::BroadcastOp::create(rewriter, loc, maskValue, empty,
-                                          ArrayRef<int64_t>{0, 1})
-                  ->getResult(0);
-          Value standIn =
-              arith::MulFOp::create(rewriter, loc, anchorTap, broadcast);
-          tap = arith::AddFOp::create(rewriter, loc, tap, standIn);
-        }
-        taps.push_back(tap);
+    // The dimensions of the result that a mask over the windows is broadcast
+    // along, and the shape of such a mask.
+    SmallVector<int64_t> broadcastDims;
+    SmallVector<int64_t> maskShape;
+    int64_t numWindows = 1;
+    for (int64_t dim = 0; dim < rank; ++dim) {
+      if (!isWindowDim(dim)) {
+        broadcastDims.push_back(dim);
+        continue;
       }
+      maskShape.push_back(axes[dim - first].outputSize);
+      numWindows *= axes[dim - first].outputSize;
+    }
+    // The positions along each window dimension of the row-major index
+    // `index` into a box of the sizes that `size` returns.
+    auto positions = [&](int64_t index,
+                         llvm::function_ref<int64_t(const Axis&)> size) {
+      SmallVector<int64_t> result(numWindowDims);
+      for (int64_t i = numWindowDims - 1; i >= 0; --i) {
+        result[i] = index % size(axes[i]);
+        index /= size(axes[i]);
+      }
+      return result;
+    };
+    auto kernelSize = [](const Axis& axis) { return axis.kernel; };
+    auto outputSize = [](const Axis& axis) { return axis.outputSize; };
+    int64_t numTaps = 1;
+    for (const Axis& axis : axes) numTaps *= axis.kernel;
+
+    Value anchorTap = emitTap(anchor);
+    std::vector<Value> taps;
+    for (int64_t tapIndex = 0; tapIndex < numTaps; ++tapIndex) {
+      SmallVector<int64_t> tapAt = positions(tapIndex, kernelSize);
+      if (tapAt == anchor) {
+        taps.push_back(anchorTap);
+        continue;
+      }
+      Value tap = emitTap(tapAt);
+      bool readsPadding = false;
+      for (int64_t i = 0; i < numWindowDims; ++i) {
+        readsPadding |= axes[i].tapReadsPadding(tapAt[i]);
+      }
+      if (readsPadding) {
+        // Where this tap read padding it is zero; add the anchor there.
+        std::vector<APFloat> mask;
+        const llvm::fltSemantics& semantics =
+            cast<FloatType>(elementType).getFloatSemantics();
+        for (int64_t windowIndex = 0; windowIndex < numWindows; ++windowIndex) {
+          SmallVector<int64_t> windowAt = positions(windowIndex, outputSize);
+          bool padding = false;
+          for (int64_t i = 0; i < numWindowDims; ++i) {
+            padding |= axes[i].readsPadding(windowAt[i], tapAt[i]);
+          }
+          APFloat value(padding ? 1.0 : 0.0);
+          bool losesInfo;
+          value.convert(semantics, APFloat::rmNearestTiesToEven, &losesInfo);
+          mask.push_back(value);
+        }
+        auto maskType = RankedTensorType::get(maskShape, elementType);
+        Value maskValue = arith::ConstantOp::create(
+            rewriter, loc, DenseElementsAttr::get(maskType, mask));
+        Value empty = tensor::EmptyOp::create(
+            rewriter, loc, resultType.getShape(), elementType);
+        Value broadcast = linalg::BroadcastOp::create(rewriter, loc, maskValue,
+                                                      empty, broadcastDims)
+                              ->getResult(0);
+        Value standIn =
+            arith::MulFOp::create(rewriter, loc, anchorTap, broadcast);
+        tap = arith::AddFOp::create(rewriter, loc, tap, standIn);
+      }
+      taps.push_back(tap);
     }
 
     // max(a, b) = b + max(a - b, 0).
