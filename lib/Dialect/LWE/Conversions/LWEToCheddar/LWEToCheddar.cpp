@@ -404,8 +404,22 @@ struct ConvertCKKSRotateOp : public OpConversionPattern<ckks::RotateOp> {
                                .getPolynomialModulus()
                                .getPolynomial()
                                .getDegree();
-      int64_t distance =
-          normalizeRotation(staticShift.getInt(), ringDegree / 2);
+      // The runtime reduces a rotation distance modulo the slot count of the
+      // ciphertext, which is below the ring's N/2 when the ciphertexts are
+      // sparsely packed (a bootstrapping ring with fewer requested slots). A
+      // distance at or above that count would name the key of one Galois
+      // element while the runtime applies another, which decrypts to noise.
+      int64_t slots = ringDegree / 2;
+      if (auto requested =
+              op->getParentOfType<ModuleOp>()->getAttrOfType<IntegerAttr>(
+                  kRequestedSlotCountAttrName)) {
+        if (requested.getInt() <= 0 || slots % requested.getInt() != 0)
+          return op->emitOpError()
+                 << "requested slot count " << requested.getInt()
+                 << " does not divide the " << slots << " slots of the ring";
+        slots = requested.getInt();
+      }
+      int64_t distance = normalizeRotation(staticShift.getInt(), slots);
       if (distance == 0) {
         rewriter.replaceOp(op, adaptor.getInput());
         return success();
