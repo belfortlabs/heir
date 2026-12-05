@@ -10,11 +10,9 @@
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
-#include "mlir/include/mlir/Dialect/Utils/StructuredOpsUtils.h"  // from @llvm-project
-#include "mlir/include/mlir/IR/AffineExpr.h"    // from @llvm-project
-#include "mlir/include/mlir/IR/AffineMap.h"     // from @llvm-project
-#include "mlir/include/mlir/IR/Matchers.h"      // from @llvm-project
-#include "mlir/include/mlir/IR/PatternMatch.h"  // from @llvm-project
+#include "mlir/include/mlir/IR/Matchers.h"               // from @llvm-project
+#include "mlir/include/mlir/IR/OpDefinition.h"           // from @llvm-project
+#include "mlir/include/mlir/IR/PatternMatch.h"           // from @llvm-project
 #include "mlir/include/mlir/Transforms/WalkPatternRewriteDriver.h"  // from @llvm-project
 
 namespace mlir {
@@ -166,31 +164,27 @@ struct DecomposeMaxPoolPattern
                                        pad.getMixedHighPad(), zero);
     }
 
-    AffineMap identity = rewriter.getMultiDimIdentityMap(rank);
-    SmallVector<utils::IteratorType> iterators(rank,
-                                               utils::IteratorType::parallel);
-    // `tap` holds one window position per window dimension.
+    // `tap` holds one window position per window dimension. The tap is the
+    // slice that starts at that position and steps by the stride.
     auto emitTap = [&](ArrayRef<int64_t> tap) -> Value {
-      SmallVector<AffineExpr> exprs;
+      SmallVector<OpFoldResult> offsets;
+      SmallVector<OpFoldResult> sizes;
+      SmallVector<OpFoldResult> steps;
       for (int64_t dim = 0; dim < rank; ++dim) {
-        AffineExpr expr = rewriter.getAffineDimExpr(dim);
+        int64_t offset = 0;
+        int64_t step = 1;
         if (isWindowDim(dim)) {
           const Axis& axis = axes[dim - first];
-          expr = expr * axis.stride + tap[dim - first] * axis.dilation;
+          offset = tap[dim - first] * axis.dilation;
+          step = axis.stride;
         }
-        exprs.push_back(expr);
+        offsets.push_back(rewriter.getIndexAttr(offset));
+        sizes.push_back(rewriter.getIndexAttr(resultType.getDimSize(dim)));
+        steps.push_back(rewriter.getIndexAttr(step));
       }
-      AffineMap read = AffineMap::get(rank, 0, exprs, rewriter.getContext());
-      Value empty = tensor::EmptyOp::create(rewriter, loc,
-                                            resultType.getShape(), elementType);
-      return linalg::GenericOp::create(
-                 rewriter, loc, TypeRange{resultType}, ValueRange{readFrom},
-                 ValueRange{empty}, ArrayRef<AffineMap>{read, identity},
-                 iterators,
-                 [](OpBuilder& b, Location loc, ValueRange args) {
-                   linalg::YieldOp::create(b, loc, args[0]);
-                 })
-          .getResult(0);
+      return tensor::ExtractSliceOp::create(rewriter, loc, resultType, readFrom,
+                                            offsets, sizes, steps)
+          .getResult();
     };
 
     // The dimensions of the result that a mask over the windows is broadcast

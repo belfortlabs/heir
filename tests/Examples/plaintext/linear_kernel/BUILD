@@ -47,3 +47,12 @@ llvm_runner_test(
     main_c_src = "max_pool_test.cpp",
     mlir_src = "max_pool.mlir",
 )
+
+llvm_runner_test(
+    name = "max_pool_layout_test",
+    heir_opt_flags = [
+        "--mlir-to-plaintext-backend=plaintext-size=1024",
+    ],
+    main_c_src = "max_pool_layout_test.cpp",
+    mlir_src = "max_pool_layout.mlir",
+)

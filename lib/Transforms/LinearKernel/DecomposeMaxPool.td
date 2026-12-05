@@ -11,8 +11,9 @@ def DecomposeMaxPool : Pass<"decompose-max-pool"> {
   into operations that the linear kernel and the polynomial approximation
   handle:
 
-  - One tap per window position: a `linalg.generic` that copies the element
-    at that position of every window. Each tap is linear in the input.
+  - One tap per window position: a `tensor.extract_slice` that takes the
+    element at that position of every window. Its offset is the window
+    position and its stride is the stride of the pooling.
   - A balanced tree of maxima over the taps, where `max(a, b)` is written
     `b + max(a - b, 0)` so that each maximum is a ReLU.
 
