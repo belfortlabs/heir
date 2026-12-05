@@ -70,7 +70,9 @@ SmallVector<int64_t> carrierAxes(ArrayRef<ReassociationIndices> groups,
   return carrier;
 }
 
-View resolveView(Value value) {
+// The view of the tensor that `value` pads if `isPaddedView` is set, and of
+// `value` itself otherwise.
+View resolveView(Value value, bool isPaddedView) {
   size_t rank = cast<RankedTensorType>(value.getType()).getRank();
   View view;
   view.source = value;
@@ -80,7 +82,7 @@ View resolveView(Value value) {
     view.matrix.back()[axis] = 1;
   }
 
-  Operation* pad = findFoldablePad(value);
+  Operation* pad = isPaddedView ? findFoldablePad(value) : nullptr;
   if (!pad) return view;
 
   // `view.matrix` has one row per axis of `cursor` and one column per axis
@@ -128,6 +130,32 @@ View resolveView(Value value) {
   for (int64_t low : padOp.getStaticLow()) view.offset.push_back(-low);
   view.source = padOp.getSource();
   return view;
+}
+
+// Sets the input side of `spec` for a reader of `value` whose loops read the
+// index `map * loops + consts` of it. If `isPaddedView` is set, the read is
+// expressed in the indices of the tensor `value` is a padded view of. Returns
+// the tensor the spec reads.
+Value readThroughView(Value value, bool isPaddedView, const IntMatrix& map,
+                      const std::vector<int64_t>& consts, LinearSpec& spec) {
+  View view = resolveView(value, isPaddedView);
+  ArrayRef<int64_t> sourceShape =
+      cast<RankedTensorType>(view.source.getType()).getShape();
+  size_t numLoops = spec.loops.size();
+  spec.inShape.assign(sourceShape.begin(), sourceShape.end());
+  spec.inMap.assign(sourceShape.size(), std::vector<int64_t>(numLoops, 0));
+  spec.inOffset = view.offset;
+  for (size_t sourceAxis = 0; sourceAxis < sourceShape.size(); ++sourceAxis) {
+    for (size_t axis = 0; axis < view.matrix[sourceAxis].size(); ++axis) {
+      int64_t weight = view.matrix[sourceAxis][axis];
+      if (weight == 0) continue;
+      for (size_t loop = 0; loop < numLoops; ++loop) {
+        spec.inMap[sourceAxis][loop] += weight * map[axis][loop];
+      }
+      spec.inOffset[sourceAxis] += weight * consts[axis];
+    }
+  }
+  return view.source;
 }
 
 // The body of a linalg operation, read as `out + f(x)` or `f(x)`.
@@ -449,19 +477,23 @@ std::optional<StridedLayout> boxLayout(const StridedLayout& in,
   return sliced->collapse(droppedDimGroups(dropped, offsets.size()));
 }
 
-std::optional<LinearOp> matchSlice(tensor::ExtractSliceOp slice) {
+std::optional<LinearOp> matchSlice(tensor::ExtractSliceOp slice,
+                                   bool readsPaddedView) {
   if (!isStaticSlice(slice)) return std::nullopt;
   LinearOp result;
-  result.source = slice.getSource();
   size_t rank = slice.getSourceType().getRank();
-  setShape(result.spec.inShape, slice.getSourceType().getShape());
   setShape(result.spec.outShape, slice.getResultType().getShape());
   setShape(result.spec.loops, slice.getStaticSizes());
-  setShape(result.spec.inOffset, slice.getStaticOffsets());
-  result.spec.inMap = identityRows(rank);
+  // Loop `i` reads index `offset + stride * i` of the sliced tensor, which
+  // may be a padded view.
+  IntMatrix steps = identityRows(rank);
   for (size_t axis = 0; axis < rank; ++axis) {
-    result.spec.inMap[axis][axis] = slice.getStaticStrides()[axis];
+    steps[axis][axis] = slice.getStaticStrides()[axis];
   }
+  std::vector<int64_t> offsets(slice.getStaticOffsets().begin(),
+                               slice.getStaticOffsets().end());
+  result.source = readThroughView(slice.getSource(), readsPaddedView, steps,
+                                  offsets, result.spec);
   llvm::SmallBitVector dropped = slice.getDroppedDims();
   IntMatrix rows = identityRows(rank);
   for (size_t axis = 0; axis < rank; ++axis) {
@@ -655,7 +687,7 @@ std::optional<StridedLayout> relabeledLayout(Operation* op,
   auto linalgOp = dyn_cast<linalg::LinalgOp>(op);
   if (!linalgOp || linalgOp.getNumDpsInputs() != 1) return std::nullopt;
   std::optional<LinearOp> linear = matchLinearOp(op, 0);
-  if (!linear || linear->source != op->getOperand(0)) return std::nullopt;
+  if (!linear) return std::nullopt;
   std::optional<std::vector<int64_t>> perm = asPermutation(*linear);
   if (!perm) return std::nullopt;
   return in.transpose(*perm);
@@ -675,6 +707,16 @@ bool isOnlyReadLinearly(Value value) {
     Operation* user = use.getOwner();
     if (isViewReshape(user)) {
       if (!isOnlyReadLinearly(user->getResult(0))) return false;
+      continue;
+    }
+    if (isa<tensor::ExtractSliceOp>(user)) {
+      // A slice of a padded view is a linear transform that folds the pad.
+      // A slice of any other tensor may be that tensor's ciphertexts read
+      // through another layout, which leaves the unused slots as they are.
+      if (use.getOperandNumber() != 0 || !findFoldablePad(value) ||
+          !matchLinearOp(user, 0)) {
+        return false;
+      }
       continue;
     }
     auto linalgOp = dyn_cast<linalg::LinalgOp>(user);
@@ -742,7 +784,8 @@ LinearOp identityLinearOp(Value source) {
   return result;
 }
 
-std::optional<LinearOp> matchLinearOp(Operation* op, unsigned operandNumber) {
+std::optional<LinearOp> matchLinearOp(Operation* op, unsigned operandNumber,
+                                      bool readsPaddedView) {
   if (auto pad = dyn_cast<tensor::PadOp>(op)) {
     return operandNumber == 0 ? matchPad(pad) : std::nullopt;
   }
@@ -750,7 +793,8 @@ std::optional<LinearOp> matchLinearOp(Operation* op, unsigned operandNumber) {
     return operandNumber == 0 ? matchReshape(op) : std::nullopt;
   }
   if (auto slice = dyn_cast<tensor::ExtractSliceOp>(op)) {
-    return operandNumber == 0 ? matchSlice(slice) : std::nullopt;
+    return operandNumber == 0 ? matchSlice(slice, readsPaddedView)
+                              : std::nullopt;
   }
   if (auto insert = dyn_cast<tensor::InsertSliceOp>(op)) {
     if (operandNumber == 0) return matchInsertedSource(insert);
@@ -806,25 +850,9 @@ std::optional<LinearOp> matchLinearOp(Operation* op, unsigned operandNumber) {
   }
 
   // The operand's indices, mapped onto the indices of the tensor it views.
-  View view = resolveView(op->getOperand(operandNumber));
-  result.source = view.source;
-  ArrayRef<int64_t> sourceShape =
-      cast<RankedTensorType>(view.source.getType()).getShape();
-  result.spec.inShape.assign(sourceShape.begin(), sourceShape.end());
-  result.spec.inMap.assign(sourceShape.size(),
-                           std::vector<int64_t>(numLoops, 0));
-  result.spec.inOffset = view.offset;
-  for (size_t sourceAxis = 0; sourceAxis < sourceShape.size(); ++sourceAxis) {
-    for (size_t axis = 0; axis < view.matrix[sourceAxis].size(); ++axis) {
-      int64_t weight = view.matrix[sourceAxis][axis];
-      if (weight == 0) continue;
-      for (size_t loop = 0; loop < numLoops; ++loop) {
-        result.spec.inMap[sourceAxis][loop] +=
-            weight * maps[operandNumber][axis][loop];
-      }
-      result.spec.inOffset[sourceAxis] += weight * consts[operandNumber][axis];
-    }
-  }
+  result.source =
+      readThroughView(op->getOperand(operandNumber), readsPaddedView,
+                      maps[operandNumber], consts[operandNumber], result.spec);
 
   if (!analysis->isIdentity()) {
     result.coefficient = [analysis, maps, consts](OpBuilder& b, Location loc,

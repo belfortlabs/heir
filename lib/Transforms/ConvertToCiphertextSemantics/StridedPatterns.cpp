@@ -458,10 +458,11 @@ class StridedPattern : public ContextAwareConversionPattern {
     return asLayout(op->getAttr(kLayoutAttrName));
   }
 
-  // A result whose layout describes a tensor of another shape is a padded
-  // view of that tensor: it is the same ciphertexts.
-  bool isView(Operation* op, const StridedLayout& layout) const {
-    return cast<RankedTensorType>(op->getResult(0).getType()).getShape() !=
+  // A value whose layout describes a tensor of another shape is a padded
+  // view of that tensor: it is the same ciphertexts. `original` is the value
+  // before the conversion, which still has the type of the tensor.
+  bool isView(Value original, const StridedLayout& layout) const {
+    return cast<RankedTensorType>(original.getType()).getShape() !=
            ArrayRef<int64_t>(layout.shape);
   }
 
@@ -497,9 +498,10 @@ struct ConvertStridedTensorOp : public StridedPattern {
 
   bool isRelabel(Operation* op, ArrayRef<Value> operands,
                  const StridedLayout& out) const {
-    if (isView(op, out)) return true;
+    if (isView(op->getResult(0), out)) return true;
     std::optional<StridedLayout> in = layoutOf(operands[0]);
-    if (!in) return false;
+    // A reader of a padded view folds the pad and is a linear transform.
+    if (!in || isView(op->getOperand(0), *in)) return false;
     std::optional<StridedLayout> relabeled = relabeledLayout(op, *in);
     return relabeled && *relabeled == out;
   }
@@ -538,7 +540,8 @@ struct ConvertStridedTensorOp : public StridedPattern {
     for (; secretOperand < numInputs; ++secretOperand) {
       in = layoutOf(operands[secretOperand]);
       if (!in) continue;
-      linear = matchLinearOp(op, secretOperand);
+      linear = matchLinearOp(op, secretOperand,
+                             isView(op->getOperand(secretOperand), *in));
       break;
     }
     if (!linear || !in) return failure();

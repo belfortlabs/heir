@@ -367,7 +367,8 @@ struct StridedLayoutPropagation
       return op->emitOpError() << "has a secret output operand but no secret "
                                   "input, which is not supported";
     }
-    std::optional<LinearOp> linear = matchLinearOp(op, secretOperand);
+    std::optional<LinearOp> linear =
+        matchLinearOp(op, secretOperand, isView(op->getOperand(secretOperand)));
     if (!linear) {
       return op->emitOpError()
              << "is not a linear operation in its secret operand with "

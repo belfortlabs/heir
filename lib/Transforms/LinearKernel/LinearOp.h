@@ -22,9 +22,8 @@ struct LinearOp {
   LinearSpec spec;
 
   /// The tensor the spec reads. This is the operand itself, or, when the
-  /// operand is a zero `tensor.pad` (possibly behind reshapes that
-  /// `isViewReshape` accepts), the tensor that was padded. The padding is then
-  /// part of the spec: reads outside `source` are zero.
+  /// operand is read as a padded view, the tensor that was padded. The
+  /// padding is then part of the spec: reads outside `source` are zero.
   Value source;
 
   /// The value the result is added to, or null when there is none or it is
@@ -49,7 +48,13 @@ struct LinearOp {
 /// `tensor.insert_slice` is linear in both operands, and its result is the
 /// sum of the two readings: operand 0 is copied into the box, and operand 1
 /// is copied everywhere else, which is an identity with a 0/1 coefficient.
-std::optional<LinearOp> matchLinearOp(Operation* op, unsigned operandNumber);
+///
+/// `readsPaddedView` says that the operand is a zero `tensor.pad` (possibly
+/// behind reshapes that `isViewReshape` accepts) that does not exist as
+/// ciphertexts of its own. A linalg operation or a slice then reads the
+/// tensor that was padded, and the pad is folded into the spec.
+std::optional<LinearOp> matchLinearOp(Operation* op, unsigned operandNumber,
+                                      bool readsPaddedView = false);
 
 /// The layout of the result of an operation that only renames or selects
 /// elements of its first operand (a reshape, a slice, a transpose or any
@@ -75,7 +80,9 @@ Operation* findFoldablePad(Value value);
 bool isViewReshape(Operation* op);
 
 /// True if every user of `value` reads it as the secret operand of a linear
-/// operation, directly or through reshapes that `isViewReshape` accepts.
+/// operation, directly or through reshapes that `isViewReshape` accepts. A
+/// `tensor.extract_slice` counts only if `value` is a zero pad or such
+/// reshapes of one, since a slice of any other tensor may be a relabeling.
 /// Such readers take only the slots that hold elements, so zero padding
 /// never has to exist in a ciphertext and unused slots may hold any value.
 bool isOnlyReadLinearly(Value value);
