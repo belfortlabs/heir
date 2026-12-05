@@ -162,6 +162,7 @@ cc_library(
         "@heir//lib/Transforms/LinalgFuseLinearOps",
         "@heir//lib/Transforms/LinearKernel:CountOps",
         "@heir//lib/Transforms/LinearKernel:DecomposeMaxPool",
+        "@heir//lib/Transforms/LinearKernel:DecomposeProductReductions",
         "@heir//lib/Transforms/LinearKernel:ReluNormalization",
         "@heir//lib/Transforms/LinearKernel:StridedLayoutPropagation",
         "@heir//lib/Transforms/LowerPolynomialEval",

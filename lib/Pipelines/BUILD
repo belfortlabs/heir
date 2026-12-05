@@ -168,6 +168,7 @@ cc_library(
         "@heir//lib/Transforms/LinalgCanonicalizations",
         "@heir//lib/Transforms/LinalgFuseLinearOps",
         "@heir//lib/Transforms/LinearKernel:DecomposeMaxPool",
+        "@heir//lib/Transforms/LinearKernel:DecomposeProductReductions",
         "@heir//lib/Transforms/LinearKernel:StridedLayoutPropagation",
         "@heir//lib/Transforms/MemrefToArith:MemrefToArithRegistration",
         "@heir//lib/Transforms/OperationBalancer",

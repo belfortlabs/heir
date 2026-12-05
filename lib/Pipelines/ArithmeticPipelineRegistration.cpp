@@ -74,6 +74,7 @@
 #include "lib/Transforms/LinalgCanonicalizations/LinalgCanonicalizations.h"
 #include "lib/Transforms/LinalgFuseLinearOps/LinalgFuseLinearOps.h"
 #include "lib/Transforms/LinearKernel/DecomposeMaxPool.h"
+#include "lib/Transforms/LinearKernel/DecomposeProductReductions.h"
 #include "lib/Transforms/LinearKernel/StridedLayoutPropagation.h"
 #include "lib/Transforms/OperationBalancer/OperationBalancer.h"
 #include "lib/Transforms/OptimizeRelinearization/OptimizeRelinearization.h"
@@ -860,6 +861,9 @@ void linalgPreprocessingBuilder(OpPassManager& manager) {
   manager.addPass(createCSEPass());
   manager.addPass(createLinalgCanonicalizations());
   manager.addPass(createReductionCanonicalizations());
+  // A product over a dimension is not linear; the slices and elementwise
+  // products this leaves are operations that every layout handles.
+  manager.addPass(createDecomposeProductReductions());
   manager.addPass(createSoftmaxCanonicalizations());
 }
 

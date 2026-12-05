@@ -1,19 +1,19 @@
-#include "lib/Conversions/CheddarToEmitC/CheddarToEmitC.h"
-#include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
-#include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
-#include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
-#include "lib/Dialect/LWE/Conversions/LWEToCheddar/LWEToCheddar.h"
 #include "lib/Tools/HeirOptRegistration.h"
 
 #include <memory>
 #include <string>
 
+#include "lib/Conversions/CheddarToEmitC/CheddarToEmitC.h"
 #include "lib/Dialect/Arith/Conversions/ArithToCGGI/ArithToCGGI.h"
 #include "lib/Dialect/Arith/Conversions/ArithToCGGIQuart/ArithToCGGIQuart.h"
 #include "lib/Dialect/Arith/Conversions/ArithToModArith/ArithToModArith.h"
 #include "lib/Dialect/BGV/Conversions/BGVToLWE/BGVToLWE.h"
 #include "lib/Dialect/BGV/IR/BGVDialect.h"
 #include "lib/Dialect/CGGI/Conversions/CGGIToJaxite/CGGIToJaxite.h"
+#include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
+#include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
+#include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
+#include "lib/Dialect/LWE/Conversions/LWEToCheddar/LWEToCheddar.h"
 // This comment includes internal conversions
 #include "lib/Dialect/CGGI/Conversions/CGGIToSCIFRBool/CGGIToSCIFRBool.h"
 #include "lib/Dialect/CGGI/Conversions/CGGIToTfheRust/CGGIToTfheRust.h"
@@ -137,6 +137,7 @@
 #include "lib/Transforms/LinalgFuseLinearOps/LinalgFuseLinearOps.h"
 #include "lib/Transforms/LinearKernel/CountOps.h"
 #include "lib/Transforms/LinearKernel/DecomposeMaxPool.h"
+#include "lib/Transforms/LinearKernel/DecomposeProductReductions.h"
 #include "lib/Transforms/LinearKernel/ReluNormalization.h"
 #include "lib/Transforms/LinearKernel/StridedLayoutPropagation.h"
 #include "lib/Transforms/LowerPolynomialEval/LowerPolynomialEval.h"
@@ -504,6 +505,7 @@ void registerAllHEIRPasses() {
   registerLayoutPropagationPasses();
   registerLayoutOptimizationPasses();
   registerDecomposeMaxPoolPasses();
+  registerDecomposeProductReductionsPasses();
   registerStridedLayoutPropagationPasses();
   registerCountOpsPasses();
   registerReluNormalizationPasses();
