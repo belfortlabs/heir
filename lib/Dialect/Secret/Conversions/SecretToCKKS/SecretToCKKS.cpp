@@ -77,6 +77,42 @@ class SecretToCKKSTypeConverter : public SecretToRlweTypeConverter {
   }
 };
 
+// Whether the pass has a pattern for this arith operation on a secret.
+static bool hasPatternForArithmeticOnSecret(Operation* op) {
+  return isa<arith::AddFOp, arith::AddIOp, arith::SubFOp, arith::SubIOp,
+             arith::MulFOp, arith::MulIOp, arith::NegFOp, arith::DivFOp,
+             arith::ExtFOp, arith::TruncFOp, arith::ExtSIOp, arith::ExtUIOp,
+             arith::FPToSIOp, arith::FPToUIOp, arith::SIToFPOp,
+             arith::UIToFPOp>(op);
+}
+
+// Reports the arithmetic operations on secrets that the pass cannot convert,
+// such as an equality comparison or a function that no earlier pass replaced
+// with a polynomial. Without this check the conversion fails on the enclosing
+// secret.generic, with a message that does not name the operation.
+static LogicalResult checkArithmeticOnSecrets(Operation* module) {
+  LogicalResult result = success();
+  module->walk([&](secret::GenericOp generic) {
+    Block* body = generic.getBody();
+    for (Operation& op : body->getOperations()) {
+      StringRef dialect = op.getName().getDialectNamespace();
+      if (dialect != "arith" && dialect != "math" && dialect != "math_ext")
+        continue;
+      bool hasSecretOperand = llvm::any_of(op.getOperands(), [&](Value value) {
+        auto argument = dyn_cast<BlockArgument>(value);
+        return argument && argument.getOwner() == body;
+      });
+      if (!hasSecretOperand || hasPatternForArithmeticOnSecret(&op)) continue;
+      op.emitOpError() << "on an encrypted value is not supported in CKKS; an "
+                          "earlier pass has to rewrite it to additions and "
+                          "multiplications, for example with a polynomial "
+                          "approximation";
+      result = failure();
+    }
+  });
+  return result;
+}
+
 class SecretGenericPlaintextDivision
     : public SecretGenericOpConversion<arith::DivFOp, ckks::MulPlainOp> {
  public:
@@ -217,6 +253,8 @@ struct SecretToCKKS : public impl::SecretToCKKSBase<SecretToCKKS> {
     patterns.add<ConvertClientConceal>(typeConverter, context, usePublicKey,
                                        rlweRing.value());
     patterns.add<ConvertClientReveal>(typeConverter, context, rlweRing.value());
+
+    if (failed(checkArithmeticOnSecrets(module))) return signalPassFailure();
 
     if (failed(applyContextAwarePartialConversion(module, target,
                                                   std::move(patterns)))) {
