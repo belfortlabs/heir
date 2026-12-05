@@ -26,3 +26,25 @@ func.func @max_pool(%a: !secret.secret<tensor<1x1x4x4xf32>>) -> !secret.secret<t
   } -> !secret.secret<tensor<1x1x2x2xf32>>
   return %0 : !secret.secret<tensor<1x1x2x2xf32>>
 }
+
+// -----
+
+// A secret tensor read from within the body of an operation that does not
+// have it as an operand.
+// CHECK: 'linalg.generic' op reads a secret tensor that is not one of its operands
+func.func @captured(%a: !secret.secret<tensor<4xf32>>) -> !secret.secret<tensor<4xf32>> {
+  %empty = tensor.empty() : tensor<4xf32>
+  %three = arith.constant 3 : index
+  %0 = secret.generic(%a: !secret.secret<tensor<4xf32>>) {
+  ^body(%x: tensor<4xf32>):
+    %1 = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} outs(%empty : tensor<4xf32>) {
+    ^bb0(%out: f32):
+      %i = linalg.index 0 : index
+      %j = arith.subi %three, %i : index
+      %e = tensor.extract %x[%j] : tensor<4xf32>
+      linalg.yield %e : f32
+    } -> tensor<4xf32>
+    secret.yield %1 : tensor<4xf32>
+  } -> !secret.secret<tensor<4xf32>>
+  return %0 : !secret.secret<tensor<4xf32>>
+}
