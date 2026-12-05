@@ -598,25 +598,12 @@ struct ConvertStridedInsertSlice : public StridedPattern {
     Value result;
     std::optional<StridedLayout> box = insertedSourceLayout(insert, *out);
     if (box) box->normalize();
-    if (box == in) {
-      // The same slots, in a tensor with the result's number of ciphertexts.
+    if (box == in && in->numCiphertexts() == out->numCiphertexts()) {
+      // The inserted tensor already has its values in the result's slots.
+      // With a different number of ciphertexts the linear transform below
+      // moves the rows, so that the rows it does not write are the zero rows
+      // of a transform's result, which the later passes encrypt trivially.
       result = operands[0];
-      int64_t numSlots = out->numSlots;
-      if (in->numCiphertexts() != out->numCiphertexts()) {
-        auto resultType = RankedTensorType::get(
-            {out->numCiphertexts(), numSlots},
-            cast<RankedTensorType>(result.getType()).getElementType());
-        Value zeros = arith::ConstantOp::create(
-            rewriter, loc, rewriter.getZeroAttr(resultType));
-        result = tensor::InsertSliceOp::create(
-            rewriter, loc, result, zeros,
-            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(0),
-                                   rewriter.getIndexAttr(0)},
-            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(in->numCiphertexts()),
-                                   rewriter.getIndexAttr(numSlots)},
-            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(1),
-                                   rewriter.getIndexAttr(1)});
-      }
     } else {
       FailureOr<Value> moved = emitLinearTransform(
           rewriter, loc, *linear, *in, *out, operands[0], maxDiagonals);
