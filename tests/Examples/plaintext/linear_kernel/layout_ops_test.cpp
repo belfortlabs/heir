@@ -58,6 +58,21 @@ void _mlir_ciface_conv_clear_init__decrypt__result0(Tensor<4>* res, Ct* arg);
 void _mlir_ciface_product_reduce(Ct* res, Ct* x);
 void _mlir_ciface_product_reduce__encrypt__arg0(Ct* res, Tensor<2>* arg);
 void _mlir_ciface_product_reduce__decrypt__result0(Tensor<1>* res, Ct* arg);
+
+void _mlir_ciface_concat_cleartext(Ct* res, Ct* x, Ct* y, Tensor<2>* c1,
+                                   Tensor<2>* c2);
+void _mlir_ciface_concat_cleartext__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_concat_cleartext__encrypt__arg1(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_concat_cleartext__decrypt__result0(Tensor<2>* res, Ct* arg);
+
+void _mlir_ciface_insert_into_cleartext(Ct* res, Ct* x, Tensor<2>* d);
+void _mlir_ciface_insert_into_cleartext__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_insert_into_cleartext__decrypt__result0(Tensor<2>* res,
+                                                          Ct* arg);
+
+void _mlir_ciface_insert_cleartext(Ct* res, Ct* x, Tensor<2>* c);
+void _mlir_ciface_insert_cleartext__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_insert_cleartext__decrypt__result0(Tensor<2>* res, Ct* arg);
 }
 
 namespace {
@@ -353,4 +368,63 @@ TEST(LinearKernelLayoutTest, ProductReduce) {
   _mlir_ciface_product_reduce__decrypt__result0(&out, &res);
   expectNear(out, expected);
 }
+
+TEST(LinearKernelLayoutTest, ConcatCleartext) {
+  std::mt19937 rng(32);
+  std::vector<float> x = randomValues(rng, 2 * 4);
+  std::vector<float> y = randomValues(rng, 1 * 4);
+  std::vector<float> c1 = randomValues(rng, 3 * 4);
+  std::vector<float> c2 = randomValues(rng, 2 * 4);
+  std::vector<float> expected = c1;
+  expected.insert(expected.end(), x.begin(), x.end());
+  expected.insert(expected.end(), c2.begin(), c2.end());
+  expected.insert(expected.end(), y.begin(), y.end());
+
+  Tensor<2> xRef = view<2>(x, {2, 4});
+  Tensor<2> yRef = view<2>(y, {1, 4});
+  Tensor<2> c1Ref = view<2>(c1, {3, 4});
+  Tensor<2> c2Ref = view<2>(c2, {2, 4});
+  Ct encX, encY, res;
+  Tensor<2> out;
+  _mlir_ciface_concat_cleartext__encrypt__arg0(&encX, &xRef);
+  _mlir_ciface_concat_cleartext__encrypt__arg1(&encY, &yRef);
+  _mlir_ciface_concat_cleartext(&res, &encX, &encY, &c1Ref, &c2Ref);
+  _mlir_ciface_concat_cleartext__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelLayoutTest, InsertIntoCleartext) {
+  std::mt19937 rng(33);
+  std::vector<float> x = randomValues(rng, 2 * 4);
+  std::vector<float> d = randomValues(rng, 8 * 4);
+  std::vector<float> expected = d;
+  for (size_t i = 0; i < x.size(); ++i) expected[3 * 4 + i] = x[i];
+
+  Tensor<2> xRef = view<2>(x, {2, 4});
+  Tensor<2> dRef = view<2>(d, {8, 4});
+  Ct enc, res;
+  Tensor<2> out;
+  _mlir_ciface_insert_into_cleartext__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_insert_into_cleartext(&res, &enc, &dRef);
+  _mlir_ciface_insert_into_cleartext__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelLayoutTest, InsertCleartext) {
+  std::mt19937 rng(34);
+  std::vector<float> x = randomValues(rng, 8 * 4);
+  std::vector<float> c = randomValues(rng, 2 * 4);
+  std::vector<float> expected = x;
+  for (size_t i = 0; i < c.size(); ++i) expected[3 * 4 + i] = c[i];
+
+  Tensor<2> xRef = view<2>(x, {8, 4});
+  Tensor<2> cRef = view<2>(c, {2, 4});
+  Ct enc, res;
+  Tensor<2> out;
+  _mlir_ciface_insert_cleartext__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_insert_cleartext(&res, &enc, &cRef);
+  _mlir_ciface_insert_cleartext__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
 }  // namespace

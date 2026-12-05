@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "lib/Dialect/TensorExt/IR/TensorExtOps.h"
 #include "lib/Utils/Layout/LinearSpec.h"
 #include "llvm/include/llvm/ADT/DenseMap.h"              // from @llvm-project
 #include "llvm/include/llvm/ADT/STLExtras.h"             // from @llvm-project
@@ -420,11 +421,10 @@ bool isStaticSlice(tensor::ExtractSliceOp slice) {
 // For a slice that drops unit dimensions: the source axes that each result
 // axis stands for, as a reassociation of the full-rank slice.
 std::vector<std::vector<int64_t>> droppedDimGroups(
-    tensor::ExtractSliceOp slice) {
-  llvm::SmallBitVector dropped = slice.getDroppedDims();
+    const llvm::SmallBitVector& dropped, int64_t rank) {
   std::vector<std::vector<int64_t>> groups;
   std::vector<int64_t> pending;
-  for (int64_t axis = 0; axis < slice.getSourceType().getRank(); ++axis) {
+  for (int64_t axis = 0; axis < rank; ++axis) {
     pending.push_back(axis);
     if (dropped.test(axis)) continue;
     groups.push_back(pending);
@@ -435,6 +435,18 @@ std::vector<std::vector<int64_t>> droppedDimGroups(
     groups.back().insert(groups.back().end(), pending.begin(), pending.end());
   }
   return groups;
+}
+
+// The layout of the box with the given bounds of a tensor in layout `in`,
+// without the unit axes in `dropped`.
+std::optional<StridedLayout> boxLayout(const StridedLayout& in,
+                                       ArrayRef<int64_t> offsets,
+                                       ArrayRef<int64_t> sizes,
+                                       ArrayRef<int64_t> strides,
+                                       const llvm::SmallBitVector& dropped) {
+  std::optional<StridedLayout> sliced = in.slice(offsets, sizes, strides);
+  if (!sliced || dropped.none()) return sliced;
+  return sliced->collapse(droppedDimGroups(dropped, offsets.size()));
 }
 
 std::optional<LinearOp> matchSlice(tensor::ExtractSliceOp slice) {
@@ -584,8 +596,21 @@ bool isZeroWhereInserted(tensor::InsertSliceOp insert) {
   };
   Value dest = insert.getDest();
   while (!isZeroTensor(dest)) {
+    // A packed cleartext tensor is zero where the tensor it was packed from
+    // is.
+    if (auto assign = dest.getDefiningOp<tensor_ext::AssignLayoutOp>()) {
+      dest = assign.getValue();
+      continue;
+    }
     auto earlier = dest.getDefiningOp<tensor::InsertSliceOp>();
     if (!earlier || !isStaticInsert(earlier)) return false;
+    // An earlier insertion of zeros into the same box.
+    if (isZeroTensor(earlier.getSource()) &&
+        earlier.getStaticOffsets() == insert.getStaticOffsets() &&
+        earlier.getStaticSizes() == insert.getStaticSizes() &&
+        earlier.getStaticStrides() == insert.getStaticStrides()) {
+      return true;
+    }
     bool disjoint = false;
     for (size_t axis = 0; axis < insert.getStaticOffsets().size(); ++axis) {
       auto [lo, hi] = bounds(insert, axis);
@@ -596,6 +621,13 @@ bool isZeroWhereInserted(tensor::InsertSliceOp insert) {
     dest = earlier.getDest();
   }
   return true;
+}
+
+std::optional<StridedLayout> insertedSourceLayout(tensor::InsertSliceOp insert,
+                                                  const StridedLayout& result) {
+  if (!isStaticInsert(insert)) return std::nullopt;
+  return boxLayout(result, insert.getStaticOffsets(), insert.getStaticSizes(),
+                   insert.getStaticStrides(), insert.getDroppedDims());
 }
 
 std::optional<StridedLayout> relabeledLayout(Operation* op,
@@ -617,11 +649,8 @@ std::optional<StridedLayout> relabeledLayout(Operation* op,
   }
   if (auto slice = dyn_cast<tensor::ExtractSliceOp>(op)) {
     if (!isStaticSlice(slice)) return std::nullopt;
-    std::optional<StridedLayout> sliced =
-        in.slice(slice.getStaticOffsets(), slice.getStaticSizes(),
-                 slice.getStaticStrides());
-    if (!sliced || slice.getDroppedDims().none()) return sliced;
-    return sliced->collapse(droppedDimGroups(slice));
+    return boxLayout(in, slice.getStaticOffsets(), slice.getStaticSizes(),
+                     slice.getStaticStrides(), slice.getDroppedDims());
   }
   auto linalgOp = dyn_cast<linalg::LinalgOp>(op);
   if (!linalgOp || linalgOp.getNumDpsInputs() != 1) return std::nullopt;
