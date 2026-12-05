@@ -1,8 +1,9 @@
 """Builds the GPU results table from the batch outputs on a GPU box.
 
-usage: gpu_results.py > GPU_RESULTS.md   (run on the box; reads ~/chd_r*.out
-~/cyc_c*.out and ~/cyc_d*.out, the outputs of e2e_cheddar/batch.sh and of batch.sh,
-and retry_nosplit.sh in e2e_cyclops)
+usage: gpu_results.py > GPU_RESULTS.md   (run on the box; reads ~/chd_r*.out,
+the outputs of e2e_cheddar/batch.sh, and ~/cyc_p1.out and ~/cyc_p2.out, the
+outputs of e2e_cyclops/batch.sh with and without split preprocessing; the
+earlier Cyclops runs in ~/cyc_c*.out give the "eval, before" column)
 """
 
 import os
@@ -78,9 +79,10 @@ def cell(c, key):
 
 
 chd = parse(['chd_r%d.out' % i for i in (1, 2, 3, 4, 6, 9, 10, 13)])
-split = parse(['cyc_c1.out', 'cyc_c2.out', 'cyc_c4.out'])
-nosplit = parse(['cyc_c3.out', 'cyc_c5.out', 'cyc_c7.out'])
-device = parse(['cyc_d1.out', 'cyc_d2.out'])
+split = parse(['cyc_p1.out'])
+nosplit = parse(['cyc_p2.out'])
+old_split = parse(['cyc_c1.out', 'cyc_c2.out', 'cyc_c4.out'])
+old_nosplit = parse(['cyc_c3.out', 'cyc_c5.out', 'cyc_c7.out'])
 models = sorted(set(chd) | set(split) | set(nosplit))
 
 print('# GPU results, RTX PRO 6000 (97 GB)\n')
@@ -88,14 +90,23 @@ print(
     'Times in seconds, memory in GiB. "split" is split preprocessing; '
     'without it every diagonal is encoded during evaluation. A Cyclops model '
     'is listed with split preprocessing when that passed, otherwise with the '
-    'rerun without it.\n'
+    'run without it.\n'
+)
+print(
+    'The Cyclops columns are one run of all models in each mode at Cyclops '
+    '6e1ef9f (main 2b5eb18 with "Encode linear transform diagonals on the '
+    'device" and "Build the lane inputs of EvalPoly with Clang"), with the '
+    'runner built with Clang, on the HEIR branch before its rebase onto '
+    'e80042a83. "eval, before" is the evaluation time of the same mode at '
+    'Cyclops 68bd672 with host encoding and a GCC build. The scale-snu '
+    'columns are the earlier measurements.\n'
 )
 print(
     '| Model | Boots | scale-snu | mode | prep | eval | GPU | max err / ref '
-    '| Cyclops | mode | prep | eval | GPU | max err / ref |'
+    '| Cyclops | mode | prep | eval | eval, before | GPU | max err / ref |'
 )
-print('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
-counts = {'chd': 0, 'cyc': 0}
+print('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|')
+counts = {'chd': 0, 'cyc': 0, 'split': 0}
 for m in models:
   a = chd.get(m)
   s, n = split.get(m), nosplit.get(m)
@@ -106,15 +117,17 @@ for m in models:
       if n
       else (s, 'split')
   )
+  old = (old_split if mode == 'split' else old_nosplit).get(m)
   amode = 'split' if a and a.get('preprocessing', 0) > 0 else 'no split'
   counts['chd'] += status(a) == 'pass'
   counts['cyc'] += status(b) == 'pass'
+  counts['split'] += status(s) == 'pass'
   note = ''
   if b is n and s is not None:
     note = ' (split: %s)' % status(s).replace('fail: ', '')
   print(
       '| %s | %s | %s | %s | %s | %s | %s | %s | %s%s | %s | %s | %s | %s |'
-      ' %s |'
+      ' %s | %s |'
       % (
           m,
           num(a.get('boots') if a else None, '%d'),
@@ -129,55 +142,13 @@ for m in models:
           mode,
           cell(b, 'preprocessing'),
           cell(b, 'inference'),
+          cell(old, 'inference'),
           cell(b, 'gpu'),
           cell(b, 'err'),
       )
   )
 print(
-    '\nPassing: scale-snu %d of %d, Cyclops %d of %d.'
-    % (counts['chd'], len(models), counts['cyc'], len(models))
+    '\nPassing: scale-snu %d of %d, Cyclops %d of %d (%d with split '
+    'preprocessing).'
+    % (counts['chd'], len(models), counts['cyc'], len(models), counts['split'])
 )
-
-print('\n## Cyclops with transform diagonals encoded on the device\n')
-print(
-    'Cyclops with the commit "Encode linear transform diagonals on the device" '
-    '(measured with that function applied to revision 68bd672), so that the '
-    'diagonals of a linear transform are encoded by its device encoder. All '
-    'runs are without split preprocessing. "before" is the best earlier '
-    'Cyclops result of the model in any mode, named in the next column.\n'
-)
-print(
-    '| Model | result | eval | GPU | eval, host encode, no split '
-    '| eval, before | mode | GPU, before | max err / ref |'
-)
-print('|---|---|---|---|---|---|---|---|---|')
-passing = 0
-for m in sorted(device):
-  d, n = device[m], nosplit.get(m)
-  best, mode = None, '–'
-  for c, name in (
-      (split.get(m), 'split'),
-      (n, 'no split'),
-  ):
-    if (
-        c
-        and c.get('rc') == 0
-        and (best is None or c['inference'] < best['inference'])
-    ):
-      best, mode = c, name
-  passing += status(d) == 'pass'
-  print(
-      '| %s | %s | %s | %s | %s | %s | %s | %s | %s |'
-      % (
-          m,
-          status(d),
-          cell(d, 'inference'),
-          cell(d, 'gpu'),
-          cell(n, 'inference'),
-          cell(best, 'inference'),
-          mode,
-          cell(best, 'gpu'),
-          cell(d, 'err'),
-      )
-  )
-print('\nPassing with device encoding: %d of %d.' % (passing, len(device)))
