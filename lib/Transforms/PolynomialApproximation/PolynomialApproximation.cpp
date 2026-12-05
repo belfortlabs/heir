@@ -33,6 +33,7 @@
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"      // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinTypeInterfaces.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinTypes.h"           // from @llvm-project
+#include "mlir/include/mlir/IR/Diagnostics.h"            // from @llvm-project
 #include "mlir/include/mlir/IR/Dominance.h"              // from @llvm-project
 #include "mlir/include/mlir/IR/ImplicitLocOpBuilder.h"   // from @llvm-project
 #include "mlir/include/mlir/IR/MLIRContext.h"            // from @llvm-project
@@ -972,6 +973,16 @@ struct PolynomialApproximation
   void runOnOperation() override {
     MLIRContext* context = &getContext();
 
+    // A pattern that rejects an op (a bad domain, an approximation that
+    // overflows) emits an error and leaves the op in place. The pass has to
+    // fail then: otherwise the exact op survives and the tool exits cleanly.
+    bool emittedError = false;
+    ScopedDiagnosticHandler errorWatcher(context, [&](Diagnostic& diag) {
+      if (diag.getSeverity() == DiagnosticSeverity::Error) emittedError = true;
+      // Not handled here: the diagnostic goes on to the next handler.
+      return failure();
+    });
+
     // Decompose max/min of secrets first: the analysis below must see the ops
     // the decomposition creates.
     {
@@ -1095,6 +1106,7 @@ struct PolynomialApproximation
     // TODO (#1221): Investigate whether folding (default: on) can be skipped
     // here.
     (void)applyPatternsGreedily(getOperation(), std::move(patterns));
+    if (emittedError) signalPassFailure();
   }
 };
 
