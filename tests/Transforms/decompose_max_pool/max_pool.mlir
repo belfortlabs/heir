@@ -1,4 +1,4 @@
-// RUN: heir-opt --decompose-max-pool %s | FileCheck %s
+// RUN: heir-opt --decompose-max-pool --mlir-print-local-scope %s | FileCheck %s
 
 // A 2x2 window with stride 2 and one row and column of padding in front. The
 // tap at window position (1, 1) never reads padding; the other three taps
@@ -53,4 +53,56 @@ func.func @zero_padded(%x: tensor<1x1x2x2xf32>) -> tensor<1x1x2x2xf32> {
   %window = tensor.empty() : tensor<2x2xf32>
   %out = linalg.pooling_nchw_max {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>} ins(%padded, %window : tensor<1x1x4x4xf32>, tensor<2x2xf32>) outs(%init : tensor<1x1x2x2xf32>) -> tensor<1x1x2x2xf32>
   return %out : tensor<1x1x2x2xf32>
+}
+
+// A pooling over one window dimension, with padding in front: the tap at
+// window position 1 stands in for the tap at position 0 at the first window.
+
+// CHECK: func.func @max_pool_1d
+// CHECK-SAME: (%[[x:.*]]: tensor<1x2x3xf32>)
+// CHECK: %[[zero:.*]] = arith.constant 0.000000e+00 : f32
+// CHECK: %[[padded:.*]] = tensor.pad %[[x]] low[0, 0, 1] high[0, 0, 0]
+// CHECK: %[[anchor:.*]] = linalg.generic
+// CHECK-SAME: affine_map<(d0, d1, d2) -> (d0, d1, d2 * 2 + 1)>
+// CHECK-SAME: ins(%[[padded]] :
+// CHECK: %[[tap0:.*]] = linalg.generic
+// CHECK-SAME: affine_map<(d0, d1, d2) -> (d0, d1, d2 * 2)>
+// CHECK: %[[mask:.*]] = linalg.broadcast ins(%{{.*}} : tensor<2xf32>)
+// CHECK-SAME: dimensions = [0, 1]
+// CHECK: %[[stand_in:.*]] = arith.mulf %[[anchor]], %[[mask]]
+// CHECK: %[[t0:.*]] = arith.addf %[[tap0]], %[[stand_in]]
+// CHECK: %[[diff:.*]] = arith.subf %[[t0]], %[[anchor]]
+// CHECK: %[[relu:.*]] = arith.maximumf %[[diff]],
+// CHECK: arith.addf %[[anchor]], %[[relu]]
+// CHECK-NOT: linalg.pooling_ncw_max
+// CHECK: return
+func.func @max_pool_1d(%x: tensor<1x2x3xf32>) -> tensor<1x2x2xf32> {
+  %neg_inf = arith.constant 0xFF800000 : f32
+  %padded = tensor.pad %x low[0, 0, 1] high[0, 0, 0] {
+  ^bb0(%a: index, %b: index, %c: index):
+    tensor.yield %neg_inf : f32
+  } : tensor<1x2x3xf32> to tensor<1x2x4xf32>
+  %empty = tensor.empty() : tensor<1x2x2xf32>
+  %init = linalg.fill ins(%neg_inf : f32) outs(%empty : tensor<1x2x2xf32>) -> tensor<1x2x2xf32>
+  %window = tensor.empty() : tensor<2xf32>
+  %out = linalg.pooling_ncw_max {dilations = dense<1> : vector<1xi64>, strides = dense<2> : vector<1xi64>} ins(%padded, %window : tensor<1x2x4xf32>, tensor<2xf32>) outs(%init : tensor<1x2x2xf32>) -> tensor<1x2x2xf32>
+  return %out : tensor<1x2x2xf32>
+}
+
+// Channels last.
+
+// CHECK: func.func @max_pool_nhwc
+// CHECK: linalg.generic
+// CHECK-SAME: affine_map<(d0, d1, d2, d3) -> (d0, d1 * 2, d2 * 2, d3)>
+// CHECK: linalg.generic
+// CHECK-SAME: affine_map<(d0, d1, d2, d3) -> (d0, d1 * 2, d2 * 2 + 1, d3)>
+// CHECK-NOT: linalg.pooling_nhwc_max
+// CHECK: return
+func.func @max_pool_nhwc(%x: tensor<1x4x4x3xf32>) -> tensor<1x2x2x3xf32> {
+  %neg_inf = arith.constant 0xFF800000 : f32
+  %empty = tensor.empty() : tensor<1x2x2x3xf32>
+  %init = linalg.fill ins(%neg_inf : f32) outs(%empty : tensor<1x2x2x3xf32>) -> tensor<1x2x2x3xf32>
+  %window = tensor.empty() : tensor<2x2xf32>
+  %out = linalg.pooling_nhwc_max {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>} ins(%x, %window : tensor<1x4x4x3xf32>, tensor<2x2xf32>) outs(%init : tensor<1x2x2x3xf32>) -> tensor<1x2x2x3xf32>
+  return %out : tensor<1x2x2x3xf32>
 }
