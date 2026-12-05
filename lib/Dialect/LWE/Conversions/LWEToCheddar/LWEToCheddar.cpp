@@ -900,12 +900,19 @@ struct ConvertKernelEvalChebyshevOp
     if (useCyclopsRuntime && !level)
       return op.emitOpError(
           "cannot determine the input level for Cyclops key planning");
+    // A runtime derives the levels it consumes from the coefficients it is
+    // given, and the runtimes differ in which trailing coefficients they
+    // ignore. Given only the coefficients up to the degree that
+    // getLevelsToDrop used, both consume the levels the analysis assigned.
+    ArrayRef<Attribute> coefficients =
+        op.getCoefficients().getValue().take_front(
+            kernel::cheddarChebyshevDegree(op.getCoefficients()) + 1);
     Type resultType = typeConverter->convertType(op.getOutput().getType());
     Value dest =
         makeReusableDest(rewriter, op.getLoc(), resultType, adaptor.getInput());
     auto result = cheddar::EvalPolyOp::create(
         rewriter, op.getLoc(), resultType, ctx.value(), adaptor.getInput(),
-        evkMap.value(), dest, op.getCoefficientsAttr(),
+        evkMap.value(), dest, rewriter.getArrayAttr(coefficients),
         rewriter.getI64IntegerAttr(requiredLevels),
         useCyclopsRuntime ? rewriter.getUnitAttr() : UnitAttr{}, level);
     rewriter.replaceOp(op, result.getResult());
