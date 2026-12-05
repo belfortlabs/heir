@@ -256,6 +256,11 @@ LayoutOptimization::OpHoistResult LayoutOptimization::hoistOp(
     }
   }
 
+  if (hoistingOptions.empty()) {
+    LLVM_DEBUG(llvm::dbgs() << "Skipping op, it has no hoisting option\n");
+    return UNHOISTABLE;
+  }
+
   // Select the least costly layout conversion to hoist.
   auto* minHoistingCost = llvm::min_element(
       hoistingOptions, [](const HoistOption& a, const HoistOption& b) {
@@ -514,6 +519,14 @@ std::vector<HoistOption> LayoutOptimization::computeHoistingOptions(
     if (failed(result)) {
       continue;
     }
+    // A hoister gives one layout per operand of the op.
+    if (result.value().newInputLayouts.size() != op->getNumOperands()) {
+      LLVM_DEBUG(llvm::dbgs() << "Skipping hoist result with "
+                              << result.value().newInputLayouts.size()
+                              << " operand layouts for an op with "
+                              << op->getNumOperands() << " operands\n");
+      continue;
+    }
     results.push_back(result.value());
   }
 
@@ -536,8 +549,13 @@ std::vector<HoistOption> LayoutOptimization::computeHoistingOptions(
     DenseMap<std::tuple<Value, Attribute, Attribute>, Cost> operandChangeMap;
     SmallVector<Cost> operandChangeCosts;
     for (auto& operand : op->getOpOperands()) {
+      // The layout the hoister gives this operand. It differs from the output
+      // layout for an op that changes the shape, such as a collapse_shape or a
+      // pad, whose operand layout has another domain than its result layout.
+      Attribute newOperandLayout =
+          result.newInputLayouts[operand.getOperandNumber()];
       auto computedCost =
-          costOfChangedOperand(operand, op, outputLayout, solver);
+          costOfChangedOperand(operand, op, newOperandLayout, solver);
       operandChangeCosts.push_back(computedCost.cost);
       auto key = std::make_tuple(operand.get(), computedCost.fromLayout,
                                  computedCost.toLayout);
