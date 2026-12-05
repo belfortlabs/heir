@@ -6,8 +6,10 @@ include "mlir/Pass/PassBase.td"
 def DecomposeMaxPool : Pass<"decompose-max-pool"> {
   let summary = "Rewrite max pooling as window taps and elementwise maxima";
   let description = [{
-  Rewrites `linalg.pooling_nchw_max` with static shapes into operations that
-  the linear kernel and the polynomial approximation handle:
+  Rewrites the named max pooling operations (`linalg.pooling_nchw_max`,
+  `linalg.pooling_ncw_max` and the channels-last forms) with static shapes
+  into operations that the linear kernel and the polynomial approximation
+  handle:
 
   - One tap per window position: a `linalg.generic` that copies the element
     at that position of every window. Each tap is linear in the input.
