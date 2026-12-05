@@ -1,7 +1,10 @@
 #include "lib/Dialect/Cheddar/IR/CheddarOps.h"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <numeric>
 
 #include "lib/Dialect/Cheddar/IR/CheddarTypes.h"
@@ -271,6 +274,28 @@ LogicalResult CreateUserInterfaceOp::verify() {
 LogicalResult EvalPolyOp::verify() {
   if (getLevelConsumption().getInt() < 2)
     return emitOpError("level consumption must be at least two");
+  // Both runtimes derive the levels they consume from the degree of the
+  // coefficient list, but scale-snu CHEDDAR first drops trailing coefficients
+  // below its kZeroCoeffThreshold, and Cyclops only those that are exactly
+  // zero. A list whose last coefficient reaches that threshold has the same
+  // degree on both.
+  constexpr double zeroCoefficientThreshold = 1e-9;
+  ArrayRef<Attribute> coefficients = getCoefficients().getValue();
+  if (coefficients.empty() ||
+      std::abs(cast<FloatAttr>(coefficients.back()).getValueAsDouble()) <
+          zeroCoefficientThreshold)
+    return emitOpError()
+           << "the last coefficient must have a magnitude of at least "
+           << zeroCoefficientThreshold
+           << ", or the runtimes disagree on the degree";
+  int64_t runtimeConsumption =
+      std::bit_width(static_cast<uint64_t>(coefficients.size() - 1));
+  if (getLevelConsumption().getInt() != runtimeConsumption)
+    return emitOpError() << "level consumption "
+                         << getLevelConsumption().getInt()
+                         << " differs from the " << runtimeConsumption
+                         << " levels the runtime consumes for degree "
+                         << coefficients.size() - 1;
   return success();
 }
 
