@@ -54,6 +54,10 @@ void _mlir_ciface_conv_clear_init(Ct* res, Ct* x, Tensor<1>* mean,
                                   Tensor<4>* w2);
 void _mlir_ciface_conv_clear_init__encrypt__arg0(Ct* res, Tensor<4>* arg);
 void _mlir_ciface_conv_clear_init__decrypt__result0(Tensor<4>* res, Ct* arg);
+
+void _mlir_ciface_product_reduce(Ct* res, Ct* x);
+void _mlir_ciface_product_reduce__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_product_reduce__decrypt__result0(Tensor<1>* res, Ct* arg);
 }
 
 namespace {
@@ -334,4 +338,19 @@ TEST(LinearKernelLayoutTest, PeriodicChain) {
   expectNear(out, expected);
 }
 
+TEST(LinearKernelLayoutTest, ProductReduce) {
+  std::mt19937 rng(31);
+  std::vector<float> x = randomValues(rng, 4 * 6);
+  std::vector<float> expected(4, 1.0f);
+  for (int64_t i = 0; i < 4; ++i)
+    for (int64_t j = 0; j < 6; ++j) expected[i] *= x[i * 6 + j];
+
+  Tensor<2> xRef = view<2>(x, {4, 6});
+  Ct enc, res;
+  Tensor<1> out;
+  _mlir_ciface_product_reduce__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_product_reduce(&res, &enc);
+  _mlir_ciface_product_reduce__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
 }  // namespace

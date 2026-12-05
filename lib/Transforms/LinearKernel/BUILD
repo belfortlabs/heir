@@ -62,6 +62,22 @@ cc_library(
 )
 
 cc_library(
+    name = "DecomposeProductReductions",
+    srcs = ["DecomposeProductReductions.cpp"],
+    hdrs = ["DecomposeProductReductions.h"],
+    deps = [
+        ":decompose_product_reductions_inc_gen",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:ArithDialect",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:LinalgDialect",
+        "@llvm-project//mlir:Pass",
+        "@llvm-project//mlir:TensorDialect",
+        "@llvm-project//mlir:TransformUtils",
+    ],
+)
+
+cc_library(
     name = "CountOps",
     srcs = ["CountOps.cpp"],
     hdrs = ["CountOps.h"],
@@ -111,6 +127,12 @@ add_heir_transforms(
     generated_target_name = "decompose_max_pool_inc_gen",
     pass_name = "DecomposeMaxPool",
     td_file = "DecomposeMaxPool.td",
+)
+
+add_heir_transforms(
+    generated_target_name = "decompose_product_reductions_inc_gen",
+    pass_name = "DecomposeProductReductions",
+    td_file = "DecomposeProductReductions.td",
 )
 
 add_heir_transforms(
