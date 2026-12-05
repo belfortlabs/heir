@@ -39,6 +39,10 @@ void _mlir_ciface_conv_grouped(Ct* res, Ct* x, Tensor<5>* w);
 void _mlir_ciface_conv_grouped__encrypt__arg0(Ct* res, Tensor<4>* arg);
 void _mlir_ciface_conv_grouped__decrypt__result0(Tensor<4>* res, Ct* arg);
 
+void _mlir_ciface_padded_taps(Ct* res, Ct* x);
+void _mlir_ciface_padded_taps__encrypt__arg0(Ct* res, Tensor<4>* arg);
+void _mlir_ciface_padded_taps__decrypt__result0(Tensor<4>* res, Ct* arg);
+
 void _mlir_ciface_dot_bias(Ct* res, Ct* x, Tensor<1>* w, Tensor<1>* bias);
 void _mlir_ciface_dot_bias__encrypt__arg0(Ct* res, Tensor<2>* arg);
 void _mlir_ciface_dot_bias__decrypt__result0(Tensor<2>* res, Ct* arg);
@@ -268,6 +272,29 @@ TEST(LinearKernelTest, DotBias) {
   _mlir_ciface_dot_bias__encrypt__arg0(&enc, &xRef);
   _mlir_ciface_dot_bias(&res, &enc, &wRef, &biasRef);
   _mlir_ciface_dot_bias__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelTest, PaddedTaps) {
+  std::mt19937 rng(11);
+  std::vector<float> x = randomValues(rng, 2 * 6 * 6);
+  auto at = [&](int64_t c, int64_t r, int64_t s) {
+    if (r < 0 || r >= 6 || s < 0 || s >= 6) return 0.0f;
+    return x[(c * 6 + r) * 6 + s];
+  };
+  std::vector<float> expected;
+  for (int64_t c = 0; c < 2; ++c)
+    for (int64_t i = 0; i < 6; ++i)
+      for (int64_t j = 0; j < 6; ++j)
+        expected.push_back(at(c, i - 1, j - 1) + at(c, i, j) -
+                           at(c, i + 1, j + 1));
+
+  Tensor<4> xRef = view<4>(x, {1, 2, 6, 6});
+  Ct enc, res;
+  Tensor<4> out;
+  _mlir_ciface_padded_taps__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_padded_taps(&res, &enc);
+  _mlir_ciface_padded_taps__decrypt__result0(&out, &res);
   expectNear(out, expected);
 }
 

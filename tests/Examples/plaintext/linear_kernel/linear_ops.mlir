@@ -74,3 +74,19 @@ func.func @dot_bias(%x: tensor<1x16xf32> {secret.secret}, %w: tensor<16xf32>, %b
   %out = tensor.expand_shape %dot [] output_shape [1, 1] : tensor<f32> into tensor<1x1xf32>
   return %out : tensor<1x1xf32>
 }
+
+// Slices of a zero padded tensor, as the taps of a padded max pool are: the
+// elements above and to the left, in place, and below and to the right.
+func.func @padded_taps(%x: tensor<1x2x6x6xf32> {secret.secret}) -> tensor<1x2x6x6xf32> {
+  %zero = arith.constant 0.0 : f32
+  %padded = tensor.pad %x low[0, 0, 1, 1] high[0, 0, 1, 1] {
+  ^bb0(%a: index, %b: index, %c: index, %d: index):
+    tensor.yield %zero : f32
+  } : tensor<1x2x6x6xf32> to tensor<1x2x8x8xf32>
+  %before = tensor.extract_slice %padded[0, 0, 0, 0] [1, 2, 6, 6] [1, 1, 1, 1] : tensor<1x2x8x8xf32> to tensor<1x2x6x6xf32>
+  %here = tensor.extract_slice %padded[0, 0, 1, 1] [1, 2, 6, 6] [1, 1, 1, 1] : tensor<1x2x8x8xf32> to tensor<1x2x6x6xf32>
+  %after = tensor.extract_slice %padded[0, 0, 2, 2] [1, 2, 6, 6] [1, 1, 1, 1] : tensor<1x2x8x8xf32> to tensor<1x2x6x6xf32>
+  %sum = arith.addf %before, %here : tensor<1x2x6x6xf32>
+  %out = arith.subf %sum, %after : tensor<1x2x6x6xf32>
+  return %out : tensor<1x2x6x6xf32>
+}
