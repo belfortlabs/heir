@@ -43,9 +43,10 @@ static bool IsOne(mlir::Attribute attr) {
 #include "lib/Transforms/ActivationCanonicalizations/Rewrites.cpp.inc"
 
 // select(a > c, a, c) = max(a, c) and select(a < c, a, c) = min(a, c) for
-// floats, with any of the ordered or unordered inequality predicates. A
-// clamp such as ReLU6 is one of each. This replaces the DRR
-// `SelectGreaterThanEqualFloat` pattern and folds in
+// floats, with either ordered or unordered predicates: they differ only on NaN,
+// which FHE does not model. torch's ReLU uses `ugt`, while e.g. its ELU and
+// LeakyReLU split x into max(0, x) and min(0, x) with `ogt` and `olt`. This
+// replaces the DRR `SelectGreaterThanEqualFloat` pattern and folds in
 // two attr-forwarding behaviors so the polynomial-approximation domain survives
 // regardless of where torch-mlir attached it:
 //   (a) copy discardable attrs off the select itself (the old DRR behavior),
@@ -53,9 +54,9 @@ static bool IsOne(mlir::Attribute attr) {
 //       an enclosing `linalg.generic` (a torch ReLU imports as a generic
 //       carrying those attrs, with `cmpf+select` in its body) The
 //       generic's copy is dropped afterwards by stripForwardedDomains().
-// Either way the domain lands on the `arith.maximumf` that
-// PolynomialApproximation / ReluViaCompositeSign read; without it they fall
-// back to [-1, 1].
+// Either way the domain lands on the `arith.maximumf` (or `arith.minimumf`)
+// that PolynomialApproximation / ReluViaCompositeSign read; without it they
+// fall back to [-1, 1].
 struct SelectGreaterThanEqualFloatPattern
     : public OpRewritePattern<arith::SelectOp> {
   using OpRewritePattern<arith::SelectOp>::OpRewritePattern;
@@ -66,38 +67,45 @@ struct SelectGreaterThanEqualFloatPattern
     if (!cmpOp)
       return rewriter.notifyMatchFailure(op, "condition is not arith.cmpf");
 
-    using Pred = arith::CmpFPredicate;
-    auto pred = cmpOp.getPredicate();
-    bool isGreater = pred == Pred::UGT || pred == Pred::UGE ||
-                     pred == Pred::OGT || pred == Pred::OGE;
-    bool isLess = pred == Pred::ULT || pred == Pred::ULE || pred == Pred::OLT ||
-                  pred == Pred::OLE;
-    if (!isGreater && !isLess)
-      return rewriter.notifyMatchFailure(op, "predicate is not an inequality");
+    bool isMax;
+    switch (cmpOp.getPredicate()) {
+      case arith::CmpFPredicate::UGT:
+      case arith::CmpFPredicate::UGE:
+      case arith::CmpFPredicate::OGT:
+      case arith::CmpFPredicate::OGE:
+        isMax = true;
+        break;
+      case arith::CmpFPredicate::ULT:
+      case arith::CmpFPredicate::ULE:
+      case arith::CmpFPredicate::OLT:
+      case arith::CmpFPredicate::OLE:
+        isMax = false;
+        break;
+      default:
+        return rewriter.notifyMatchFailure(op, "predicate is not an ordering");
+    }
 
     // Must be the max/min shape: select(a >? c, a, c) or select(a <? c, a, c).
-    // The ordered and unordered predicates differ only on NaN, which this
-    // arithmetization does not model.
     if (cmpOp.getLhs() != op.getTrueValue() ||
         cmpOp.getRhs() != op.getFalseValue())
       return rewriter.notifyMatchFailure(op,
-                                         "operands are not select(a>c,a,c)");
+                                         "operands are not select(a?c,a,c)");
 
-    Operation* maxOp = isGreater
-                           ? arith::MaximumFOp::create(
-                                 rewriter, op.getLoc(), op.getTrueValue(),
-                                 op.getFalseValue(), cmpOp.getFastmathAttr())
-                                 .getOperation()
-                           : arith::MinimumFOp::create(
-                                 rewriter, op.getLoc(), op.getTrueValue(),
-                                 op.getFalseValue(), cmpOp.getFastmathAttr())
-                                 .getOperation();
+    Operation* minMaxOp =
+        isMax ? arith::MaximumFOp::create(rewriter, op.getLoc(),
+                                          op.getTrueValue(), op.getFalseValue(),
+                                          cmpOp.getFastmathAttr())
+                    .getOperation()
+              : arith::MinimumFOp::create(rewriter, op.getLoc(),
+                                          op.getTrueValue(), op.getFalseValue(),
+                                          cmpOp.getFastmathAttr())
+                    .getOperation();
 
     // (a) Forward any discardable attrs annotated on the select op itself onto
     // the maximumf (the old DRR `SelectGreaterThanEqualFloat` behavior). Covers
     // IR where the domain is attached directly to the select.
     for (auto attr : op->getDiscardableAttrs())
-      maxOp->setAttr(attr.getName(), attr.getValue());
+      minMaxOp->setAttr(attr.getName(), attr.getValue());
 
     // (b) If the domain still isn't on the maximumf, it lives on an enclosing
     // linalg.generic instead (where torch-mlir's importer attaches the ReLU
@@ -109,13 +117,13 @@ struct SelectGreaterThanEqualFloatPattern
     if (auto generic = dyn_cast<linalg::GenericOp>(op->getParentOp())) {
       Attribute lo = generic->getAttr("domain_lower");
       Attribute hi = generic->getAttr("domain_upper");
-      if (lo && !maxOp->hasAttr("domain_lower"))
-        maxOp->setAttr("domain_lower", lo);
-      if (hi && !maxOp->hasAttr("domain_upper"))
-        maxOp->setAttr("domain_upper", hi);
+      if (lo && !minMaxOp->hasAttr("domain_lower"))
+        minMaxOp->setAttr("domain_lower", lo);
+      if (hi && !minMaxOp->hasAttr("domain_upper"))
+        minMaxOp->setAttr("domain_upper", hi);
     }
 
-    rewriter.replaceOp(op, maxOp->getResult(0));
+    rewriter.replaceOp(op, minMaxOp->getResult(0));
     return success();
   }
 };
