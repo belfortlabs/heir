@@ -121,3 +121,14 @@ func.func @periodic_chain(%x: tensor<16xf32> {secret.secret}, %m1: tensor<8x16xf
   %out = linalg.broadcast ins(%b : tensor<16xf32>) outs(%empty : tensor<16x4x4xf32>) dimensions = [1, 2]
   return %out : tensor<16x4x4xf32>
 }
+
+// A product over the last axis: slices and slotwise products.
+func.func @product_reduce(%x: tensor<4x6xf32> {secret.secret}) -> tensor<4xf32> {
+  %ones = arith.constant dense<1.0> : tensor<4xf32>
+  %out = linalg.reduce ins(%x : tensor<4x6xf32>) outs(%ones : tensor<4xf32>) dimensions = [1]
+    (%in: f32, %init: f32) {
+      %0 = arith.mulf %in, %init : f32
+      linalg.yield %0 : f32
+    }
+  return %out : tensor<4xf32>
+}
