@@ -255,6 +255,21 @@ struct StridedLayoutPropagation
     if (!isa_and_nonnull<secret::GenericOp>(op->getParentOp())) {
       return success();
     }
+    // An operation may also read a secret tensor from within its regions,
+    // such as a `linalg.generic` whose body extracts elements of a tensor
+    // that is not among its operands. Those reads have no layout to go by.
+    bool capturesSecret = false;
+    for (Region& region : op->getRegions()) {
+      region.walk([&](Operation* nested) {
+        capturesSecret |= llvm::any_of(nested->getOperands(),
+                                       [&](Value v) { return isSecret(v); });
+      });
+    }
+    if (capturesSecret) {
+      return op->emitOpError()
+             << "reads a secret tensor that is not one of its operands from "
+                "within its region, which is not supported";
+    }
     if (llvm::none_of(op->getOperands(),
                       [&](Value v) { return isSecret(v); })) {
       return success();
