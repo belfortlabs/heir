@@ -662,8 +662,7 @@ static FailureOr<Value> implementAssignLayoutStep(
 
   bool shouldFold = false;
   if ((isDenseConstant || isResourceConstant) && dataSemanticType) {
-    if (strategy == CodegenStrategy::FOLD_WHEN_POSSIBLE ||
-        (strategy == CodegenStrategy::AUTO && isResourceConstant)) {
+    if (strategy == CodegenStrategy::FOLD_WHEN_POSSIBLE) {
       shouldFold = true;
     } else if (strategy == CodegenStrategy::AUTO) {
       if (rel.getNumLocalVars() > 5) {
