@@ -25,7 +25,8 @@ def DecomposeMaxPool : Pass<"decompose-max-pool"> {
 
   `domain_lower` and `domain_upper` attributes of the pooling operation
   describe the range of its input. The maxima get the range of a difference
-  of two such values.
+  of two such values. A `degree` attribute of the pooling operation is the
+  degree of the approximation of each maximum.
   }];
 
   let dependentDialects = [

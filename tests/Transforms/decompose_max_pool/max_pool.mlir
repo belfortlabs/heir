@@ -16,7 +16,7 @@
 // CHECK: %[[t00:.*]] = arith.addf %[[tap00]], %[[stand_in]]
 // CHECK: %[[zeros:.*]] = arith.constant dense<0.000000e+00> : tensor<1x1x2x2xf32>
 // CHECK: %[[diff:.*]] = arith.subf %[[t00]],
-// CHECK: %[[relu:.*]] = arith.maximumf %[[diff]], %[[zeros]] {domain_lower = -4.000000e+00 : f64, domain_upper = 4.000000e+00 : f64}
+// CHECK: %[[relu:.*]] = arith.maximumf %[[diff]], %[[zeros]] {degree = 31 : i32, domain_lower = -4.000000e+00 : f64, domain_upper = 4.000000e+00 : f64}
 // CHECK: arith.addf %{{.*}}, %[[relu]]
 // CHECK-NOT: linalg.pooling_nchw_max
 // CHECK: return
@@ -29,7 +29,7 @@ func.func @max_pool(%x: tensor<1x1x3x3xf32>) -> tensor<1x1x2x2xf32> {
   %empty = tensor.empty() : tensor<1x1x2x2xf32>
   %init = linalg.fill ins(%neg_inf : f32) outs(%empty : tensor<1x1x2x2xf32>) -> tensor<1x1x2x2xf32>
   %window = tensor.empty() : tensor<2x2xf32>
-  %out = linalg.pooling_nchw_max {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>, domain_lower = -1.0, domain_upper = 3.0} ins(%padded, %window : tensor<1x1x4x4xf32>, tensor<2x2xf32>) outs(%init : tensor<1x1x2x2xf32>) -> tensor<1x1x2x2xf32>
+  %out = linalg.pooling_nchw_max {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>, domain_lower = -1.0, domain_upper = 3.0, degree = 31 : i32} ins(%padded, %window : tensor<1x1x4x4xf32>, tensor<2x2xf32>) outs(%init : tensor<1x1x2x2xf32>) -> tensor<1x1x2x2xf32>
   return %out : tensor<1x1x2x2xf32>
 }
 
