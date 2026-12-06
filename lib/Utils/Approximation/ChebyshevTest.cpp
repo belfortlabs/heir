@@ -137,6 +137,49 @@ TEST(ChebyshevTest, ExpAutoSelectDegree) {
   EXPECT_LT(error, 1e-14);
 }
 
+// Evaluates a Chebyshev series on [-1, 1] with the Clenshaw recurrence.
+static double evalChebyshev(const polynomial::ChebyshevPolynomial& poly,
+                            double t) {
+  double b1 = 0.0, b2 = 0.0;
+  auto terms = poly.getTerms();
+  for (size_t i = terms.size(); i-- > 1;) {
+    double b0 = 2 * t * b1 - b2 + terms[i].convertToDouble();
+    b2 = b1;
+    b1 = b0;
+  }
+  return t * b1 - b2 + terms[0].convertToDouble();
+}
+
+TEST(ChebyshevTest, InterpolationMapsTheDomain) {
+  // The interpolant of x on [-1, 3] is 1 + 2 * T_1 in the rescaled argument.
+  auto identity = [](const APFloat& x) { return x; };
+  polynomial::ChebyshevPolynomial poly =
+      chebyshevInterpolation(identity, 1, -1.0, 3.0);
+  ASSERT_EQ(poly.getTerms().size(), 2u);
+  EXPECT_THAT(poly.getTerms()[0].convertToDouble(), DoubleNear(1.0, 1e-14));
+  EXPECT_THAT(poly.getTerms()[1].convertToDouble(), DoubleNear(2.0, 1e-14));
+}
+
+TEST(ChebyshevTest, InterpolationOfSignIsAccurateAwayFromTheJump) {
+  auto sign = [](const APFloat& x) {
+    return APFloat(x.isNegative() ? -1.0 : (x.isZero() ? 0.0 : 1.0));
+  };
+  polynomial::ChebyshevPolynomial poly =
+      chebyshevInterpolation(sign, 63, -200.0, 200.0);
+  ASSERT_EQ(poly.getTerms().size(), 64u);
+  // An odd function: the polynomial is zero at the jump.
+  EXPECT_THAT(evalChebyshev(poly, 0.0), DoubleNear(0.0, 1e-12));
+  double error = 0.0;
+  for (int i = 0; i <= 1000; ++i) {
+    double t = 0.5 + 0.5 * i / 1000.0;
+    error = std::max(error, std::abs(evalChebyshev(poly, t) - 1.0));
+    error = std::max(error, std::abs(evalChebyshev(poly, -t) + 1.0));
+  }
+  // The error decays with the distance from the jump; on the outer half of the
+  // domain it stays below 0.05.
+  EXPECT_LT(error, 0.05);
+}
+
 }  // namespace
 }  // namespace approximation
 }  // namespace heir

@@ -314,6 +314,21 @@ void interpolateChebyshevWithSmartDegreeSelection(
   }
 }
 
+polynomial::ChebyshevPolynomial chebyshevInterpolation(
+    const std::function<APFloat(APFloat)>& func, int64_t degree, double lower,
+    double upper) {
+  double midPoint = (lower + upper) / 2;
+  double halfLength = (upper - lower) / 2;
+  SmallVector<APFloat> points, values, coefficients;
+  getChebyshevPoints(degree + 1, points);
+  values.reserve(points.size());
+  for (const APFloat& point : points)
+    values.push_back(
+        func(APFloat(midPoint + halfLength * point.convertToDouble())));
+  interpolateChebyshev(values, coefficients);
+  return polynomial::ChebyshevPolynomial(coefficients);
+}
+
 }  // namespace approximation
 }  // namespace heir
 }  // namespace mlir
