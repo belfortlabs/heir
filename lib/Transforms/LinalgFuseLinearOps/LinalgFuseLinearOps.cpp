@@ -97,28 +97,35 @@ bool accumulatesIntoOuts(Operation* linearOp) {
 // used by this op, populate `linearOp` with that result, and populate
 // `rawOperand` with the other operand of `op`. Fail if no such linalg op can be
 // found.
+//
+// The fusion rewrites the linalg op in place, so its result must have no other
+// use: any other user would otherwise see the scaled or shifted result. For
+// the same reason a subtraction or division only fuses when the linalg op is
+// its left operand: `a - linear(x)` and `a / linear(x)` are not `linear(x)`
+// with a changed initializer or changed weights.
 template <typename OpTy>
 LogicalResult findLinearOpAndOperand(OpTy op, Operation*& linearOp,
                                      Value& rawOperand) {
   Value lhs = op.getLhs();
   Value rhs = op.getRhs();
 
-  auto isLinearOp = [](Operation* defOp) {
+  auto isFusableLinearOp = [](Value value) {
+    Operation* defOp = value.getDefiningOp();
     return defOp && isa<linalg::LinalgOp>(defOp) &&
            !isa<linalg::BroadcastOp, linalg::FillOp, linalg::TransposeOp>(
-               defOp);
+               defOp) &&
+           value.hasOneUse();
   };
 
-  auto* lhsOp = lhs.getDefiningOp();
-  auto* rhsOp = rhs.getDefiningOp();
-
-  if (isLinearOp(lhsOp)) {
-    linearOp = lhsOp;
+  if (isFusableLinearOp(lhs)) {
+    linearOp = lhs.getDefiningOp();
     rawOperand = rhs;
     return success();
   }
-  if (isLinearOp(rhsOp)) {
-    linearOp = rhsOp;
+  bool isCommutative = std::is_same_v<OpTy, arith::AddFOp> ||
+                       std::is_same_v<OpTy, arith::MulFOp>;
+  if (isCommutative && isFusableLinearOp(rhs)) {
+    linearOp = rhs.getDefiningOp();
     rawOperand = lhs;
     return success();
   }
@@ -300,8 +307,20 @@ LogicalResult fuseScaleOrDivIntoLinearOp(PatternRewriter& rewriter, OpTy op,
   Value scaledWeights =
       rewriter.createOrFold<OpTy>(op.getLoc(), weights, newScaleVal);
 
+  // The op accumulates into its initializer, so the initializer is part of the
+  // result and must be scaled with it: s * (W x + b) = (s * W) x + s * b. An
+  // empty initializer stands for zero and stays as it is.
+  auto destStyleOp = cast<DestinationStyleOpInterface>(linearOp);
+  Value previousOuts = destStyleOp.getDpsInitOperand(0)->get();
+  Value scaledOuts = previousOuts;
+  if (!previousOuts.getDefiningOp<tensor::EmptyOp>()) {
+    scaledOuts =
+        rewriter.createOrFold<OpTy>(op.getLoc(), previousOuts, scaleVal);
+  }
+
   rewriter.modifyOpInPlace(linearOp, [&]() {
     linearOp->setOperand(weightOperandIdx, scaledWeights);
+    destStyleOp.setDpsInitOperand(0, scaledOuts);
   });
   rewriter.replaceOp(op, linearOp->getResults());
   return success();
