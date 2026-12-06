@@ -31,8 +31,14 @@ struct CompareToSignRewrite
   // Emits 0.5 * (sign(minuend - subtrahend) + 1) and converts the result to
   // `resultType`, the i1 (or tensor of i1) type of the comparison. The
   // operands are floats or statically shaped tensors of floats.
+  //
+  // The approximation attributes of the comparison `source` carry over to the
+  // sign: `degree`, and `domain_lower` and `domain_upper`, which describe the
+  // range of lhs - rhs. When the difference is taken the other way round
+  // (`negated`), its range is the negated one.
   static Value rewriteToSign(PatternRewriter& rewriter, Location loc,
-                             Value minuend, Value subtrahend, Type resultType) {
+                             Value minuend, Value subtrahend, Type resultType,
+                             Operation* source, bool negated) {
     Type type = minuend.getType();
     auto constant = [&](double value) -> Value {
       FloatAttr element =
@@ -44,7 +50,19 @@ struct CompareToSignRewrite
           DenseElementsAttr::get(shapedType, ArrayRef<Attribute>(element)));
     };
     Value sub = arith::SubFOp::create(rewriter, loc, minuend, subtrahend);
-    Value sign = math_ext::SignOp::create(rewriter, loc, sub);
+    auto sign = math_ext::SignOp::create(rewriter, loc, sub);
+    if (Attribute degree = source->getAttr("degree"))
+      sign->setAttr("degree", degree);
+    Attribute lower = source->getAttr("domain_lower");
+    Attribute upper = source->getAttr("domain_upper");
+    auto lowerFloat = dyn_cast_or_null<FloatAttr>(lower);
+    auto upperFloat = dyn_cast_or_null<FloatAttr>(upper);
+    if (negated && lowerFloat && upperFloat) {
+      lower = rewriter.getF64FloatAttr(-upperFloat.getValueAsDouble());
+      upper = rewriter.getF64FloatAttr(-lowerFloat.getValueAsDouble());
+    }
+    if (lower) sign->setAttr("domain_lower", lower);
+    if (upper) sign->setAttr("domain_upper", upper);
     Value one = constant(1.0);
     Value half = constant(0.5);
     Value result = arith::AddFOp::create(rewriter, loc, sign, one);
@@ -104,7 +122,8 @@ struct CompareToSignRewrite
       Value rhs = op.getRhs();
       if (minuend == Minuend::Rhs) std::swap(lhs, rhs);
       rewriter.replaceOp(
-          op, rewriteToSign(rewriter, op.getLoc(), lhs, rhs, op.getType()));
+          op, rewriteToSign(rewriter, op.getLoc(), lhs, rhs, op.getType(), op,
+                            minuend == Minuend::Rhs));
       return success();
     }
   };
@@ -164,8 +183,9 @@ struct CompareToSignRewrite
       rhs = arith::SIToFPOp::create(rewriter, loc, f32Type, rhs);
 
       if (minuend == Minuend::Rhs) std::swap(lhs, rhs);
-      rewriter.replaceOp(op,
-                         rewriteToSign(rewriter, loc, lhs, rhs, op.getType()));
+      rewriter.replaceOp(
+          op, rewriteToSign(rewriter, loc, lhs, rhs, op.getType(), op,
+                            minuend == Minuend::Rhs));
       return success();
     }
   };

@@ -25,6 +25,7 @@ namespace {
 
 constexpr StringRef kDomainLower = "domain_lower";
 constexpr StringRef kDomainUpper = "domain_upper";
+constexpr StringRef kDegree = "degree";
 
 // True if `value` is a float constant that never wins a maximum.
 bool isMaxIdentity(Value value) {
@@ -275,6 +276,8 @@ struct DecomposeMaxPoolPattern
           relu->setAttr(kDomainLower, rewriter.getF64FloatAttr(-range));
           relu->setAttr(kDomainUpper, rewriter.getF64FloatAttr(range));
         }
+        if (Attribute degree = op->getAttr(kDegree))
+          relu->setAttr(kDegree, degree);
         next.push_back(arith::AddFOp::create(rewriter, loc, taps[i + 1], relu));
       }
       if (taps.size() % 2 == 1) next.push_back(taps.back());

@@ -226,3 +226,19 @@ func.func @cmpf_dynamic(%a: tensor<?xf32>, %b: tensor<?xf32>) -> tensor<?xi1> {
   %0 = arith.cmpf olt, %a, %b : tensor<?xf32>
   return %0 : tensor<?xi1>
 }
+
+// The approximation attributes of a comparison carry over to the sign. The
+// domain is the range of lhs - rhs, and "less than" takes the difference the
+// other way round, so its domain is the negated one.
+
+// CHECK: func @cmpf_attributes
+// CHECK-SAME: [[A:%.*]]: f32, [[B:%.*]]: f32
+func.func @cmpf_attributes(%a: f32, %b: f32) -> (i1, i1) {
+  // CHECK: [[SUB0:%.*]] = arith.subf [[A]], [[B]]
+  // CHECK: math_ext.sign [[SUB0]] {degree = 63 : i32, domain_lower = -2.000000e+00 : f64, domain_upper = 3.000000e+00 : f64}
+  %0 = arith.cmpf ogt, %a, %b {degree = 63 : i32, domain_lower = -2.0, domain_upper = 3.0} : f32
+  // CHECK: [[SUB1:%.*]] = arith.subf [[B]], [[A]]
+  // CHECK: math_ext.sign [[SUB1]] {degree = 63 : i32, domain_lower = -3.000000e+00 : f64, domain_upper = 2.000000e+00 : f64}
+  %1 = arith.cmpf olt, %a, %b {degree = 63 : i32, domain_lower = -2.0, domain_upper = 3.0} : f32
+  return %0, %1 : i1, i1
+}
