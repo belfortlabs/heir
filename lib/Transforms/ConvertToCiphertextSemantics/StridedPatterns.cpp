@@ -22,6 +22,7 @@
 #include "llvm/include/llvm/ADT/STLExtras.h"             // from @llvm-project
 #include "llvm/include/llvm/ADT/SetVector.h"             // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"           // from @llvm-project
+#include "llvm/include/llvm/Support/MathExtras.h"        // from @llvm-project
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
@@ -102,12 +103,17 @@ FailureOr<Value> emitDiagonals(OpBuilder& b, Location loc,
   int64_t numOut = rule.writeFollowsInput ? 1 : out.numCiphertexts();
 
   // rowOf[(ctOut * numIn + ctIn) * modulus + shift] is the diagonal's row.
-  int64_t tableSize = numOut * numIn * rule.modulus;
-  if (tableSize > kMaxRowTableSize) {
+  // The product can exceed 64 bits for layouts with many ciphertexts.
+  int64_t tableSize;
+  if (llvm::MulOverflow(numOut, numIn, tableSize) ||
+      llvm::MulOverflow(tableSize, rule.modulus, tableSize) ||
+      tableSize > kMaxRowTableSize) {
     return emitError(loc) << "linear transform between " << numIn << " and "
-                          << numOut
-                          << " ciphertexts needs a diagonal lookup table of "
-                          << tableSize << " entries, which is not supported";
+                          << numOut << " ciphertexts with shifts modulo "
+                          << rule.modulus
+                          << " needs a diagonal lookup table of more than "
+                          << kMaxRowTableSize
+                          << " entries, which is not supported";
   }
   std::vector<int32_t> rowOf(tableSize, -1);
   for (size_t row = 0; row < keys.size(); ++row) {
