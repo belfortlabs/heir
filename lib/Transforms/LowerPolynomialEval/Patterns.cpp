@@ -221,6 +221,13 @@ LogicalResult LowerViaPatersonStockmeyerChebyshev::matchAndRewrite(
 
   auto resultNode = polynomial::patersonStockmeyerChebyshevPolynomialEvaluation(
       xNode, chebCoeffs, getMinCoefficientThreshold(), dagType);
+  // The evaluation has no node for a polynomial whose coefficients are all
+  // below the threshold, e.g. a ReLU approximated on a negative domain.
+  if (!resultNode) {
+    rewriter.replaceOpWithNewOp<arith::ConstantOp>(
+        op, op.getType(), rewriter.getZeroAttr(op.getType()));
+    return success();
+  }
   IRMaterializingVisitor visitor(op.getValue().getType());
   Value finalOutput = visitor.process(resultNode, b)[0];
 
