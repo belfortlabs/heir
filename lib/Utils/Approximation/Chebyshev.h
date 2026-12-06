@@ -53,6 +53,21 @@ void interpolateChebyshevWithSmartDegreeSelection(
     ::llvm::SmallVector<::llvm::APFloat>& outputChebCoeffs,
     double tolerance = 1e-16, int64_t maxDegree = 129);
 
+/// Computes the Chebyshev interpolant of degree `degree` of the given function
+/// on the interval [lower, upper]: the polynomial that agrees with the
+/// function at the degree + 1 Chebyshev points of the second kind. The result
+/// is in the Chebyshev basis on [-1, 1]; its argument still needs to be
+/// rescaled from [lower, upper] to that interval.
+///
+/// For a function with a jump the interpolant is the better choice over a
+/// near-minimax approximation: no polynomial has a maximum error below half
+/// the jump, so minimising the maximum error does not constrain the polynomial
+/// away from the jump, whereas the error of the interpolant decays with the
+/// distance from it.
+polynomial::ChebyshevPolynomial chebyshevInterpolation(
+    const std::function<::llvm::APFloat(::llvm::APFloat)>& func, int64_t degree,
+    double lower = -1.0, double upper = 1.0);
+
 }  // namespace approximation
 }  // namespace heir
 }  // namespace mlir

@@ -21,6 +21,7 @@ cc_library(
         "@heir//lib/Kernel:Utils",
         "@heir//lib/Utils",
         "@heir//lib/Utils/Approximation:CaratheodoryFejer",
+        "@heir//lib/Utils/Approximation:Chebyshev",
         "@heir//lib/Utils/Polynomial",
         "@heir//lib/Utils/Polynomial:GoldschmidtLoop",
         "@llvm-project//llvm:Support",
