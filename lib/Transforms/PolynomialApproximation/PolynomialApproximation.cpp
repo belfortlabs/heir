@@ -17,6 +17,7 @@
 #include "lib/Kernel/IRMaterializingVisitor.h"
 #include "lib/Kernel/Utils.h"
 #include "lib/Utils/Approximation/CaratheodoryFejer.h"
+#include "lib/Utils/Approximation/Chebyshev.h"
 #include "lib/Utils/Polynomial/GoldschmidtLoop.h"
 #include "lib/Utils/Polynomial/Polynomial.h"
 #include "lib/Utils/Utils.h"
@@ -271,17 +272,31 @@ static Value rescaleToUnitInterval(PatternRewriter& rewriter, Location loc,
   return x;
 }
 
+// How a polynomial of a given degree is fitted to a function on its domain.
+enum class ApproximationMethod {
+  // The Caratheodory-Fejer approximation, which is close to the polynomial
+  // with the smallest maximum error. The choice for continuous functions.
+  NearMinimax,
+  // The interpolant in the Chebyshev points. The choice for a function with a
+  // jump: the maximum error of every polynomial is at least half the jump, so
+  // a near-minimax fit is free to be that far off on the whole domain, while
+  // the error of the interpolant decays with the distance from the jump.
+  ChebyshevInterpolation,
+};
+
 template <typename OpTy>
 struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
   ConvertUnaryOp(mlir::MLIRContext* context, DataFlowSolver* solver,
                  const std::function<APFloat(APFloat)>& cppFunc,
                  double lower = kDefaultDomainLower,
-                 double upper = kDefaultDomainUpper)
+                 double upper = kDefaultDomainUpper,
+                 ApproximationMethod method = ApproximationMethod::NearMinimax)
       : OpRewritePattern<OpTy>(context, /*benefit=*/1),
         solver(solver),
         cppFunc(cppFunc),
         lower(lower),
-        upper(upper) {}
+        upper(upper),
+        method(method) {}
 
  public:
   LogicalResult matchAndRewrite(OpTy op,
@@ -313,8 +328,11 @@ struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
       return op.emitOpError(
           "domain_lower must be strictly less than domain_upper");
     polynomial::ChebyshevPolynomial poly =
-        approximation::caratheodoryFejerApproximation(
-            cppFunc, degreeAttr.getInt(), domainLower, domainUpper);
+        method == ApproximationMethod::ChebyshevInterpolation
+            ? approximation::chebyshevInterpolation(
+                  cppFunc, degreeAttr.getInt(), domainLower, domainUpper)
+            : approximation::caratheodoryFejerApproximation(
+                  cppFunc, degreeAttr.getInt(), domainLower, domainUpper);
     if (failed(checkApproximationFinite(op, poly, op->getResult(0).getType())))
       return failure();
     PolynomialType polyType =
@@ -337,6 +355,7 @@ struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
   std::function<APFloat(APFloat)> cppFunc;
   double lower;
   double upper;
+  ApproximationMethod method;
 };
 
 // Return a single value defining a constant (either a splatted tensor or a
@@ -1067,7 +1086,10 @@ struct PolynomialApproximation
     patterns.add<ConvertUnaryOp<math::TanOp>>(context, &solver, tan);
     patterns.add<ConvertUnaryOp<math::TanhOp>>(context, &solver, tanh);
     patterns.add<ConvertUnaryOp<math::TruncOp>>(context, &solver, trunc);
-    patterns.add<ConvertUnaryOp<math_ext::SignOp>>(context, &solver, sign);
+    // The sign has a jump at zero, see ApproximationMethod.
+    patterns.add<ConvertUnaryOp<math_ext::SignOp>>(
+        context, &solver, sign, kDefaultDomainLower, kDefaultDomainUpper,
+        ApproximationMethod::ChebyshevInterpolation);
     patterns.add<ConvertUnaryOp<math_ext::SigmoidOp>>(context, &solver,
                                                       sigmoid);
 
