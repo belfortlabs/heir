@@ -1,7 +1,10 @@
 // RUN: heir-opt %s --annotate-module="backend=cheddar scheme=ckks" --mlir-to-ckks="min-slot-count=16384" --scheme-to-cheddar="entry-function=logits runtime=cyclops output-ring-switch=true" --cheddar-to-emitc --cheddar-emitc-entry-interface="runtime=cyclops" > %t
 // RUN: heir-translate %t --mlir-to-cpp --file-id=client_source | FileCheck %s --check-prefix=CLIENT
 // RUN: heir-translate %t --mlir-to-cpp --file-id=server_source | FileCheck %s --check-prefix=SERVER
+// RUN: heir-translate %t --mlir-to-cpp --file-id=client_header | FileCheck %s --check-prefix=HEADER
+// RUN: heir-translate %t --mlir-to-cpp --file-id=server_header | FileCheck %s --check-prefix=HEADER
 // RUN: heir-opt %s --annotate-module="backend=cheddar scheme=ckks" --mlir-to-ckks="min-slot-count=16384" --scheme-to-cheddar="entry-function=logits runtime=cyclops output-ring-switch=true insert-debug-handler-calls=true" --cheddar-to-emitc --cheddar-emitc-entry-interface="runtime=cyclops" | heir-translate --mlir-to-cpp --file-id=server_source | FileCheck %s --check-prefix=DEBUG
+// RUN: heir-opt %s --annotate-module="backend=cheddar scheme=ckks" --mlir-to-ckks="min-slot-count=16384" --scheme-to-cheddar="entry-function=logits runtime=cyclops" --cheddar-to-emitc --cheddar-emitc-entry-interface="runtime=cyclops" | heir-translate --mlir-to-cpp --file-id=server_header | FileCheck %s --check-prefix=OFF
 // REQUIRES: cyclops-planner
 
 // Four results repeat every four slots of N = 2^15, so the server returns
@@ -28,6 +31,12 @@
 // DEBUG: heir::cyclops::ringSwitch<Context<word>>
 // DEBUG-NOT: emitCheckpoint
 // DEBUG: return
+
+// Both sides serialize the result with the parameter of that ring.
+// HEADER: inline const Parameter<word>& OutputParameter(const Context& context, std::size_t output) { static constexpr int kLogDegrees[] = {13};
+
+// Without the option, the result stays in the scheme's ring.
+// OFF: static constexpr int kLogDegrees[] = {0};
 
 func.func @logits(%input: tensor<4xf32> {secret.secret}) -> tensor<4xf32> {
   %result = arith.mulf %input, %input : tensor<4xf32>
