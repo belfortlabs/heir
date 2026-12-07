@@ -1,8 +1,10 @@
 #include "lib/Transforms/ConvertToCiphertextSemantics/StridedPatterns.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "lib/Dialect/Kernel/IR/KernelOps.h"
@@ -437,13 +439,27 @@ FailureOr<Value> emitLinearTransform(OpBuilder& b, Location loc,
 class StridedPattern : public ContextAwareConversionPattern {
  public:
   StridedPattern(const ContextAwareTypeConverter& converter,
-                 MLIRContext* context, int64_t maxDiagonals)
+                 MLIRContext* context, int64_t maxDiagonals,
+                 std::shared_ptr<bool> transformFailed)
       : ContextAwareConversionPattern(converter,
                                       RewritePattern::MatchAnyOpTypeTag(),
                                       /*benefit=*/2, context),
-        maxDiagonals(maxDiagonals) {}
+        maxDiagonals(maxDiagonals),
+        transformFailed(std::move(transformFailed)) {}
 
  protected:
+  // Emits a transform with `emitLinearTransform` and records a failure. The
+  // error fails the pass, so the patterns decline every later operation:
+  // planning the transforms of a model that is too large takes minutes each.
+  template <typename... Args>
+  FailureOr<Value> transform(Args&&... args) const {
+    FailureOr<Value> result = emitLinearTransform(std::forward<Args>(args)...);
+    if (failed(result)) *transformFailed = true;
+    return result;
+  }
+
+  bool hasFailed() const { return *transformFailed; }
+
   static std::optional<StridedLayout> asLayout(Attribute attr) {
     auto strided = dyn_cast_or_null<StridedLayoutAttr>(attr);
     if (!strided) return std::nullopt;
@@ -490,6 +506,10 @@ class StridedPattern : public ContextAwareConversionPattern {
   }
 
   int64_t maxDiagonals;
+
+ private:
+  // Shared by the patterns of one conversion.
+  std::shared_ptr<bool> transformFailed;
 };
 
 // Operations on one secret tensor: linalg operations, pads, reshapes and
@@ -515,6 +535,7 @@ struct ConvertStridedTensorOp : public StridedPattern {
   LogicalResult matchAndRewrite(
       Operation* op, ArrayRef<Value> operands,
       ContextAwareConversionPatternRewriter& rewriter) const override {
+    if (hasFailed()) return failure();
     if (!isa<tensor::PadOp, tensor::CollapseShapeOp, tensor::ExpandShapeOp,
              tensor::ExtractSliceOp>(op) &&
         !isa<linalg::LinalgOp>(op)) {
@@ -565,7 +586,7 @@ struct ConvertStridedTensorOp : public StridedPattern {
 
     Operation* before = op->getPrevNode();
     rewriter.setInsertionPoint(op);
-    FailureOr<Value> result = emitLinearTransform(
+    FailureOr<Value> result = transform(
         rewriter, op->getLoc(), *linear, *in, *out, operands[secretOperand],
         maxDiagonals, isOnlyReadLinearly(op->getResult(0)));
     if (failed(result)) return failure();
@@ -594,6 +615,7 @@ struct ConvertStridedInsertSlice : public StridedPattern {
   LogicalResult matchAndRewrite(
       Operation* op, ArrayRef<Value> operands,
       ContextAwareConversionPatternRewriter& rewriter) const override {
+    if (hasFailed()) return failure();
     auto insert = dyn_cast<tensor::InsertSliceOp>(op);
     if (!insert) return failure();
     std::optional<StridedLayout> out = resultLayout(op);
@@ -614,8 +636,8 @@ struct ConvertStridedInsertSlice : public StridedPattern {
       // of a transform's result, which the later passes encrypt trivially.
       result = operands[0];
     } else {
-      FailureOr<Value> moved = emitLinearTransform(
-          rewriter, loc, *linear, *in, *out, operands[0], maxDiagonals);
+      FailureOr<Value> moved = transform(rewriter, loc, *linear, *in, *out,
+                                         operands[0], maxDiagonals);
       if (failed(moved)) return failure();
       result = *moved;
     }
@@ -624,8 +646,8 @@ struct ConvertStridedInsertSlice : public StridedPattern {
       Value kept = operands[1];
       if (!isZeroWhereInserted(insert)) {
         FailureOr<Value> cleared =
-            emitLinearTransform(rewriter, loc, *matchLinearOp(op, 1), *out,
-                                *out, operands[1], maxDiagonals);
+            transform(rewriter, loc, *matchLinearOp(op, 1), *out, *out,
+                      operands[1], maxDiagonals);
         if (failed(cleared)) return failure();
         kept = *cleared;
       }
@@ -653,6 +675,7 @@ struct ConvertStridedConvertLayout : public StridedPattern {
   LogicalResult matchAndRewrite(
       Operation* op, ArrayRef<Value> operands,
       ContextAwareConversionPatternRewriter& rewriter) const override {
+    if (hasFailed()) return failure();
     auto convert = dyn_cast<tensor_ext::ConvertLayoutOp>(op);
     if (!convert) return failure();
     auto from = dyn_cast<StridedLayoutAttr>(convert.getFromLayout());
@@ -661,10 +684,10 @@ struct ConvertStridedConvertLayout : public StridedPattern {
 
     Operation* before = op->getPrevNode();
     rewriter.setInsertionPoint(op);
-    FailureOr<Value> result = emitLinearTransform(
-        rewriter, op->getLoc(), identityLinearOp(convert.getValue()),
-        from.getStridedLayout(), to.getStridedLayout(), operands[0],
-        maxDiagonals);
+    FailureOr<Value> result =
+        transform(rewriter, op->getLoc(), identityLinearOp(convert.getValue()),
+                  from.getStridedLayout(), to.getStridedLayout(), operands[0],
+                  maxDiagonals);
     if (failed(result)) return failure();
     op->setAttr(kLayoutAttrName, to);
     finish(op, *result, before, rewriter);
@@ -682,8 +705,10 @@ void markStridedConverted(Operation* op) {
 void populateStridedLayoutPatterns(RewritePatternSet& patterns,
                                    const ContextAwareTypeConverter& converter,
                                    MLIRContext* context, int64_t maxDiagonals) {
+  auto transformFailed = std::make_shared<bool>(false);
   patterns.add<ConvertStridedTensorOp, ConvertStridedInsertSlice,
-               ConvertStridedConvertLayout>(converter, context, maxDiagonals);
+               ConvertStridedConvertLayout>(converter, context, maxDiagonals,
+                                            transformFailed);
 }
 
 }  // namespace heir
