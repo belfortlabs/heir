@@ -368,35 +368,57 @@ struct ConvertAnyAddingMaterializedAttr : public ConvertAnyContextAware<> {
   };
 };
 
-// Whether every use of `packed` is the matrix operand of a kernel that reads
-// its nonzero diagonals with getSparsePackedRows, which is the case when the
-// backend evaluates linear transforms directly: the compact Halevi-Shoup paths
-// of matvec, the diagonal matmul and the expanded convolutions. Another
-// operand, such as the accumulator, needs the full packed value.
-static bool allUsersTakeCompactPath(Value packed) {
-  Operation* producer = packed.getDefiningOp();
-  if (!producer || packed.use_empty()) return false;
-  bool allMatrixOperands = llvm::all_of(packed.getUses(), [](OpOperand& use) {
-    Operation* user = use.getOwner();
-    unsigned operand = use.getOperandNumber();
-    if (isa<linalg::MatmulOp>(user)) {
-      auto kernel = user->getAttrOfType<secret::KernelAttr>(
-          secret::SecretDialect::kKernelAttrName);
-      auto secretIndex =
-          user->getAttrOfType<IntegerAttr>(kMatmulSecretOperandAttrName);
-      return kernel && kernel.getName() == KernelName::MatmulDiagonal &&
-             secretIndex && operand == 1 - secretIndex.getInt();
+// The operand that the kernel of `op` reads as the matrix of a compact linear
+// transform (see emitCompactLinearTransform), or nullopt when `op` does not
+// lower to one. A backend that evaluates linear transforms directly takes the
+// compact path in the Halevi-Shoup kernels of matvec, of the expanded
+// convolutions and of the diagonal matmul. A matvec can instead go to
+// PreserveLinalgMatvecAsLinearTransform, which also reads the sparse rows.
+//
+// This is the single place that decides the compact path: the kernel patterns
+// branch on it, and allUsersTakeCompactPath reads it before those patterns run
+// to fold their matrices sparsely. A kernel that gains or loses a compact path
+// must update this function. The patterns' other checks, such as the
+// power-of-two filter of the convolutions, fail the conversion when they do
+// not hold.
+static std::optional<unsigned> getCompactMatrixOperand(Operation* op) {
+  auto kernel = op->getAttrOfType<secret::KernelAttr>(
+      secret::SecretDialect::kKernelAttrName);
+  if (!kernel || !op->hasAttr(kLayoutAttrName)) return std::nullopt;
+
+  std::optional<unsigned> operand;
+  if (kernel.getName() == KernelName::MatvecDiagonal) {
+    if (isa<linalg::MatvecOp>(op)) operand = 0;
+    if (isa<linalg::Conv1DNcwFcwOp, linalg::Conv2DNchwFchwOp>(op)) operand = 1;
+  } else if (kernel.getName() == KernelName::MatmulDiagonal &&
+             isa<linalg::MatmulOp>(op)) {
+    auto secretIndex =
+        op->getAttrOfType<IntegerAttr>(kMatmulSecretOperandAttrName);
+    if (secretIndex &&
+        (secretIndex.getInt() == 0 || secretIndex.getInt() == 1)) {
+      operand = 1 - secretIndex.getInt();
     }
-    if (isa<linalg::MatvecOp>(user)) return operand == 0;
-    if (isa<linalg::Conv1DNcwFcwOp, linalg::Conv2DNchwFchwOp>(user))
-      return operand == 1;
-    return false;
+  }
+  if (!operand) return std::nullopt;
+
+  // Only a kernel makes the target config worth reading: it reports an error
+  // for a module without one.
+  auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
+  if (failed(target) || !target->has_kernel_linear_transform) {
+    return std::nullopt;
+  }
+  return operand;
+}
+
+// Whether every use of `packed` is the matrix operand of a compact linear
+// transform (see getCompactMatrixOperand), which reads the nonzero diagonals
+// with getSparsePackedRows. Another operand, such as the accumulator, needs
+// the full packed value.
+static bool allUsersTakeCompactPath(Value packed) {
+  if (packed.use_empty()) return false;
+  return llvm::all_of(packed.getUses(), [](OpOperand& use) {
+    return getCompactMatrixOperand(use.getOwner()) == use.getOperandNumber();
   });
-  // Only a kernel user makes the target config worth reading: it reports an
-  // error for a module without one.
-  if (!allMatrixOperands) return false;
-  auto target = getTargetConfig(producer->getParentOfType<ModuleOp>());
-  return succeeded(target) && target->has_kernel_linear_transform;
 }
 
 class ConvertAssignLayout
@@ -1378,10 +1400,8 @@ struct ConvertLinalgMatvecLayout : public ConversionBase<linalg::MatvecOp> {
 
     // Backends that evaluate a linear transform directly take the compact
     // form, exactly as the convolution paths do.
-    auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
     Attribute resultLayout = op->getAttr(kLayoutAttrName);
-    if (resultLayout && succeeded(target) &&
-        target->has_kernel_linear_transform) {
+    if (resultLayout && getCompactMatrixOperand(op)) {
       FailureOr<Value> compact = emitCompactLinearTransform(
           rewriter, op.getLoc(), input, matrix,
           cast<RankedTensorType>(op.getInputs()[0].getType()).getShape(),
@@ -2002,9 +2022,7 @@ struct ConvertLinalgConv1DNcwFcw
     }
 
     // Backends that evaluate a linear transform directly take the compact form.
-    auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
-    if (resultLayout && succeeded(target) &&
-        target->has_kernel_linear_transform) {
+    if (resultLayout && getCompactMatrixOperand(op)) {
       FailureOr<Value> compact = emitCompactLinearTransform(
           rewriter, op.getLoc(), data, matrix, matrixShapeForLayout,
           resultLayout, zeroDiagonals);
@@ -2167,9 +2185,7 @@ struct ConvertLinalgConv2DNchwFchw
     }
 
     // Backends that evaluate a linear transform directly take the compact form.
-    auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
-    if (resultLayout && succeeded(target) &&
-        target->has_kernel_linear_transform) {
+    if (resultLayout && getCompactMatrixOperand(op)) {
       FailureOr<Value> compact = emitCompactLinearTransform(
           rewriter, op.getLoc(), data, matrix, matrixShapeForLayout,
           resultLayout, zeroDiagonals);
@@ -3466,8 +3482,7 @@ struct ConvertLinalgMatmul : public ConversionBase<linalg::MatmulOp> {
 
     // Backends that evaluate a linear transform directly take the compact
     // form, as the matvec and convolution paths do.
-    auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
-    if (succeeded(target) && target->has_kernel_linear_transform) {
+    if (getCompactMatrixOperand(op)) {
       FailureOr<Value> compact = emitCompactLinearTransform(
           rewriter, op.getLoc(), vector, matrix, expandedShape, resultLayout,
           zeroDiagonals);
