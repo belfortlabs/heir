@@ -59,45 +59,86 @@ void forEachLeaf(T&& value, Fn&& fn) {
   }
 }
 
+// Calls fn(index, leaf) for each leaf of each element of a tuple of outputs,
+// with the element's index: the index to pass to the generated
+// OutputParameter, which says which parameter serializes that output.
+template <typename Tuple, typename Fn>
+void forEachOutputLeaf(Tuple&& outputs, Fn&& fn) {
+  constexpr std::size_t size = std::tuple_size_v<std::remove_cvref_t<Tuple>>;
+  [&]<std::size_t... I>(std::index_sequence<I...>) {
+    (forEachLeaf(std::get<I>(outputs), [&](auto&& leaf) { fn(I, leaf); }), ...);
+  }(std::make_index_sequence<size>{});
+}
+
+template <typename Word, typename T>
+void writeLeaf(cereal::PortableBinaryOutputArchive& ar,
+               const Parameter<Word>& parameter, const T& value) {
+  if constexpr (std::is_same_v<T, Ciphertext<Word>>) {
+    ar(::cyclops::SendCiphertextCereal(parameter, value));
+  } else if constexpr (std::is_same_v<T, Plaintext<Word>>) {
+    ar(::cyclops::SendPlaintextCereal(parameter, value,
+                                      parameter.NPToLevel(value.GetNP())));
+  } else {
+    static_assert(std::is_arithmetic_v<T>, "unsupported input/output leaf");
+    ar(value);
+  }
+}
+
+template <typename Word, typename T>
+void readLeaf(cereal::PortableBinaryInputArchive& ar,
+              const Parameter<Word>& parameter, T& value) {
+  if constexpr (std::is_same_v<T, Ciphertext<Word>>) {
+    std::string bytes;
+    ar(bytes);
+    auto received = ::cyclops::ReceiveCiphertextCereal(parameter, bytes);
+    require(!received.boosted_deflation, "unsupported ciphertext encoding");
+    value = std::move(received.ct);
+  } else if constexpr (std::is_same_v<T, Plaintext<Word>>) {
+    std::string bytes;
+    ar(bytes);
+    auto received = ::cyclops::ReceivePlaintextCereal(parameter, bytes);
+    value = std::move(received.value);
+  } else {
+    static_assert(std::is_arithmetic_v<T>, "unsupported input/output leaf");
+    ar(value);
+  }
+}
+
 template <typename Word, typename Aggregate>
 void writeValues(const Parameter<Word>& parameter, const Aggregate& values,
                  std::ostream& out) {
   cereal::PortableBinaryOutputArchive ar(out);
-  forEachLeaf(values, [&](const auto& value) {
-    using T = std::remove_cvref_t<decltype(value)>;
-    if constexpr (std::is_same_v<T, Ciphertext<Word>>) {
-      ar(::cyclops::SendCiphertextCereal(parameter, value));
-    } else if constexpr (std::is_same_v<T, Plaintext<Word>>) {
-      ar(::cyclops::SendPlaintextCereal(parameter, value,
-                                        parameter.NPToLevel(value.GetNP())));
-    } else {
-      static_assert(std::is_arithmetic_v<T>, "unsupported input/output leaf");
-      ar(value);
-    }
-  });
+  forEachLeaf(values,
+              [&](const auto& value) { writeLeaf(ar, parameter, value); });
 }
 
 template <typename Aggregate, typename Word>
 Aggregate readValues(const Parameter<Word>& parameter, std::istream& in) {
   cereal::PortableBinaryInputArchive ar(in);
   Aggregate result{};
-  forEachLeaf(result, [&](auto& value) {
-    using T = std::remove_cvref_t<decltype(value)>;
-    if constexpr (std::is_same_v<T, Ciphertext<Word>>) {
-      std::string bytes;
-      ar(bytes);
-      auto received = ::cyclops::ReceiveCiphertextCereal(parameter, bytes);
-      require(!received.boosted_deflation, "unsupported ciphertext encoding");
-      value = std::move(received.ct);
-    } else if constexpr (std::is_same_v<T, Plaintext<Word>>) {
-      std::string bytes;
-      ar(bytes);
-      auto received = ::cyclops::ReceivePlaintextCereal(parameter, bytes);
-      value = std::move(received.value);
-    } else {
-      static_assert(std::is_arithmetic_v<T>, "unsupported input/output leaf");
-      ar(value);
-    }
+  forEachLeaf(result, [&](auto& value) { readLeaf(ar, parameter, value); });
+  return result;
+}
+
+// Like writeValues and readValues for EncryptedOutputs, with the parameter of
+// each output from `parameterFor(index)`, e.g.
+// [&](std::size_t k) -> auto& { return OutputParameter(context, k); }:
+// an output may be returned in a smaller ring than the inputs.
+template <typename Outputs, typename ParameterFor>
+void writeOutputs(ParameterFor&& parameterFor, const Outputs& outputs,
+                  std::ostream& out) {
+  cereal::PortableBinaryOutputArchive ar(out);
+  forEachOutputLeaf(outputs, [&](std::size_t index, const auto& value) {
+    writeLeaf(ar, parameterFor(index), value);
+  });
+}
+
+template <typename Outputs, typename ParameterFor>
+Outputs readOutputs(ParameterFor&& parameterFor, std::istream& in) {
+  cereal::PortableBinaryInputArchive ar(in);
+  Outputs result{};
+  forEachOutputLeaf(result, [&](std::size_t index, auto& value) {
+    readLeaf(ar, parameterFor(index), value);
   });
   return result;
 }
