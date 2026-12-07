@@ -1903,9 +1903,9 @@ LogicalResult LayoutPropagation::visitOperation(MatmulOp op) {
   setResultLayoutAttr(op, kernelInfoAttr);
   debugAssignLayout(result, outputLayoutAttr);
 
-  auto kernelAttr = secret::KernelAttr::get(
-      ctx, KernelName::MatmulDiagonal, /*force=*/false,
-      /*secretOperand=*/inputSecret ? 0 : 1);
+  auto kernelAttr =
+      secret::KernelAttr::get(ctx, KernelName::MatmulDiagonal, /*force=*/false,
+                              /*secretOperand=*/inputSecret ? 0 : 1);
   op->setAttr(secret::SecretDialect::kKernelAttrName, kernelAttr);
 
   // The kernel adds the accumulator (init) to its output.
