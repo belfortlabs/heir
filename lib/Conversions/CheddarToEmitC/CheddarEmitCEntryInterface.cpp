@@ -771,7 +771,7 @@ LogicalResult verifyKeyPlanningMetadata(func::FuncOp setup) {
   for (StringRef stale :
        {cheddar::kRotationKeysAttrName, cheddar::kMultiplicationKeysAttrName,
         cheddar::kLinearTransformKeysAttrName, cheddar::kBootstrapSlotsAttrName,
-        cheddar::kBootstrapConfigAttrName})
+        cheddar::kBootstrapConfigAttrName, cheddar::kMaxPoolKeysAttrName})
     if (setup->hasAttr(stale))
       return setup.emitOpError()
              << "still carries " << stale

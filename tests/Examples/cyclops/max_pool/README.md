@@ -81,6 +81,7 @@ the failure is not known.
 
 On 2026-12-07, against Cyclops maxpool at a476a522, it passed on an RTX 5090
 with a worst error of 0.00088, built with gcc-15. The server reported 229
-evaluation keys with 9.86 GiB of key material.
+evaluation keys with 9.86 GiB of key material. After the change to a compact
+pool input, with zeros after the data, it passed with a worst error of 0.0012.
 
 <!-- mdformat global-off -->

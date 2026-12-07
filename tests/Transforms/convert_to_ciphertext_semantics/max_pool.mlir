@@ -1,13 +1,16 @@
 // RUN: heir-opt --layout-propagation=min-slot-count=64 --convert-to-ciphertext-semantics=min-slot-count=64 %s | FileCheck %s
 
 // Four channels of 8 values lie end to end in the first 32 slots; one
-// kernel.max_pool with windows of 2 pools all of them.
+// kernel.max_pool with windows of 2 pools all of them. The row-major input
+// repeats the data in slots 32..63, and the pool needs zeros there, so a remap
+// keeps only the first copy.
 
 // CHECK: func.func @pool
 // CHECK-SAME: !secret.secret<tensor<1x64xf32>>
 // CHECK: secret.generic
 // CHECK: ^body(%[[input:.*]]: tensor<1x64xf32>):
-// CHECK: %[[pool:.*]] = kernel.max_pool %[[input]] {input_length = 32 : i64, num_slots = 64 : i64, stride = 2 : i64, value_bound = 1.000000e+00 : f64, window_size = 2 : i64} : tensor<1x64xf32> -> tensor<1x64xf32>
+// CHECK: %[[compact:.*]] = tensor_ext.remap %[[input]]
+// CHECK: %[[pool:.*]] = kernel.max_pool %[[compact]] {input_length = 32 : i64, num_slots = 64 : i64, stride = 2 : i64, value_bound = 1.000000e+00 : f64, window_size = 2 : i64} : tensor<1x64xf32> -> tensor<1x64xf32>
 // CHECK: secret.yield %[[pool]]
 module attributes {backend.cheddar} {
   func.func @pool(%arg0: !secret.secret<tensor<1x4x8xf32>>) -> !secret.secret<tensor<1x4x4xf32>> {

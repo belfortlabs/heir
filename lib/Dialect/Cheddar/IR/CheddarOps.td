@@ -902,6 +902,7 @@ def Cheddar_MaxPoolOp : Cheddar_DpsOp<"max_pool"> {
     I64Attr:$levelConsumption
   );
   let results = (outs Cheddar_CtResult:$result);
+  let hasVerifier = 1;
 }
 
 #endif  // LIB_DIALECT_CHEDDAR_IR_CHEDDAROPS_TD_

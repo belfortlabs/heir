@@ -51,10 +51,10 @@ def Kernel_MaxPoolOp : Kernel_Op<"max_pool", [
     holds the maximum of window `w` in slot `w`, for every window, and zero in
     the other slots.
 
-    The slots at and after `input_length` may hold any values in
-    `[-value_bound, value_bound]`, for example a periodic copy of the
-    sequence, if no window reads them. This is the case when `input_length` is
-    a multiple of `stride` and `ceil_mode` is false.
+    The slots that no window reads, including the slots at and after
+    `input_length`, must be zero. Cyclops adds `-value_bound` to them, and
+    requires zero there when its plan has no gather stage. Thus a periodic
+    copy of the sequence after `input_length` is not permitted.
 
     `num_slots` is the slot count of the ciphertext. It can be less than half
     the ring degree, so the op keeps it after `--secret-to-ckks` converts the

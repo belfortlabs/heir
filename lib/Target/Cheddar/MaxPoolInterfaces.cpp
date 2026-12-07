@@ -56,7 +56,8 @@ MaxPoolRequirements getRequirements(kernel::MaxPoolOp op) {
     llvm::report_fatal_error(
         llvm::Twine("the Cyclops max pool planner rejects a kernel.max_pool "
                     "that the verifier accepts: ") +
-        error);
+            error,
+        /*gen_crash_diag=*/false);
   return *requirements;
 }
 
@@ -93,14 +94,27 @@ struct KernelMaxPoolBootstrapsInternallyModel
 struct LinalgMaxPoolReducesLevelModel
     : public ReducesLevelOpInterface::ExternalModel<
           LinalgMaxPoolReducesLevelModel, linalg::PoolingNcwMaxOp> {
+  // Returns std::nullopt before layout propagation, which gives the op its
+  // layout and the module its slot count.
   static std::optional<MaxPoolRequirements> getRequirements(Operation* op) {
     if (!op->hasAttr(tensor_ext::TensorExtDialect::kLayoutAttrName))
       return std::nullopt;
     std::string reason;
     FailureOr<SupportedMaxPool> pool =
         getSupportedMaxPool(cast<linalg::PoolingNcwMaxOp>(op), reason);
+    if (failed(pool))
+      llvm::report_fatal_error(
+          llvm::Twine("a linalg.pooling_ncw_max with a layout cannot lower to "
+                      "an FHE max pool: ") +
+              reason,
+          /*gen_crash_diag=*/false);
     int64_t numSlots = getLayoutSlotCount(op, /*minSlotCount=*/0);
-    if (failed(pool) || numSlots <= 0) return std::nullopt;
+    if (numSlots <= 0)
+      llvm::report_fatal_error(
+          llvm::Twine("the level plan of a linalg.pooling_ncw_max with a "
+                      "layout needs the module attribute ") +
+              kLayoutSlotCountAttrName,
+          /*gen_crash_diag=*/false);
     requirePlanner();
     std::string error;
     std::optional<MaxPoolRequirements> requirements =

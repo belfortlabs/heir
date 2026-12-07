@@ -1,6 +1,7 @@
 #include "lib/Dialect/Cheddar/Transforms/BufferizableOpInterfaceImpl.h"
 
 #include <cassert>
+#include <type_traits>
 
 #include "lib/Dialect/Cheddar/IR/CheddarDialect.h"
 #include "lib/Dialect/Cheddar/IR/CheddarOps.h"
@@ -23,7 +24,8 @@ namespace {
 // supplies the init/result aliasing and write semantics; cheddar refines the
 // read side (most ops fully overwrite their destination) and lets an op pass
 // the same buffer as input and destination, which every scale-snu kernel
-// supports.
+// supports. Cyclops' MaxPool does not: it reads its input again after it writes
+// its output.
 template <typename OpTy>
 struct CheddarDpsModel
     : public bufferization::DstBufferizableOpInterfaceExternalModel<
@@ -34,11 +36,12 @@ struct CheddarDpsModel
     return !dstOp.isDpsInit(&opOperand) || OpTy::readsDpsInit();
   }
 
-  // An op may read and write the same (equivalent) buffer without a conflict.
+  // An op may read and write the same (equivalent) buffer without a conflict,
+  // except MaxPool.
   bool bufferizesToElementwiseAccess(Operation* op,
                                      const bufferization::AnalysisState& state,
                                      ArrayRef<OpOperand*> opOperands) const {
-    return true;
+    return !std::is_same_v<OpTy, MaxPoolOp>;
   }
 
   // Read-write destinations (user interfaces, accumulators) are move-only and

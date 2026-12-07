@@ -1176,6 +1176,9 @@ struct ConvertMaxPool : public OpConversionPattern<cheddar::MaxPoolOp> {
   LogicalResult matchAndRewrite(
       cheddar::MaxPoolOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
+    // The emitted code calls Cyclops' MaxPool, which CHEDDAR does not have.
+    if (!useCyclopsRuntime(op))
+      return op.emitOpError("requires the Cyclops runtime");
     Location loc = op.getLoc();
     Value ctxV = adaptor.getCtx();
     Value in = adaptor.getInput();

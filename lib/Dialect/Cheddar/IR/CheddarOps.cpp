@@ -269,6 +269,13 @@ LogicalResult EvalPolyOp::verify() {
   return success();
 }
 
+LogicalResult MaxPoolOp::verify() {
+  if (getLevelConsumption() > getLevel())
+    return emitOpError() << "level consumption " << getLevelConsumption()
+                         << " exceeds the input level " << getLevel();
+  return success();
+}
+
 }  // namespace cheddar
 }  // namespace heir
 }  // namespace mlir

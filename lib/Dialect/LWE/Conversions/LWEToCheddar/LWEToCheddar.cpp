@@ -934,11 +934,13 @@ struct ConvertKernelMaxPoolOp : public OpConversionPattern<kernel::MaxPoolOp> {
     int64_t inputLevel = inputType.getModulusChain().getCurrent();
     int64_t outputLevel = outputType.getModulusChain().getCurrent();
     // The Cheddar target attaches the level model, which comes from the
-    // Cyclops planner (lib/Target/Cheddar/MaxPoolInterfaces.h).
-    auto levelModel = dyn_cast<ReducesLevelOpInterface>(op.getOperation());
-    if (!levelModel)
+    // Cyclops planner (lib/Target/Cheddar/MaxPoolInterfaces.h). The Kernel
+    // dialect promises the interface, so a cast without the model stops a debug
+    // build: check for the model first.
+    if (!op->getName().hasInterface<ReducesLevelOpInterface>())
       return op.emitOpError(
           "has no level model; register the Cheddar max pool interfaces");
+    auto levelModel = cast<ReducesLevelOpInterface>(op.getOperation());
     int64_t levelsToDrop = levelModel.getLevelsToDrop();
     int64_t requiredInputLevels = levelModel.getRequiredInputLevels();
     if (inputLevel < requiredInputLevels)

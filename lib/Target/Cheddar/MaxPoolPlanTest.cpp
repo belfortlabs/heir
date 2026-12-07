@@ -44,7 +44,7 @@ TEST_F(MaxPoolPlanTest, AlignedPowerOfTwoWindowsSkipTheGather) {
 
 TEST_F(MaxPoolPlanTest, SmallWindowsDropTheSameFromEachInputLevel) {
   // The comparisons of a window below 8 slots run on a leveled-down copy, so
-  // a high input level keeps its levels (requirement R2).
+  // a high input level keeps its levels.
   MaxPoolRequirements r = expectRequirements({4096, 4096, 2, 2, 1, false, 0.5});
   EXPECT_EQ(r.levelDrop, 3);
   EXPECT_EQ(r.minimumInputLevel, 3);
@@ -81,8 +81,8 @@ TEST_F(MaxPoolPlanTest, LargeWindowsNeedMoreInputLevelsThanTheyDrop) {
 
 TEST_F(MaxPoolPlanTest, FoldCopiesTakeTheLargestDropOverTheEndLevels) {
   // Cyclops can fold these 16 windows with a different copy count at each end
-  // level (requirement R17), which changes the gather stages, so HEIR takes
-  // the largest values over the end levels.
+  // level, which changes the gather stages, so HEIR takes the largest values
+  // over the end levels.
   MaxPoolRequirements r =
       expectRequirements({4096, 1024, 64, 64, 1, false, 0.5});
   EXPECT_EQ(r.levelDrop, 4);
@@ -119,7 +119,7 @@ TEST_F(MaxPoolPlanTest, WindowOfOneScalesTwice) {
 
 TEST_F(MaxPoolPlanTest, FewerSlotsThanTheBootstrapMinimum) {
   // The levels of a 64-slot ciphertext. Its keys need the 256-slot bootstrap
-  // transform (requirement R6), but its level plan does not.
+  // transform, but its level plan does not.
   MaxPoolRequirements r = expectRequirements({64, 64, 2, 2, 1, false, 0.5});
   EXPECT_EQ(r.levelDrop, 2);
   EXPECT_EQ(r.minimumBootstrapEndLevel, 11);
@@ -132,8 +132,9 @@ TEST_F(MaxPoolPlanTest, RejectedShapesGiveNoPlan) {
                    .has_value());
   EXPECT_NE(error.find("bad input_length"), std::string::npos) << error;
   // A slot count that does not fit Cyclops' int.
-  EXPECT_FALSE(getMaxPoolRequirements({int64_t{1} << 40, 1000, 2, 2, 1, false})
-                   .has_value());
+  EXPECT_FALSE(
+      getMaxPoolRequirements({int64_t{1} << 40, 1000, 2, 2, 1, false, 0.5})
+          .has_value());
 }
 
 }  // namespace
