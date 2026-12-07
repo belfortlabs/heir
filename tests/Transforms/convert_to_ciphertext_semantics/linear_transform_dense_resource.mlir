@@ -18,15 +18,17 @@ module attributes {
   // Diagonal ct = 0 is the matrix diagonal, all ones. Diagonal 1 wraps round to
   // M[3][0] = 7, so a misread blob shows up as a changed value, not just as a
   // missing op.
-  // CHECK: %[[DIAGS:.*]] = arith.constant dense<
-  // CHECK-SAME: {{\[}}1.000000e+00, 1.000000e+00, 1.000000e+00, 1.000000e+00, 1.000000e+00, 1.000000e+00, 1.000000e+00, 1.000000e+00]
-  // CHECK-SAME: {{\[}}2.000000e+00, 2.000000e+00, 2.000000e+00, 7.000000e+00, 2.000000e+00, 2.000000e+00, 2.000000e+00, 7.000000e+00]
-  // CHECK-SAME: {{\[}}3.000000e+00, 3.000000e+00, 6.000000e+00, 6.000000e+00, 3.000000e+00, 3.000000e+00, 6.000000e+00, 6.000000e+00]
-  // CHECK-SAME: {{\[}}4.000000e+00, 5.000000e+00, 5.000000e+00, 5.000000e+00, 4.000000e+00, 5.000000e+00, 5.000000e+00, 5.000000e+00]
+  // The rows are, in order:
+  //   [1, 1, 1, 1, 1, 1, 1, 1]
+  //   [2, 2, 2, 7, 2, 2, 2, 7]
+  //   [3, 3, 6, 6, 3, 3, 6, 6]
+  //   [4, 5, 5, 5, 4, 5, 5, 5]
+  // CHECK: %[[DIAGS:.*]] = arith.constant dense_resource<matvec_weights_packed> : tensor<4x8xf32>
   // CHECK: secret.generic
   // CHECK: kernel.linear_transform %{{.*}}, %[[DIAGS]]
   // CHECK-SAME: diagonal_indices = array<i64: 0, 1, 2, 3>
   // CHECK: secret.yield
+  // CHECK: matvec_weights_packed: "0x040000000000803F0000803F0000803F0000803F0000803F0000803F0000803F0000803F0000004000000040000000400000E0400000004000000040000000400000E04000004040000040400000C0400000C04000004040000040400000C0400000C040000080400000A0400000A0400000A040000080400000A0400000A0400000A040"
   func.func @matvec_resource_weights(%arg0: !secret.secret<tensor<4xf32>> {tensor_ext.layout = #layout}) -> (!secret.secret<tensor<4xf32>> {tensor_ext.layout = #layout}) {
     %cst = arith.constant dense<0.000000e+00> : tensor<4xf32>
     %cst_0 = arith.constant dense_resource<matvec_weights> : tensor<4x4xf32>

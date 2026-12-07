@@ -1,19 +1,19 @@
 // RUN: heir-opt --layout-propagation=min-slot-count=64 --convert-to-ciphertext-semantics=min-slot-count=64 %s | FileCheck %s
 
-// The nonzero diagonals of a constant filter are gathered during conversion and
-// the full packed matrix is dropped.
+// A constant filter folds into its nonzero diagonals only, so the full packed
+// matrix is never built.
 
 // A 1-tap filter over 4 channels of 8 positions fills only the diagonals at
 // multiples of 8; the transform receives those 4 of the 32 rows.
 // CHECK: func.func @conv1d_resource_filter
-// CHECK: %[[DIAGS:.*]] = arith.constant dense_resource<conv_filter_packed_gathered> : tensor<4x64xf32>
+// CHECK: %[[DIAGS:.*]] = arith.constant dense_resource<conv_filter_packed> : tensor<4x64xf32>
 // CHECK: tensor_ext.rotate_and_reduce %{{.*}}, %[[DIAGS]]
 // CHECK-SAME: steps = 32
 // CHECK-SAME: tensor_ext.diagonal_indices = array<i32: 0, 8, 16, 24>
-// CHECK-NOT: conv_filter_packed:
+// CHECK-NOT: tensor<32x64xf32>
 // Diagonal 0 holds the filter's main diagonal W[c][c] = 1, 6, 11, 16, each
 // repeated over the 8 positions, and the 32 slots again in the upper half.
-// CHECK: conv_filter_packed_gathered: "0x040000000000803F0000803F0000803F0000803F0000803F0000803F0000803F0000803F0000C040
+// CHECK: conv_filter_packed: "0x040000000000803F0000803F0000803F0000803F0000803F0000803F0000803F0000803F0000C040
 
 module attributes {
   backend.openfhe,
