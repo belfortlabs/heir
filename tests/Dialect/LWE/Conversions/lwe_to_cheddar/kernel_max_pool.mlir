@@ -2,7 +2,7 @@
 // RUN: heir-opt --lwe-to-cheddar=use-cyclops-runtime=true %s | FileCheck %s
 
 // A window of 2 over 32 of 64 slots drops 2 levels in Cyclops' MaxPool
-// planner (aikata/maxpool at 26b6f443).
+// planner (Cyclops maxpool at a476a522).
 
 #enc = #lwe.inverse_canonical_encoding<scaling_factor = 45>
 #key = #lwe.key<>

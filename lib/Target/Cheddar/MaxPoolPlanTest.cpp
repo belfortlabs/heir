@@ -11,9 +11,8 @@ namespace heir {
 namespace cheddar {
 namespace {
 
-// The expected values come from Cyclops' MaxPool planner on branch
-// mdgrs/maxpool-c-api (aikata/maxpool at 26b6f443, with the MaxPool functions
-// of the C API). A value bound of 0.5 needs no scaling stage.
+// The expected values come from Cyclops' MaxPool planner (Cyclops maxpool at
+// a476a522). A value bound of 0.5 needs no scaling stage.
 
 // The tests need libcyclops_planner with the MaxPool functions on the library
 // path, e.g. bazel test --test_env=LD_LIBRARY_PATH=/path/to/dir.

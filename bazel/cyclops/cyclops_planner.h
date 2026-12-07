@@ -2,9 +2,9 @@
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
 // The functions of Cyclops' planner/include/cyclops_planner.h (at commit
-// 68bd6724db5bb9ffb53cd52ea078f19162870981, plus the MaxPool functions of
-// branch mdgrs/maxpool-c-api, based on aikata/maxpool), and the constants HEIR
-// uses, for loading the planner at run time.
+// a476a522f3e02c2d248d0d5f4ae51e7229bb4a46 of Cyclops maxpool, which has the
+// MaxPool functions), and the constants HEIR uses, for loading the planner at
+// run time.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
 

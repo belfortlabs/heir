@@ -21,17 +21,16 @@ holds only negative values, so a wrong padding value gives a wrong maximum.
 ## Requirements
 
 - A CUDA GPU for the server. The client needs no GPU.
-- A Cyclops checkout with the MaxPool functions of the planner's C API (branch
-  `mdgrs/maxpool-c-api`, based on `aikata/maxpool`). heir-opt does not link the
-  planner: it loads `libcyclops_planner` from the library path. The script
-  builds the planner from the checkout and gives it to heir-opt.
+- A checkout of Cyclops maxpool at a476a522 or later, which has the MaxPool
+  functions of the planner's C API. heir-opt does not link the planner: it loads
+  `libcyclops_planner` from the library path. The script builds the planner from
+  the checkout and gives it to heir-opt.
 - CMake 3.30 or later, Ninja, Clang with a C++20 standard library, and
   libtommath.
 
-A ciphertext of fewer than 256 slots needs the Cyclops fix for requirement R6 in
-`cyclops_maxpool_requirements.md`. `mdgrs/maxpool-c-api` has this fix, but
-`aikata/maxpool` does not. Without it, key planning stops with an error for
-these pools. `aikata/maxpool` has the fix for R2 since 1e9f46d6.
+A ciphertext of fewer than 256 slots bootstraps with the 256-slot transform.
+Cyclops maxpool plans the keys of that transform since f4f5e42c. Before it, key
+planning stops with an error for these pools.
 
 ## Run
 
@@ -79,5 +78,9 @@ of the passing runs was 0.00048. The first run failed: all 32 maxima were wrong,
 with errors up to 25. The logs of that run and of a passing run are the same. In
 a debug run, the input to the Cyclops `MaxPool` call was correct. The cause of
 the failure is not known.
+
+On 2026-12-07, against Cyclops maxpool at a476a522, it passed on an RTX 5090
+with a worst error of 0.00088, built with gcc-15. The server reported 229
+evaluation keys with 9.86 GiB of key material.
 
 <!-- mdformat global-off -->

@@ -26,9 +26,9 @@ struct CachedRequirements {
 
 // Cyclops selects the fold copies of a pool for each bootstrap end level, so
 // the stages, the level drop and the minimum input level can change with the
-// end level (requirement R17 in cyclops_maxpool_requirements.md). HEIR selects
-// the end level after its level analysis, so it takes the largest values over
-// the end levels that Cyclops' own search covers, and pins the output level.
+// end level. HEIR selects the end level after its level analysis, so it takes
+// the largest values over the end levels that Cyclops' own search covers, and
+// pins the output level.
 // Above that range, each fold round fits, so the selection does not change.
 constexpr int kHighestEndLevel = 32;
 
