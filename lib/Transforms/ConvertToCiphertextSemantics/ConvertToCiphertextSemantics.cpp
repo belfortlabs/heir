@@ -1589,6 +1589,11 @@ struct PreserveLinalgMatvecAsLinearTransform
 static unsigned numPackingConsumers(Value originalMatrix) {
   if (!originalMatrix.getDefiningOp<tensor_ext::AssignLayoutOp>()) return 0;
   if (!llvm::all_of(originalMatrix.getUsers(), [](Operation* user) {
+        if (isa<linalg::MatmulOp>(user)) {
+          auto kernel = user->getAttrOfType<secret::KernelAttr>(
+              secret::SecretDialect::kKernelAttrName);
+          return kernel && kernel.getName() == KernelName::MatmulDiagonal;
+        }
         return isa<linalg::MatvecOp, linalg::Conv1DNcwFcwOp,
                    linalg::Conv2DNchwFchwOp>(user);
       }))
@@ -3429,24 +3434,110 @@ struct DropRotateAndReduceUnitDims
   }
 };
 
-struct ConvertLinalgMatmul
-    : public ContextAwareOpConversionPattern<linalg::MatmulOp> {
+struct ConvertLinalgMatmul : public ConversionBase<linalg::MatmulOp> {
  public:
-  using ContextAwareOpConversionPattern<
-      linalg::MatmulOp>::ContextAwareOpConversionPattern;
+  using ConversionBase<linalg::MatmulOp>::ConversionBase;
 
   ConvertLinalgMatmul(
       const ContextAwareTypeConverter& contextAwareTypeConverter,
-      MLIRContext* context)
-      : ContextAwareOpConversionPattern(contextAwareTypeConverter, context,
-                                        /*benefit=*/10) {}
+      MLIRContext* context, bool unrollKernels = true)
+      : ConversionBase(contextAwareTypeConverter, context,
+                       /*benefit=*/10),
+        unrollKernels(unrollKernels) {}
 
-  LayoutAttr getLayoutAttr(Value value) const {
-    auto layoutLookup = getTypeConverter()->getContextualAttr(value);
-    if (failed(layoutLookup)) {
-      return nullptr;
+  bool supportsDiagonal(linalg::MatmulOp op) const {
+    auto kernelAttr = op->getAttrOfType<secret::KernelAttr>(
+        secret::SecretDialect::kKernelAttrName);
+    return kernelAttr && kernelAttr.getName() == KernelName::MatmulDiagonal;
+  }
+
+  // A ciphertext-plaintext matmul of any shape, as one Halevi-Shoup matvec on
+  // the flattened secret operand. Layout propagation packed the plaintext
+  // operand as the diagonals of its Kronecker expansion (see
+  // getMatmulDiagonalRelation), and the secret operand and the result so that
+  // the matvec computes the matmul.
+  LogicalResult diagonalKernel(
+      linalg::MatmulOp op, OpAdaptor adaptor,
+      ContextAwareConversionPatternRewriter& rewriter) const {
+    LLVM_DEBUG(llvm::dbgs()
+               << "Converting linalg.matmul op with diagonal kernel: " << op
+               << "\n");
+
+    // Layout propagation chose this kernel from the secretness analysis, and
+    // recorded which operand is secret in the kernel attribute.
+    std::optional<int64_t> secretOperand =
+        op->getAttrOfType<secret::KernelAttr>(
+              secret::SecretDialect::kKernelAttrName)
+            .getSecretOperand();
+    if (!secretOperand || *secretOperand < 0 || *secretOperand > 1) {
+      return op.emitError() << "the diagonal matmul kernel needs a "
+                               "secretOperand of 0 or 1";
     }
-    return dyn_cast<LayoutAttr>(layoutLookup.value());
+    int64_t secretIndex = *secretOperand;
+    bool secretLhs = secretIndex == 0;
+    int64_t plaintextIndex = 1 - secretIndex;
+
+    auto vector =
+        cast<TypedValue<RankedTensorType>>(adaptor.getInputs()[secretIndex]);
+    auto matrix =
+        cast<TypedValue<RankedTensorType>>(adaptor.getInputs()[plaintextIndex]);
+
+    auto lhsType = cast<RankedTensorType>(op.getInputs()[0].getType());
+    auto rhsType = cast<RankedTensorType>(op.getInputs()[1].getType());
+    auto plaintextType = secretLhs ? rhsType : lhsType;
+    int64_t rowDim = secretLhs ? 1 : 0;
+    int64_t replicas =
+        secretLhs ? lhsType.getDimSize(0) : rhsType.getDimSize(1);
+    RankedTensorType expandedType =
+        getMatmulDiagonalExpandedType(plaintextType, rowDim, replicas);
+    std::vector<int64_t> expandedShape(expandedType.getShape().begin(),
+                                       expandedType.getShape().end());
+
+    LayoutAttr matrixLayout = getLayoutAttr(matrix);
+    if (!matrixLayout) {
+      return op.emitError() << "missing layout for the cleartext operand";
+    }
+    std::map<int, bool> zeroDiagonals =
+        getZeroDiagonals(matrix, matrixLayout.getIntegerRelation());
+    LLVM_DEBUG(llvm::dbgs()
+               << "Got " << zeroDiagonals.size()
+               << " zero diagonals for matrix: " << matrix << "\n");
+
+    Attribute resultLayout = op->getAttr(kLayoutAttrName);
+    if (auto arrayAttr = dyn_cast_or_null<ArrayAttr>(resultLayout)) {
+      resultLayout = LayoutAttr::composeLayouts(arrayAttr, op.getContext());
+    }
+    if (!resultLayout) {
+      return op.emitError() << "missing layout for the matmul result";
+    }
+
+    // Backends that evaluate a linear transform directly take the compact
+    // form, as the matvec and convolution paths do.
+    auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
+    if (succeeded(target) && target->has_kernel_linear_transform) {
+      FailureOr<Value> compact = emitCompactLinearTransform(
+          rewriter, op.getLoc(), vector, matrix, op.getInputs()[plaintextIndex],
+          expandedShape, resultLayout, zeroDiagonals);
+      if (failed(compact)) return failure();
+      addBiasAndReplace(rewriter, op, *compact, adaptor.getOutputs()[0],
+                        resultLayout);
+      return success();
+    }
+
+    auto dagType = kernel::mlirTypeToDagType(
+        vector.getType(), vector.getType().getShape().back());
+    std::shared_ptr<ArithmeticDagNode<SSAValue>> implementedKernel =
+        implementHaleviShoup(SSAValue(vector), SSAValue(matrix), expandedShape,
+                             dagType, zeroDiagonals,
+                             /*unroll=*/unrollKernels);
+
+    rewriter.setInsertionPointAfter(op);
+    Value finalOutput =
+        materializeKernel(rewriter, op.getLoc(), implementedKernel,
+                          vector.getType(), resultLayout);
+    addBiasAndReplace(rewriter, op, finalOutput, adaptor.getOutputs()[0],
+                      resultLayout);
+    return success();
   }
 
   bool supportsBicyclicDiagonal(linalg::MatmulOp op) const {
@@ -3622,8 +3713,14 @@ struct ConvertLinalgMatmul
       bicyclicKernel(op, adaptor, rewriter);
       return success();
     }
+    if (supportsDiagonal(op)) {
+      return diagonalKernel(op, adaptor, rewriter);
+    }
     return failure();
   }
+
+ private:
+  bool unrollKernels;
 };
 
 struct ConvertLinalgBatchMatmul
@@ -3874,16 +3971,16 @@ struct ConvertToCiphertextSemantics
     patterns.add<
         ConvertAnyAddingMaterializedAttr, ConvertBootstrap,
         ConvertConvertLayout, ConvertFunc, ConvertLinalgBroadcast,
-        ConvertLinalgMatmul, ConvertLinalgTranspose, ConvertLinalgBatchMatmul,
-        ConvertLinalgReduce, ConvertLinalgDot, ConvertSecretGeneric,
-        ConvertTensorCollapseShape, ConvertTensorExpandShape,
-        ConvertTensorExtractLayout, ConvertTensorExtractSlice, ConvertTensorPad,
-        ConvertTensorInsertLayout, ConvertTensorInsertSlice,
-        PreserveLinalgMatvecAsLinearTransform>(typeConverter, context);
-    patterns.add<ConvertLinalgMatvecLayout, ConvertLinalgConv1D,
-                 ConvertLinalgConv2D, ConvertLinalgConv2DNchwFchw,
-                 ConvertLinalgConv1DNcwFcw>(typeConverter, context,
-                                            unrollKernels);
+        ConvertLinalgTranspose, ConvertLinalgBatchMatmul, ConvertLinalgReduce,
+        ConvertLinalgDot, ConvertSecretGeneric, ConvertTensorCollapseShape,
+        ConvertTensorExpandShape, ConvertTensorExtractLayout,
+        ConvertTensorExtractSlice, ConvertTensorPad, ConvertTensorInsertLayout,
+        ConvertTensorInsertSlice, PreserveLinalgMatvecAsLinearTransform>(
+        typeConverter, context);
+    patterns.add<ConvertLinalgMatmul, ConvertLinalgMatvecLayout,
+                 ConvertLinalgConv1D, ConvertLinalgConv2D,
+                 ConvertLinalgConv2DNchwFchw, ConvertLinalgConv1DNcwFcw>(
+        typeConverter, context, unrollKernels);
     patterns.add<ConvertAssignLayout>(typeConverter, context, ctSize,
                                       codegenStrategy);
 

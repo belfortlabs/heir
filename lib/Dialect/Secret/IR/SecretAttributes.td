@@ -27,8 +27,26 @@ def Secret_KernelAttr : Secret_Attr<"Kernel", "kernel"> {
     The `name` field corresponds to an internally-defined kernel name, and if
     `force` is set to `true`, then the kernel may not be overridden by HEIR's
     internal passes.
+
+    The optional `secretOperand` field is the index of the secret operand, for
+    kernels that need to know which of their operands is secret (e.g.,
+    `MatmulDiagonal`). The secretness analysis is not available when the kernel
+    is lowered, so the kernel selection records it here.
   }];
-  let parameters = (ins "::mlir::heir::KernelName":$name, "bool":$force);
+  let parameters = (ins
+    "::mlir::heir::KernelName":$name,
+    "bool":$force,
+    OptionalParameter<"std::optional<int64_t>">:$secretOperand
+  );
+  let builders = [
+    AttrBuilder<(ins
+      "::mlir::heir::KernelName":$name,
+      "bool":$force,
+      CArg<"std::optional<int64_t>", "std::nullopt">:$secretOperand), [{
+      return $_get($_ctxt, name, force, secretOperand);
+    }]>
+  ];
+  let skipDefaultBuilders = 1;
 }
 
 #endif  // LIB_DIALECT_SECRET_IR_SECRETATTRIBUTES_TD_
