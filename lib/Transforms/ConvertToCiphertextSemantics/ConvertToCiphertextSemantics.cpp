@@ -392,11 +392,9 @@ static std::optional<unsigned> getCompactMatrixOperand(Operation* op) {
     if (isa<linalg::Conv1DNcwFcwOp, linalg::Conv2DNchwFchwOp>(op)) operand = 1;
   } else if (kernel.getName() == KernelName::MatmulDiagonal &&
              isa<linalg::MatmulOp>(op)) {
-    auto secretIndex =
-        op->getAttrOfType<IntegerAttr>(kMatmulSecretOperandAttrName);
-    if (secretIndex &&
-        (secretIndex.getInt() == 0 || secretIndex.getInt() == 1)) {
-      operand = 1 - secretIndex.getInt();
+    std::optional<int64_t> secretIndex = kernel.getSecretOperand();
+    if (secretIndex && (*secretIndex == 0 || *secretIndex == 1)) {
+      operand = 1 - *secretIndex;
     }
   }
   if (!operand) return std::nullopt;
