@@ -24,13 +24,6 @@ constexpr StringLiteral kGapFactorKey = "gap_factor";
 // of a `tensor.pad` and into a conv's own `padding` parameter.
 constexpr StringLiteral kConvFoldedPaddingAttrName = "heir.conv_folded_padding";
 
-// The index (0 for lhs, 1 for rhs) of the secret operand of a matmul that
-// LayoutPropagation gave the MatmulDiagonal kernel. The secretness analysis
-// is not available in ConvertToCiphertextSemantics, so the kernel reads it
-// here.
-constexpr StringLiteral kMatmulSecretOperandAttrName =
-    "heir.matmul_secret_operand";
-
 // A conv's data operand as its expanded Toeplitz matrix sees it, paired with
 // the conv `padding` parameter that goes with it.
 struct ConvMatrixOperand {

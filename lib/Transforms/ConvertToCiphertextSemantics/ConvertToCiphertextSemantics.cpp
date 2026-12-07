@@ -3464,16 +3464,16 @@ struct ConvertLinalgMatmul : public ConversionBase<linalg::MatmulOp> {
                << "\n");
 
     // Layout propagation chose this kernel from the secretness analysis, and
-    // recorded which operand is secret.
-    auto secretIndexAttr =
-        op->getAttrOfType<IntegerAttr>(kMatmulSecretOperandAttrName);
-    if (!secretIndexAttr || secretIndexAttr.getInt() < 0 ||
-        secretIndexAttr.getInt() > 1) {
-      return op.emitError()
-             << "the diagonal matmul kernel needs a "
-             << kMatmulSecretOperandAttrName << " attribute of 0 or 1";
+    // recorded which operand is secret in the kernel attribute.
+    std::optional<int64_t> secretOperand =
+        op->getAttrOfType<secret::KernelAttr>(
+              secret::SecretDialect::kKernelAttrName)
+            .getSecretOperand();
+    if (!secretOperand || *secretOperand < 0 || *secretOperand > 1) {
+      return op.emitError() << "the diagonal matmul kernel needs a "
+                               "secretOperand of 0 or 1";
     }
-    int64_t secretIndex = secretIndexAttr.getInt();
+    int64_t secretIndex = *secretOperand;
     bool secretLhs = secretIndex == 0;
     int64_t plaintextIndex = 1 - secretIndex;
 
