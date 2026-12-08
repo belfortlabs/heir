@@ -1216,15 +1216,10 @@ struct CheddarEmitCEntryInterfacePass
       if (failed(verifyKeyPlanningMetadata(functions->setup)))
         return signalPassFailure();
       sides = {InterfaceSide::Client, InterfaceSide::Server};
-      extensionIncludes = {"extension/boot/standard/BootContext.h",
-                           "extension/poly/EvalPoly.h",
-                           "extension/linalg/LinearTransform.h"};
-      // Older Cyclops revisions have no MaxPool, so include it only when the
-      // program uses it.
-      if (module->hasAttr(cheddar::kUsesMaxPoolAttrName))
-        extensionIncludes.push_back("extension/max/MaxPool.h");
+      extensionIncludes = {
+          "extension/boot/standard/BootContext.h", "extension/poly/EvalPoly.h",
+          "extension/linalg/LinearTransform.h", "extension/max/MaxPool.h"};
     }
-    module->removeAttr(cheddar::kUsesMaxPoolAttrName);
     for (InterfaceSide side : sides)
       if (failed(buildInterface(module, *functions, runtime, wordType,
                                 extensionIncludes, side)))

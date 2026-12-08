@@ -1,9 +1,8 @@
-// REQUIRES: cyclops-planner
 // RUN: heir-opt --lwe-to-cheddar=use-cyclops-runtime=true %s | FileCheck %s
 
-// A window of 2 over 32 of 64 slots drops 3 levels in Cyclops' MaxPool
-// planner (Cyclops maxpool at 28637007): one gather stage clears the slots
-// after the input.
+// A max pool that --prepare-max-pools split: a window of 2 over 32 of 64
+// slots drops 3 levels in Cyclops' MaxPool planner (Cyclops maxpool at
+// 28637007). The levels come from the prepared type.
 
 #enc = #lwe.inverse_canonical_encoding<scaling_factor = 45>
 #key = #lwe.key<>
@@ -18,14 +17,16 @@
 #cs_out = #lwe.ciphertext_space<ring = #rr_out, encryption_type = mix>
 !ct_in = !lwe.lwe_ciphertext<plaintext_space = <ring = #rf, encoding = #enc>, ciphertext_space = #cs_in, key = #key, modulus_chain = #chain_in>
 !ct_out = !lwe.lwe_ciphertext<plaintext_space = <ring = #rf, encoding = #enc>, ciphertext_space = #cs_out, key = #key, modulus_chain = #chain_out>
+!pool = !kernel.prepared_max_pool<level = 4, levels_to_drop = 3>
 
 module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN = 10, Q = [36028797018652673, 35184372121601, 35184372088833, 35184371826689, 35184371761153], P = [1152921504606994433], logDefaultScale = 45, encryptionTechnique = extended>, scheme.ckks} {
   // The pool bootstraps internally, so its function takes the boot context.
   // CHECK: func.func @max_pool(%[[bootCtx:[^:]*]]: !boot_context {{.*}}, %[[evk:[^:]*]]: !evk_map
-  // CHECK: cheddar.max_pool %[[bootCtx]], %{{.*}}, %[[evk]], %{{.*}} {ceil_mode = false, dilation = 1 : i64, input_length = 32 : i64, level = 4 : i64, levelConsumption = 3 : i64, num_slots = 64 : i64, stride = 2 : i64, value_bound = 5.000000e-01 : f64, window_size = 2 : i64}
-  // CHECK-SAME: !boot_context
+  // CHECK: %[[pool:.*]] = cheddar.prepare_max_pool %[[bootCtx]], %{{.*}} {ceil_mode = false, dilation = 1 : i64, input_length = 32 : i64, level = 4 : i64, levelConsumption = 3 : i64, num_slots = 64 : i64, stride = 2 : i64, value_bound = 5.000000e-01 : f64, window_size = 2 : i64}
+  // CHECK: cheddar.apply_prepared_max_pool %[[bootCtx]], %{{.*}}, %[[evk]], %[[pool]], %{{.*}} : (!boot_context,
   func.func @max_pool(%arg0: tensor<1x!ct_in>) -> tensor<1x!ct_out> {
-    %0 = kernel.max_pool %arg0 {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : tensor<1x!ct_in> -> tensor<1x!ct_out>
+    %pool = kernel.prepare_max_pool {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : !pool
+    %0 = kernel.apply_max_pool %arg0, %pool : tensor<1x!ct_in>, !pool -> tensor<1x!ct_out>
     return %0 : tensor<1x!ct_out>
   }
 
@@ -34,10 +35,11 @@ module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN =
   // CHECK: func.func @local_input
   // CHECK: %[[sum:.*]] = cheddar.add
   // CHECK: %[[dest:.*]] = tensor.empty
-  // CHECK: cheddar.max_pool %{{.*}}, %[[sum]], %{{.*}}, %[[dest]]
+  // CHECK: cheddar.apply_prepared_max_pool %{{.*}}, %[[sum]], %{{.*}}, %{{.*}}, %[[dest]]
   func.func @local_input(%arg0: tensor<1x!ct_in>) -> tensor<1x!ct_out> {
+    %pool = kernel.prepare_max_pool {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : !pool
     %sum = ckks.add %arg0, %arg0 : (tensor<1x!ct_in>, tensor<1x!ct_in>) -> tensor<1x!ct_in>
-    %0 = kernel.max_pool %sum {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : tensor<1x!ct_in> -> tensor<1x!ct_out>
+    %0 = kernel.apply_max_pool %sum, %pool : tensor<1x!ct_in>, !pool -> tensor<1x!ct_out>
     return %0 : tensor<1x!ct_out>
   }
 }

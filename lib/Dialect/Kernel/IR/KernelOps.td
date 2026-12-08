@@ -70,10 +70,13 @@ def Kernel_MaxPoolOp : Kernel_Op<"max_pool", [
     comparison polynomial, and pads the windows that it gathers with
     `-value_bound`, which does not change a maximum.
 
-    The op lowers to one call of Cyclops' `MaxPool<word>::EvaluateMax`, with
-    compact output, a padding value of `-value_bound` and the output level
-    pinned to the input level less `getLevelsToDrop()`. That call bootstraps
-    only its comparisons, so the drop is the same for each input level.
+    The op lowers to one Cyclops `MaxPool<word>`, with compact output, a
+    padding value of `-value_bound` and the output level pinned to the input
+    level less `getLevelsToDrop()`. `--prepare-max-pools` splits the op into
+    `kernel.prepare_max_pool`, which constructs and compiles the MaxPool, and
+    `kernel.apply_max_pool`, which calls `MaxPool<word>::EvaluateMax`. That
+    call bootstraps only its comparisons, so the drop is the same for each
+    input level.
     Cyclops folds the scaling for a `value_bound` other than 0.5 into the
     first gather and compaction stages.
     A pool without gather stages, or without compaction stages, uses one more
@@ -112,6 +115,69 @@ def Kernel_MaxPoolOp : Kernel_Op<"max_pool", [
 
   let hasVerifier = 1;
   let assemblyFormat = "$input attr-dict `:` type($input) `->` type($output)";
+}
+
+def Kernel_PrepareMaxPoolOp : Kernel_Op<"prepare_max_pool", [
+  Pure,
+  PlaintextEncodeOpInterface
+]> {
+  let summary = "Prepares a max pool for later application.";
+  let description = [{
+    Compiles the max pool that the attributes describe, with the semantics of
+    `kernel.max_pool`, for an input at the level in the result type. The
+    prepared pool is applied to a ciphertext with `kernel.apply_max_pool`.
+
+    For Cyclops, the preparation constructs a `MaxPool<word>` and compiles it:
+    it encodes the selection matrices of the gather and compaction stages.
+    This work does not depend on the input, so the op implements
+    PlaintextEncodeOpInterface and split-preprocessing moves it out of the
+    evaluation function.
+
+    `--prepare-max-pools` splits each `kernel.max_pool` into this op and a
+    `kernel.apply_max_pool`.
+  }];
+
+  let arguments = (ins
+    I64Attr:$num_slots,
+    I64Attr:$input_length,
+    I64Attr:$window_size,
+    I64Attr:$stride,
+    DefaultValuedAttr<I64Attr, "1">:$dilation,
+    DefaultValuedAttr<BoolAttr, "false">:$ceil_mode,
+    F64Attr:$value_bound
+  );
+
+  let results = (outs
+    Kernel_PreparedMaxPool:$prepared
+  );
+
+  let assemblyFormat = "attr-dict `:` type($prepared)";
+  let hasVerifier = 1;
+}
+
+def Kernel_ApplyMaxPoolOp : Kernel_Op<"apply_max_pool", [
+  Pure,
+  DeclareOpInterfaceMethods<ReducesLevelOpInterface, ["getLevelsToDrop", "getOperandsToReduce"]>,
+  IncreasesMulDepthOpInterface
+]> {
+  let summary = "Applies a prepared max pool to a ciphertext.";
+  let description = [{
+    Evaluates a max pool prepared by `kernel.prepare_max_pool` on one
+    ciphertext. The input must be at the level in the prepared type, and the
+    output is `levels_to_drop` levels below it.
+  }];
+
+  let arguments = (ins
+    AnyType:$input,
+    Kernel_PreparedMaxPool:$prepared
+  );
+
+  let results = (outs
+    AnyType:$output
+  );
+
+  let assemblyFormat = "$input `,` $prepared attr-dict `:` type($input) `,` type($prepared) `->` type($output)";
+  let hasVerifier = 1;
 }
 
 def Kernel_LinearTransformOp : Kernel_Op<"linear_transform", [

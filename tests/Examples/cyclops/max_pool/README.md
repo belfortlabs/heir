@@ -10,21 +10,23 @@ This test compiles two models with HEIR and runs them on Cyclops.
   bound.
 - HEIR passes `value_bound = 5` to Cyclops' `MaxPool`, and does not normalize
   the input.
-- The level plan: the generated code asserts the input and output levels of the
-  pool at run time.
+- The level plan: `Preprocess` compiles the pool once and asserts its output
+  level, and Cyclops checks the input level on each evaluation.
 - The key plan of the pool, from Cyclops' CPU planner.
 
-`aligned_max_pool.mlir` is a `MaxPool1d(2)` over 4 channels of 8 values in
-`[-0.5, 0.5]`. Its windows tile the channels, and its row-major input repeats
-the data after slot 32, where no window reads. With `value_bound = 0.5`,
-Cyclops' plan needs no scaling and no gather moves. Thus its only gather stage
-is the one that clears those slots. In `max_pool.mlir`, the gather that spreads
-the candidates over copies also clears them.
+`aligned_max_pool.mlir` has the shape of
+`tests/Transforms/convert_to_ciphertext_semantics/max_pool.mlir`: a
+`MaxPool1d(2)` over 4 channels of 8 values in `[0, 1]`, compiled for 64 slots.
+Its windows tile the channels, and its row-major input repeats the data in slots
+32..63, where no window reads. Cyclops' plan has one gather stage, with no
+moves: it scales the values into the comparison domain and clears those slots.
+The league bootstraps with the 256-slot transform, because 64 slots are fewer
+than 256.
 
 For each model, the client decrypts the result and compares it with a cleartext
 max pool. The test accepts an error of `0.01 * 2 * value_bound`: Cyclops' own
 MaxPool tolerance (0.01 in its comparison domain), in the units of the model.
-That is 0.1 for `max_pool.mlir` and 0.01 for `aligned_max_pool.mlir`. The last
+That is 0.1 for `max_pool.mlir` and 0.02 for `aligned_max_pool.mlir`. The last
 window of each channel holds only values near the lower bound, so a wrong
 padding value gives a wrong maximum.
 

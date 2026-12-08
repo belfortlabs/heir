@@ -100,6 +100,7 @@ std::string opaqueBufferElementName(Type t) {
   if (!p.empty()) return p;
   if (isa<cheddar::LinearTransformType>(t))
     return "std::shared_ptr<LinearTransform<word>>";
+  if (isa<cheddar::MaxPoolType>(t)) return "std::shared_ptr<MaxPool<word>>";
   return "";
 }
 
@@ -115,6 +116,7 @@ std::string owningHandleTypeName(Type t) {
     return "std::unique_ptr<UserInterface<word>>";
   if (isa<cheddar::LinearTransformType>(t))
     return "std::shared_ptr<LinearTransform<word>>";
+  if (isa<cheddar::MaxPoolType>(t)) return "std::shared_ptr<MaxPool<word>>";
   return "";
 }
 
@@ -281,6 +283,9 @@ void addCheddarEmitCTypeConversions(TypeConverter& tc, MLIRContext* ctx) {
   });
   tc.addConversion([ctx](cheddar::LinearTransformType) -> Type {
     return OpaqueType::get(ctx, "std::shared_ptr<LinearTransform<word>>");
+  });
+  tc.addConversion([ctx](cheddar::MaxPoolType) -> Type {
+    return OpaqueType::get(ctx, "std::shared_ptr<MaxPool<word>>");
   });
   tc.addConversion(
       [ctx](IndexType) -> Type { return emitc::SizeTType::get(ctx); });
@@ -1162,30 +1167,40 @@ struct ConvertApplyPreparedLinearTransform
   }
 };
 
-// cheddar.max_pool -> one call of Cyclops' MaxPool:
+// Non-owning shared-pointer aliases of the raw BootContext*, which Cyclops'
+// MaxPool takes for Compile and EvaluateMax.
+void emitMaxPoolContextAliases(ConversionPatternRewriter& rewriter,
+                               Location loc, Value ctx) {
+  VerbatimOp::create(
+      rewriter, loc,
+      "ConstContextPtr<word> _mp_cp(ConstContextPtr<word>(), {});",
+      ValueRange{ctx});
+  VerbatimOp::create(rewriter, loc,
+                     "std::shared_ptr<BootContext<word>> "
+                     "_mp_bc(std::shared_ptr<BootContext<word>>(), {});",
+                     ValueRange{ctx});
+}
+
+// cheddar.prepare_max_pool -> a compiled Cyclops MaxPool:
 //   MaxPoolConfig cfg; (fields from the attributes; compact output, padding
 //                       -value_bound, output level pinned to HEIR's plan)
-//   MaxPool<word> mp(cfg, input level, input scale);
-//   mp.Compile(cp, boot_ctx);
-//   mp.EvaluateMax(cp, out, in, evk, boot_ctx);
-// cheddar-plan-evaluation-keys checks the levels against PlanMaxPool at compile
-// time; the level checks here fail fast if the compiled MaxPool disagrees.
-// The module is marked so that the entry interface includes MaxPool.h.
-struct ConvertMaxPool : public OpConversionPattern<cheddar::MaxPoolOp> {
+//   pool = std::make_shared<MaxPool<word>>(cfg, level, scale of the level);
+//   pool->Compile(cp, boot_ctx);
+// cheddar-plan-evaluation-keys checks the levels against the Cyclops planner
+// at compile time; the level check here fails fast if the compiled MaxPool
+// disagrees.
+struct ConvertPrepareMaxPool
+    : public OpConversionPattern<cheddar::PrepareMaxPoolOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult matchAndRewrite(
-      cheddar::MaxPoolOp op, OpAdaptor adaptor,
+      cheddar::PrepareMaxPoolOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
     // The emitted code calls Cyclops' MaxPool, which CHEDDAR does not have.
     if (!useCyclopsRuntime(op))
       return op.emitOpError("requires the Cyclops runtime");
     Location loc = op.getLoc();
-    Value ctxV = adaptor.getCtx();
-    Value in = adaptor.getInput();
-    Value out = adaptor.getOutput();
-    Value evk = adaptor.getEvkMap();
-    std::string inRef = linearTransformPayloadRef(op.getInput().getType());
-    std::string outRef = linearTransformPayloadRef(op.getOutput().getType());
+    Value ctx = adaptor.getCtx();
+    Value pool = adaptor.getOutput();
     std::string level = std::to_string(op.getLevel());
     std::string outLevel =
         std::to_string(op.getLevel() - op.getLevelConsumption());
@@ -1196,13 +1211,7 @@ struct ConvertMaxPool : public OpConversionPattern<cheddar::MaxPoolOp> {
     };
 
     emit("{", {});
-    // Compile/Evaluate take shared pointers; wrap the raw BootContext* in
-    // non-owning aliases.
-    emit("ConstContextPtr<word> _mp_cp(ConstContextPtr<word>(), {});", {ctxV});
-    emit(
-        "std::shared_ptr<BootContext<word>> "
-        "_mp_bc(std::shared_ptr<BootContext<word>>(), {});",
-        {ctxV});
+    emitMaxPoolContextAliases(rewriter, loc, ctx);
     // Field assignments, not a brace list: emitc.verbatim reads `{}` as an
     // operand placeholder.
     emit("MaxPoolConfig _mp_cfg;", {});
@@ -1223,29 +1232,47 @@ struct ConvertMaxPool : public OpConversionPattern<cheddar::MaxPoolOp> {
     // Pin the output to HEIR's planned level drop: Cyclops' natural drop can
     // be lower at some bootstrap end levels (getMaxPoolRequirements).
     emit("_mp_cfg.output_level = " + outLevel + ";", {});
-    emit("int _mp_lvl = {}->param_.NPToLevel(" + inRef + ".GetNP());",
-         {ctxV, in});
-    emit("AssertTrue(_mp_lvl == " + level +
-             ", \"MaxPool: the input is not at the level HEIR planned\");",
-         {});
-    emit("MaxPool<word> _mp(_mp_cfg, _mp_lvl, " + inRef + ".GetScale());",
-         {in});
-    emit("_mp.Compile(_mp_cp, _mp_bc);", {});
-    emit("AssertTrue(_mp.GetOutputLevel() == " + outLevel +
+    // Cyclops requires the canonical scale of the input level, and checks the
+    // input's level and scale in EvaluateMax.
+    markDestination(emit("{} = std::make_shared<MaxPool<word>>(_mp_cfg, " +
+                             level + ", {}->param_.GetScale(" + level + "));",
+                         ValueRange{pool, ctx}),
+                    0);
+    emit("{}->Compile(_mp_cp, _mp_bc);", {pool});
+    emit("AssertTrue({}->GetOutputLevel() == " + outLevel +
              ", \"MaxPool: the output level differs from HEIR's level "
              "model\");",
-         {});
-    markDestination(emit("_mp.EvaluateMax(_mp_cp, " + outRef + ", " + inRef +
-                             ", {}, _mp_bc);",
-                         ValueRange{out, in, evk}),
-                    0);
+         {pool});
     emit("}", {});
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
 
-    // Set directly, not through the rewriter: a modified module would be
-    // legalized again, which the EmitC conversion rejects. If the conversion
-    // rolls back, the marker only adds an unused include.
-    if (auto module = op->getParentOfType<ModuleOp>())
-      module->setAttr(cheddar::kUsesMaxPoolAttrName, rewriter.getUnitAttr());
+// cheddar.apply_prepared_max_pool -> pool->EvaluateMax(cp, out, in, evk,
+// boot_ctx).
+struct ConvertApplyPreparedMaxPool
+    : public OpConversionPattern<cheddar::ApplyPreparedMaxPoolOp> {
+  using OpConversionPattern::OpConversionPattern;
+  LogicalResult matchAndRewrite(
+      cheddar::ApplyPreparedMaxPoolOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    if (!useCyclopsRuntime(op))
+      return op.emitOpError("requires the Cyclops runtime");
+    Location loc = op.getLoc();
+    VerbatimOp::create(rewriter, loc, "{", ValueRange{});
+    emitMaxPoolContextAliases(rewriter, loc, adaptor.getCtx());
+    markDestination(
+        VerbatimOp::create(
+            rewriter, loc,
+            "{}->EvaluateMax(_mp_cp, " +
+                linearTransformPayloadRef(op.getOutput().getType()) + ", " +
+                linearTransformPayloadRef(op.getInput().getType()) +
+                ", {}, _mp_bc);",
+            ValueRange{adaptor.getPool(), adaptor.getOutput(),
+                       adaptor.getInput(), adaptor.getEvkMap()}),
+        1);
+    VerbatimOp::create(rewriter, loc, "}", ValueRange{});
     rewriter.eraseOp(op);
     return success();
   }
@@ -2038,8 +2065,9 @@ struct CheddarToEmitCDialectInterface : public ConvertToEmitCPatternInterface {
         ConvertEncodeConstant, ConvertDecode, ConvertHRot, ConvertHRotAdd,
         ConvertHConj, ConvertHConjAdd, ConvertLinearTransform,
         ConvertPrepareLinearTransform, ConvertApplyPreparedLinearTransform,
-        ConvertEvalPoly, ConvertMaxPool, ConvertPrepareLinearTransformKeys,
-        ConvertGetEvkMap, ConvertCreateUserInterface>(typeConverter, ctx);
+        ConvertEvalPoly, ConvertPrepareMaxPool, ConvertApplyPreparedMaxPool,
+        ConvertPrepareLinearTransformKeys, ConvertGetEvkMap,
+        ConvertCreateUserInterface>(typeConverter, ctx);
     patterns.add<ConvertMapKeyedRelinearize<cheddar::RelinearizeOp>>(
         typeConverter, ctx, "Relinearize");
     patterns.add<ConvertMapKeyedRelinearize<cheddar::RelinearizeRescaleOp>>(

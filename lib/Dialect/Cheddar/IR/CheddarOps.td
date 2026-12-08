@@ -90,6 +90,8 @@ def Cheddar_LinearTransformLike :
     TensorOrMemRef<[Cheddar_LinearTransform]>;
 def Cheddar_LinearTransformResult :
     Variadic<RankedTensorOf<[Cheddar_LinearTransform]>>;
+def Cheddar_MaxPoolLike : TensorOrMemRef<[Cheddar_MaxPool]>;
+def Cheddar_MaxPoolResult : Variadic<RankedTensorOf<[Cheddar_MaxPool]>>;
 
 // Owning setup-handle destinations. The `create_*` setup ops are
 // destination-passing like the payload ops: in tensor form they produce an SSA
@@ -873,24 +875,24 @@ def Cheddar_EvalPolyOp : Cheddar_DpsOp<"eval_poly"> {
   let hasVerifier = 1;
 }
 
-def Cheddar_MaxPoolOp : Cheddar_DpsOp<"max_pool"> {
-  let summary = "Max pool the slots of a ciphertext with Cyclops' MaxPool";
+def Cheddar_PrepareMaxPoolOp : Cheddar_DpsOp<"prepare_max_pool"> {
+  let summary = "Construct and compile a reusable Cyclops MaxPool";
   let description = [{
-    Calls Cyclops' `MaxPool<word>::EvaluateMax` (Cyclops runtime only) with a
+    Constructs Cyclops' `MaxPool<word>` (Cyclops runtime only) with a
     `MaxPoolConfig` built from the attributes, compact output, a padding value
     of `-value_bound` and the output level pinned to `level -
-    levelConsumption`. See `kernel.max_pool` for the semantics.
+    levelConsumption`, and compiles it on the boot context. See
+    `kernel.max_pool` for the semantics. The work does not depend on the
+    input, so it belongs in split preprocessing, and
+    `cheddar.apply_prepared_max_pool` reuses the result.
 
-    The kernel bootstraps its comparisons, so it requires a
-    `!cheddar.boot_context`. `level` is the input level, and
-    `levelConsumption` is copied from the `kernel.max_pool` level interface:
-    the result is that many levels below the input. The key planner reads both.
+    `level` is the input level, and `levelConsumption` is the level drop of
+    the `kernel.max_pool` level interface: the result of the apply is that many
+    levels below the input. The key planner reads both.
   }];
   let arguments = (ins
     Cheddar_BootContext:$ctx,
-    Cheddar_CtLike:$input,
-    Cheddar_EvkMap:$evkMap,
-    Cheddar_CtLike:$output,
+    Cheddar_MaxPoolLike:$output,
     I64Attr:$num_slots,
     I64Attr:$input_length,
     I64Attr:$window_size,
@@ -901,8 +903,26 @@ def Cheddar_MaxPoolOp : Cheddar_DpsOp<"max_pool"> {
     I64Attr:$level,
     I64Attr:$levelConsumption
   );
-  let results = (outs Cheddar_CtResult:$result);
+  let results = (outs Cheddar_MaxPoolResult:$result);
   let hasVerifier = 1;
+}
+
+def Cheddar_ApplyPreparedMaxPoolOp :
+    Cheddar_DpsOp<"apply_prepared_max_pool"> {
+  let summary = "Max pool a ciphertext with a prepared Cyclops MaxPool";
+  let description = [{
+    Calls `MaxPool<word>::EvaluateMax` of a pool prepared by
+    `cheddar.prepare_max_pool`. The pool bootstraps its comparisons, so it
+    requires a `!cheddar.boot_context`.
+  }];
+  let arguments = (ins
+    Cheddar_BootContext:$ctx,
+    Cheddar_CtLike:$input,
+    Cheddar_EvkMap:$evkMap,
+    Cheddar_MaxPoolLike:$pool,
+    Cheddar_CtLike:$output
+  );
+  let results = (outs Cheddar_CtResult:$result);
 }
 
 #endif  // LIB_DIALECT_CHEDDAR_IR_CHEDDAROPS_TD_

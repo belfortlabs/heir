@@ -158,10 +158,14 @@ int EvalChebyshevOp::getLevelsToDrop() {
 // come from the Cyclops planner, so the Cheddar target attaches them as
 // external models (lib/Target/Cheddar/MaxPoolInterfaces.h).
 
-LogicalResult MaxPoolOp::verify() {
+// The input and output of a max pool: one ciphertext, and an output of the
+// same shape. A cleartext tensor in ciphertext semantics holds its slots in the
+// last dimension, which must have `numSlots` entries when it is given.
+static LogicalResult verifyMaxPoolOperands(Operation* op, Type inputType,
+                                           Type outputType,
+                                           std::optional<int64_t> numSlots) {
   // An LWE result is at a lower level than its input, so its type differs;
   // only the shape must match.
-  Type inputType = getInput().getType(), outputType = getOutput().getType();
   bool isCiphertext =
       isa<lwe::LWECiphertextType>(getElementTypeOrSelf(inputType));
   auto inputShaped = dyn_cast<ShapedType>(inputType);
@@ -170,56 +174,110 @@ LogicalResult MaxPoolOp::verify() {
                      (inputShaped && outputShaped &&
                       inputShaped.getShape() == outputShaped.getShape());
   if (isCiphertext ? !shapesMatch : inputType != outputType)
-    return emitOpError("input and output types must match");
+    return op->emitOpError("input and output types must match");
 
-  int64_t numSlots = getNumSlots();
+  auto tensorType = dyn_cast<RankedTensorType>(inputType);
+  if (!tensorType) return success();
+  ArrayRef<int64_t> ciphertextDims = tensorType.getShape();
+  bool isCleartext = !isa<lwe::LWECiphertextType>(tensorType.getElementType());
+  if (isCleartext && !ciphertextDims.empty())
+    ciphertextDims = ciphertextDims.drop_back();
+  if (!tensorType.hasStaticShape() ||
+      !llvm::all_of(ciphertextDims, [](int64_t dim) { return dim == 1; }))
+    return op->emitOpError("input must be a single ciphertext, but got ")
+           << tensorType;
+  if (numSlots && isCleartext && tensorType.getRank() > 0 &&
+      tensorType.getShape().back() != *numSlots)
+    return op->emitOpError("the slot dimension (")
+           << tensorType.getShape().back() << ") must equal num_slots ("
+           << *numSlots << ")";
+  return success();
+}
+
+// The attributes of a max pool, which Cyclops' MaxPoolConfig takes.
+static LogicalResult verifyMaxPoolShape(Operation* op, int64_t numSlots,
+                                        int64_t inputLength, int64_t windowSize,
+                                        int64_t stride, int64_t dilation,
+                                        double valueBound) {
   if (!isPowerOfTwo(numSlots))
-    return emitOpError("num_slots must be a power of two, but got ")
+    return op->emitOpError("num_slots must be a power of two, but got ")
            << numSlots;
-
-  // The op works on one ciphertext. A cleartext tensor in ciphertext
-  // semantics holds its slots in the last dimension.
-  if (auto tensorType = dyn_cast<RankedTensorType>(getInput().getType())) {
-    ArrayRef<int64_t> ciphertextDims = tensorType.getShape();
-    bool isCleartext =
-        !isa<lwe::LWECiphertextType>(tensorType.getElementType());
-    if (isCleartext && !ciphertextDims.empty())
-      ciphertextDims = ciphertextDims.drop_back();
-    if (!tensorType.hasStaticShape() ||
-        !llvm::all_of(ciphertextDims, [](int64_t dim) { return dim == 1; }))
-      return emitOpError("input must be a single ciphertext, but got ")
-             << tensorType;
-    if (isCleartext && tensorType.getRank() > 0 &&
-        tensorType.getShape().back() != numSlots)
-      return emitOpError("the slot dimension (")
-             << tensorType.getShape().back() << ") must equal num_slots ("
-             << numSlots << ")";
-  }
-
-  int64_t windowSize = getWindowSize(), stride = getStride();
-  int64_t dilation = getDilation(), inputLength = getInputLength();
   if (windowSize < 1 || stride < 1 || dilation < 1)
-    return emitOpError("window_size, stride and dilation must be at least 1");
+    return op->emitOpError(
+        "window_size, stride and dilation must be at least 1");
   // Cyclops takes these fields as int.
   constexpr int64_t kMaxInt = std::numeric_limits<int32_t>::max();
   if (numSlots > kMaxInt || inputLength > kMaxInt || windowSize > kMaxInt ||
       stride > kMaxInt || dilation > kMaxInt)
-    return emitOpError(
+    return op->emitOpError(
         "num_slots, input_length, window_size, stride and dilation must fit "
         "a 32-bit integer");
   int64_t span = dilation * (windowSize - 1) + 1;
   if (inputLength < span || inputLength > numSlots)
-    return emitOpError("input_length must lie in [")
+    return op->emitOpError("input_length must lie in [")
            << span << ", " << numSlots << "], but got " << inputLength;
   // Cyclops' staged gather collides when dilated windows overlap.
   if (dilation > 1 && stride < span)
-    return emitOpError("dilated windows must not overlap, but stride ")
+    return op->emitOpError("dilated windows must not overlap, but stride ")
            << stride << " is less than the window span " << span;
-  double valueBound = getValueBound().convertToDouble();
   if (!std::isfinite(valueBound) || !(valueBound > 0.0))
-    return emitOpError("value_bound must be positive and finite, but got ")
+    return op->emitOpError("value_bound must be positive and finite, but got ")
            << valueBound;
   return success();
+}
+
+LogicalResult MaxPoolOp::verify() {
+  if (failed(verifyMaxPoolOperands(*this, getInput().getType(),
+                                   getOutput().getType(), getNumSlots())))
+    return failure();
+  return verifyMaxPoolShape(*this, getNumSlots(), getInputLength(),
+                            getWindowSize(), getStride(), getDilation(),
+                            getValueBound().convertToDouble());
+}
+
+LogicalResult PrepareMaxPoolOp::verify() {
+  PreparedMaxPoolType type = getPrepared().getType();
+  if (type.getLevelsToDrop() < 0 || type.getLevelsToDrop() > type.getLevel())
+    return emitOpError("levels_to_drop must lie in [0, ")
+           << type.getLevel() << "], but got " << type.getLevelsToDrop();
+  return verifyMaxPoolShape(*this, getNumSlots(), getInputLength(),
+                            getWindowSize(), getStride(), getDilation(),
+                            getValueBound().convertToDouble());
+}
+
+// The level of an LWE ciphertext, or of the ciphertexts of a tensor.
+static std::optional<int64_t> getMaxPoolLevel(Type type) {
+  auto ctType = dyn_cast<lwe::LWECiphertextType>(getElementTypeOrSelf(type));
+  if (!ctType) return std::nullopt;
+  return lwe::getLevel(ctType);
+}
+
+LogicalResult ApplyMaxPoolOp::verify() {
+  if (failed(verifyMaxPoolOperands(*this, getInput().getType(),
+                                   getOutput().getType(), std::nullopt)))
+    return failure();
+  PreparedMaxPoolType type = getPrepared().getType();
+  std::optional<int64_t> inputLevel = getMaxPoolLevel(getInput().getType());
+  if (inputLevel && *inputLevel != type.getLevel())
+    return emitOpError("input level (")
+           << *inputLevel << ") does not match the prepared level ("
+           << type.getLevel() << ")";
+  std::optional<int64_t> outputLevel = getMaxPoolLevel(getOutput().getType());
+  int64_t expectedOutputLevel = type.getLevel() - type.getLevelsToDrop();
+  if (outputLevel && *outputLevel != expectedOutputLevel)
+    return emitOpError("the prepared pool drops ")
+           << type.getLevelsToDrop() << " levels; expected output level "
+           << expectedOutputLevel << " but got " << *outputLevel;
+  return success();
+}
+
+int ApplyMaxPoolOp::getLevelsToDrop() {
+  return getPrepared().getType().getLevelsToDrop();
+}
+
+::llvm::SmallVector<::mlir::OpOperand*> ApplyMaxPoolOp::getOperandsToReduce(
+    const ::mlir::DataFlowSolver* solver) {
+  return {&getOperation()->getOpOperand(0)};
 }
 
 int LinearTransformOp::getLevelsToDrop() { return 1; }

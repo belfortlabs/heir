@@ -182,3 +182,58 @@ func.func @test_max_pool_overlapping_dilated_windows(%arg0: tensor<1x1024xf32>) 
   %0 = kernel.max_pool %arg0 {num_slots = 1024 : i64, input_length = 1000 : i64, window_size = 4 : i64, stride = 4 : i64, dilation = 2 : i64, value_bound = 0.5 : f64} : tensor<1x1024xf32> -> tensor<1x1024xf32>
   return %0 : tensor<1x1024xf32>
 }
+
+// -----
+
+func.func @test_prepare_max_pool_drops_more_than_its_level() -> !kernel.prepared_max_pool<level = 2, levels_to_drop = 3> {
+  // expected-error@below {{levels_to_drop must lie in [0, 2], but got 3}}
+  %0 = kernel.prepare_max_pool {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : !kernel.prepared_max_pool<level = 2, levels_to_drop = 3>
+  return %0 : !kernel.prepared_max_pool<level = 2, levels_to_drop = 3>
+}
+
+// -----
+
+func.func @test_prepare_max_pool_shape() -> !kernel.prepared_max_pool<level = 2, levels_to_drop = 1> {
+  // expected-error@below {{input_length must lie in [2, 64], but got 65}}
+  %0 = kernel.prepare_max_pool {num_slots = 64 : i64, input_length = 65 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : !kernel.prepared_max_pool<level = 2, levels_to_drop = 1>
+  return %0 : !kernel.prepared_max_pool<level = 2, levels_to_drop = 1>
+}
+
+// -----
+
+#inverse_canonical_encoding = #lwe.inverse_canonical_encoding<scaling_factor = 45>
+#key = #lwe.key<>
+#modulus_chain = #lwe.modulus_chain<elements = <36028797018652673 : i64, 35184372121601 : i64>, current = 0>
+#ring_f64_1_x1024 = #polynomial.ring<coefficientType = f64, polynomialModulus = <1 + x**1024>>
+!rns_L0 = !rns.rns<!mod_arith.int<36028797018652673 : i64>>
+#ring_rns_L0_1_x1024 = #polynomial.ring<coefficientType = !rns_L0, polynomialModulus = <1 + x**1024>>
+#ciphertext_space_L0 = #lwe.ciphertext_space<ring = #ring_rns_L0_1_x1024, encryption_type = mix>
+!ct = !lwe.lwe_ciphertext<plaintext_space = <ring = #ring_f64_1_x1024, encoding = #inverse_canonical_encoding>, ciphertext_space = #ciphertext_space_L0, key = #key, modulus_chain = #modulus_chain>
+
+// The ciphertext sits at level 0; a pool prepared for level 1 must be
+// rejected.
+func.func @test_apply_max_pool_level_mismatch(%ct: tensor<1x!ct>) -> tensor<1x!ct> {
+  %pool = kernel.prepare_max_pool {num_slots = 512 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : !kernel.prepared_max_pool<level = 1, levels_to_drop = 1>
+  // expected-error@below {{input level (0) does not match the prepared level (1)}}
+  %0 = kernel.apply_max_pool %ct, %pool : tensor<1x!ct>, !kernel.prepared_max_pool<level = 1, levels_to_drop = 1> -> tensor<1x!ct>
+  return %0 : tensor<1x!ct>
+}
+
+// -----
+
+#inverse_canonical_encoding = #lwe.inverse_canonical_encoding<scaling_factor = 45>
+#key = #lwe.key<>
+#modulus_chain = #lwe.modulus_chain<elements = <36028797018652673 : i64, 35184372121601 : i64>, current = 0>
+#ring_f64_1_x1024 = #polynomial.ring<coefficientType = f64, polynomialModulus = <1 + x**1024>>
+!rns_L0 = !rns.rns<!mod_arith.int<36028797018652673 : i64>>
+#ring_rns_L0_1_x1024 = #polynomial.ring<coefficientType = !rns_L0, polynomialModulus = <1 + x**1024>>
+#ciphertext_space_L0 = #lwe.ciphertext_space<ring = #ring_rns_L0_1_x1024, encryption_type = mix>
+!ct = !lwe.lwe_ciphertext<plaintext_space = <ring = #ring_f64_1_x1024, encoding = #inverse_canonical_encoding>, ciphertext_space = #ciphertext_space_L0, key = #key, modulus_chain = #modulus_chain>
+
+// The output must have the shape of the input.
+func.func @test_apply_max_pool_shape(%ct: tensor<1x!ct>) -> tensor<2x!ct> {
+  %pool = kernel.prepare_max_pool {num_slots = 512 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : !kernel.prepared_max_pool<level = 0, levels_to_drop = 0>
+  // expected-error@below {{input and output types must match}}
+  %0 = kernel.apply_max_pool %ct, %pool : tensor<1x!ct>, !kernel.prepared_max_pool<level = 0, levels_to_drop = 0> -> tensor<2x!ct>
+  return %0 : tensor<2x!ct>
+}

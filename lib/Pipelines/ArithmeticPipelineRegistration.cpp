@@ -13,6 +13,7 @@
 #include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
 #include "lib/Dialect/Debug/Transforms/ValidateNames.h"
 #include "lib/Dialect/Kernel/Transforms/PrepareLinearTransforms.h"
+#include "lib/Dialect/Kernel/Transforms/PrepareMaxPools.h"
 #include "lib/Dialect/LWE/Conversions/LWEToCheddar/LWEToCheddar.h"
 #include "lib/Dialect/LWE/Conversions/LWEToLattigo/LWEToLattigo.h"
 #include "lib/Dialect/LWE/Conversions/LWEToOpenfhe/LWEToOpenfhe.h"
@@ -613,6 +614,9 @@ void mlirToRLWEPipeline(OpPassManager& pm,
   // split-preprocessing below hoists out of the hot path) and an application
   // that only needs the ciphertext, for backends that support it.
   pm.addPass(kernel::createPrepareLinearTransforms());
+  // Likewise, split each max pool into a preparation, which compiles the
+  // backend's max pool, and an application.
+  pm.addPass(kernel::createPrepareMaxPools());
 
   // Add a __preprocessed helper for offline pre-packing of plaintexts
   if (options.enableSplitPreprocessing) {

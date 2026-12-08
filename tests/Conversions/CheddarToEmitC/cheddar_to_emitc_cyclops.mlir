@@ -4,8 +4,6 @@
 !context = !cheddar.context
 !evk_map = !cheddar.evk_map
 
-// The cheddar.max_pool test at the end marks the module.
-// CHECK: module attributes {cheddar.runtime = "cyclops", cheddar.uses_max_pool}
 module attributes {cheddar.runtime = "cyclops"} {
   // CHECK: func.func @keygen
   // CHECK: emitc.verbatim "{} = std::make_unique<UserInterface<word>>({}, true);"
@@ -61,11 +59,11 @@ module attributes {cheddar.runtime = "cyclops"} {
     return %result : tensor<!ciphertext>
   }
 
-  // One Cyclops MaxPool call on the boot context. The asserts fail fast if
-  // Cyclops disagrees with HEIR's level model, and the module is marked so
-  // that the entry interface includes extension/max/MaxPool.h (checked
-  // before the module).
-  // CHECK: func.func @max_pool
+  // The preparation constructs and compiles one Cyclops MaxPool on the boot
+  // context, at the canonical scale of the input level. The assert fails fast
+  // if Cyclops disagrees with HEIR's level model.
+  // CHECK: func.func @prepare_max_pool
+  // CHECK-SAME: !emitc.opaque<"std::shared_ptr<MaxPool<word>>&">
   // CHECK: emitc.verbatim "ConstContextPtr<word> _mp_cp(ConstContextPtr<word>(), {});"
   // CHECK: emitc.verbatim "std::shared_ptr<BootContext<word>> _mp_bc(std::shared_ptr<BootContext<word>>(), {});"
   // CHECK: emitc.verbatim "_mp_cfg.total_slots = 8192;"
@@ -78,15 +76,24 @@ module attributes {cheddar.runtime = "cyclops"} {
   // CHECK: emitc.verbatim "_mp_cfg.compact_output = true;"
   // CHECK: emitc.verbatim "_mp_cfg.ceil_mode = false;"
   // CHECK: emitc.verbatim "_mp_cfg.output_level = 5;"
-  // CHECK: emitc.verbatim "int _mp_lvl = {}->param_.NPToLevel({}[0].GetNP());"
-  // CHECK: emitc.verbatim "AssertTrue(_mp_lvl == 9,
-  // CHECK: emitc.verbatim "MaxPool<word> _mp(_mp_cfg, _mp_lvl, {}[0].GetScale());"
-  // CHECK: emitc.verbatim "_mp.Compile(_mp_cp, _mp_bc);"
-  // CHECK: emitc.verbatim "AssertTrue(_mp.GetOutputLevel() == 5,
-  // CHECK: emitc.verbatim "_mp.EvaluateMax(_mp_cp, {}[0], {}[0], {}, _mp_bc);"
-  func.func @max_pool(%ctx: !cheddar.boot_context, %evk: !evk_map, %ct: tensor<1x!ciphertext>) -> tensor<1x!ciphertext> {
+  // CHECK: emitc.verbatim "{} = std::make_shared<MaxPool<word>>(_mp_cfg, 9, {}->param_.GetScale(9));"
+  // CHECK: emitc.verbatim "{}->Compile(_mp_cp, _mp_bc);"
+  // CHECK: emitc.verbatim "AssertTrue({}->GetOutputLevel() == 5,
+  func.func @prepare_max_pool(%ctx: !cheddar.boot_context) -> tensor<!cheddar.max_pool> {
+    %dest = tensor.empty() : tensor<!cheddar.max_pool>
+    %pool = cheddar.prepare_max_pool %ctx, %dest {num_slots = 8192 : i64, input_length = 4736 : i64, window_size = 2 : i64, stride = 2 : i64, dilation = 1 : i64, ceil_mode = false, level = 9 : i64, levelConsumption = 4 : i64, value_bound = 0.5 : f64} : (!cheddar.boot_context, tensor<!cheddar.max_pool>) -> tensor<!cheddar.max_pool>
+    return %pool : tensor<!cheddar.max_pool>
+  }
+
+  // The application only evaluates the prepared pool. Cyclops checks the
+  // level and the scale of the input.
+  // CHECK: func.func @apply_max_pool
+  // CHECK-SAME: !emitc.opaque<"const std::shared_ptr<MaxPool<word>>&">
+  // CHECK-NOT: MaxPoolConfig
+  // CHECK: emitc.verbatim "{}->EvaluateMax(_mp_cp, {}[0], {}[0], {}, _mp_bc);"
+  func.func @apply_max_pool(%ctx: !cheddar.boot_context, %evk: !evk_map, %ct: tensor<1x!ciphertext>, %pool: tensor<!cheddar.max_pool>) -> tensor<1x!ciphertext> {
     %dest = tensor.empty() : tensor<1x!ciphertext>
-    %result = cheddar.max_pool %ctx, %ct, %evk, %dest {num_slots = 8192 : i64, input_length = 4736 : i64, window_size = 2 : i64, stride = 2 : i64, dilation = 1 : i64, ceil_mode = false, level = 9 : i64, levelConsumption = 4 : i64, value_bound = 0.5 : f64} : (!cheddar.boot_context, tensor<1x!ciphertext>, !evk_map, tensor<1x!ciphertext>) -> tensor<1x!ciphertext>
+    %result = cheddar.apply_prepared_max_pool %ctx, %ct, %evk, %pool, %dest : (!cheddar.boot_context, tensor<1x!ciphertext>, !evk_map, tensor<!cheddar.max_pool>, tensor<1x!ciphertext>) -> tensor<1x!ciphertext>
     return %result : tensor<1x!ciphertext>
   }
 

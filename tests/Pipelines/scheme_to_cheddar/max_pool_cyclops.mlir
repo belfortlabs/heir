@@ -12,11 +12,16 @@
 // - the pool drops 3 levels in Cyclops' MaxPool planner (Cyclops maxpool at
 //   28637007). The league needs a bootstrap end level of at least 11, so the
 //   chain tops out at 11. The layout conversion before the pool consumes 2
-//   levels, and the pool needs no bootstrap before it.
+//   levels, and the pool needs no bootstrap before it;
+// - --prepare-max-pools splits the pool, and split-preprocessing moves its
+//   preparation into the preprocessing helper.
 
+// CHECK: func.func @maxpool1d__preprocessing
+// CHECK: kernel.prepare_max_pool {input_length = 24 : i64, num_slots = 256 : i64, stride = 2 : i64, value_bound = 6.000000e+00 : f64, window_size = 2 : i64} : <level = 9, levels_to_drop = 3>
 // CHECK: func.func @maxpool1d__preprocessed
 // CHECK-NOT: ckks.bootstrap
-// CHECK: kernel.max_pool %{{.*}} {input_length = 24 : i64, num_slots = 256 : i64, stride = 2 : i64, value_bound = 6.000000e+00 : f64, window_size = 2 : i64} : tensor<1x!ct_L9> -> tensor<1x!ct_L6>
+// CHECK-NOT: kernel.prepare_max_pool
+// CHECK: kernel.apply_max_pool %{{.*}}, %{{.*}} : tensor<1x!ct_L9>, <level = 9, levels_to_drop = 3> -> tensor<1x!ct_L6>
 
 // Key planning pins the output level of each pool to HEIR's level drop, and
 // checks that Cyclops' MaxPool runs from the planned input level.
@@ -26,8 +31,11 @@
 // With 32 slots, the league bootstraps with the 256-slot transform that the
 // boot context prepares, and the key planner requests its keys (since Cyclops
 // f4f5e42c).
-// SMALL: cheddar.max_pool
+// SMALL: func.func @maxpool1d__preprocessing
+// SMALL: cheddar.prepare_max_pool
 // SMALL-SAME: levelConsumption = 3 : i64, num_slots = 32 : i64
+// SMALL: func.func @maxpool1d__preprocessed
+// SMALL: cheddar.apply_prepared_max_pool
 // SMALL: cheddar.prepare_bootstrap_context
 // SMALL-SAME: numSlots = 256 : i64
 // SMALL: func.func @maxpool1d__setup

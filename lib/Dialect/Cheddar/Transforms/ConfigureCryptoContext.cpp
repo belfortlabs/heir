@@ -78,11 +78,11 @@ SmallVector<LinearTransformKeyShape> collectLinearTransformKeyShapes(
   return shapes;
 }
 
-// One distinct cheddar.max_pool, for Cyclops' MaxPool key planner.
+// One distinct prepared max pool, for Cyclops' MaxPool key planner.
 SmallVector<DictionaryAttr> collectMaxPoolKeyShapes(ModuleOp moduleOp) {
   SmallVector<DictionaryAttr> shapes;
   llvm::SmallDenseSet<Attribute> seen;
-  moduleOp->walk([&](MaxPoolOp op) {
+  moduleOp->walk([&](PrepareMaxPoolOp op) {
     Builder b(op.getContext());
     auto shape = b.getDictionaryAttr({
         b.getNamedAttr("num_slots", op.getNumSlotsAttr()),
@@ -515,7 +515,7 @@ struct CheddarConfigureCryptoContext
     bool bootstraps = false;
     // A max pool bootstraps its comparisons internally.
     moduleOp.walk([&](Operation* op) {
-      if (isa<BootOp, MaxPoolOp>(op)) bootstraps = true;
+      if (isa<BootOp, ApplyPreparedMaxPoolOp>(op)) bootstraps = true;
     });
     int64_t bootstrapNumSlots = 0;
     if (bootstraps) {

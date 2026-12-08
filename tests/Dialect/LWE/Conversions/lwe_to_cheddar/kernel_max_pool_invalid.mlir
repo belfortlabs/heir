@@ -1,9 +1,8 @@
-// REQUIRES: cyclops-planner
 // RUN: not heir-opt --lwe-to-cheddar=use-cyclops-runtime=true %s 2>&1 | FileCheck %s
 
-// The result type must be exactly the pool's level drop below the input.
+// The Cheddar lowering accepts only the prepared form of a max pool.
 
-// CHECK: drops 3 levels; expected output level 1 but got 0
+// CHECK: must be split into a prepare and an apply first; run --prepare-max-pools
 #enc = #lwe.inverse_canonical_encoding<scaling_factor = 45>
 #key = #lwe.key<>
 #chain_in = #lwe.modulus_chain<elements = <36028797018652673 : i64, 35184372121601 : i64, 35184372088833 : i64, 35184371826689 : i64, 35184371761153 : i64>, current = 4>
@@ -19,7 +18,7 @@
 !ct_out = !lwe.lwe_ciphertext<plaintext_space = <ring = #rf, encoding = #enc>, ciphertext_space = #cs_out, key = #key, modulus_chain = #chain_out>
 
 module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN = 10, Q = [36028797018652673, 35184372121601, 35184372088833, 35184371826689, 35184371761153], P = [1152921504606994433], logDefaultScale = 45, encryptionTechnique = extended>, scheme.ckks} {
-  func.func @wrong_output_level(%arg0: tensor<1x!ct_in>) -> tensor<1x!ct_out> {
+  func.func @unprepared(%arg0: tensor<1x!ct_in>) -> tensor<1x!ct_out> {
     %0 = kernel.max_pool %arg0 {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, value_bound = 0.5 : f64} : tensor<1x!ct_in> -> tensor<1x!ct_out>
     return %0 : tensor<1x!ct_out>
   }

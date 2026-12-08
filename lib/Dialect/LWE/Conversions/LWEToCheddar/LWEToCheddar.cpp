@@ -77,6 +77,9 @@ class ToCheddarTypeConverter : public TypeConverter {
     addConversion([ctx](kernel::PreparedLinearTransformType type) -> Type {
       return RankedTensorType::get({}, cheddar::LinearTransformType::get(ctx));
     });
+    addConversion([ctx](kernel::PreparedMaxPoolType type) -> Type {
+      return RankedTensorType::get({}, cheddar::MaxPoolType::get(ctx));
+    });
     // Keys are absorbed into the UserInterface (threaded as contextual args).
     addConversion([ctx](lwe::LWEPublicKeyType type) -> Type {
       return cheddar::UserInterfaceType::get(ctx);
@@ -902,16 +905,55 @@ struct ConvertKernelEvalChebyshevOp
   bool useCyclopsRuntime;
 };
 
-// kernel.max_pool -> cheddar.max_pool, a call of Cyclops' MaxPool. The kernel
-// bootstraps internally, so it runs on the boot context.
-struct ConvertKernelMaxPoolOp : public OpConversionPattern<kernel::MaxPoolOp> {
-  ConvertKernelMaxPoolOp(const TypeConverter& converter, MLIRContext* context,
-                         bool useCyclopsRuntime)
+// kernel.prepare_max_pool -> cheddar.prepare_max_pool, which compiles a
+// Cyclops MaxPool on the boot context. --prepare-max-pools checked the levels
+// in the prepared type against the level model.
+struct ConvertKernelPrepareMaxPoolOp
+    : public OpConversionPattern<kernel::PrepareMaxPoolOp> {
+  ConvertKernelPrepareMaxPoolOp(const TypeConverter& converter,
+                                MLIRContext* context, bool useCyclopsRuntime)
       : OpConversionPattern(converter, context),
         useCyclopsRuntime(useCyclopsRuntime) {}
 
   LogicalResult matchAndRewrite(
-      kernel::MaxPoolOp op, OpAdaptor adaptor,
+      kernel::PrepareMaxPoolOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    if (!useCyclopsRuntime)
+      return op.emitOpError(
+          "requires the Cyclops runtime (use-cyclops-runtime=true)");
+    auto bootCtx =
+        getContextualArg<cheddar::BootContextType>(op.getOperation());
+    if (failed(bootCtx)) return bootCtx;
+
+    kernel::PreparedMaxPoolType preparedType = op.getPrepared().getType();
+    Type resultType = typeConverter->convertType(preparedType);
+    Value dest = makeEmptyDest(rewriter, op.getLoc(), resultType);
+    auto result = cheddar::PrepareMaxPoolOp::create(
+        rewriter, op.getLoc(), resultType, bootCtx.value(), dest,
+        op.getNumSlotsAttr(), op.getInputLengthAttr(), op.getWindowSizeAttr(),
+        op.getStrideAttr(), op.getDilationAttr(), op.getCeilModeAttr(),
+        op.getValueBoundAttr(),
+        rewriter.getI64IntegerAttr(preparedType.getLevel()),
+        rewriter.getI64IntegerAttr(preparedType.getLevelsToDrop()));
+    rewriter.replaceOp(op, result.getResult());
+    return success();
+  }
+
+ private:
+  bool useCyclopsRuntime;
+};
+
+// kernel.apply_max_pool -> cheddar.apply_prepared_max_pool. The pool
+// bootstraps internally, so it runs on the boot context.
+struct ConvertKernelApplyMaxPoolOp
+    : public OpConversionPattern<kernel::ApplyMaxPoolOp> {
+  ConvertKernelApplyMaxPoolOp(const TypeConverter& converter,
+                              MLIRContext* context, bool useCyclopsRuntime)
+      : OpConversionPattern(converter, context),
+        useCyclopsRuntime(useCyclopsRuntime) {}
+
+  LogicalResult matchAndRewrite(
+      kernel::ApplyMaxPoolOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
     if (!useCyclopsRuntime)
       return op.emitOpError(
@@ -922,48 +964,14 @@ struct ConvertKernelMaxPoolOp : public OpConversionPattern<kernel::MaxPoolOp> {
     auto evkMap = getContextualArg<cheddar::EvkMapType>(op.getOperation());
     if (failed(evkMap)) return evkMap;
 
-    auto inputType = dyn_cast<lwe::LWECiphertextType>(
-        getElementTypeOrSelf(op.getInput().getType()));
-    auto outputType = dyn_cast<lwe::LWECiphertextType>(
-        getElementTypeOrSelf(op.getOutput().getType()));
-    if (!inputType || !inputType.getModulusChain() || !outputType ||
-        !outputType.getModulusChain())
-      return op.emitOpError(
-          "cannot lower to cheddar.max_pool without input and output modulus "
-          "chains; run CKKS level analysis first");
-    int64_t inputLevel = inputType.getModulusChain().getCurrent();
-    int64_t outputLevel = outputType.getModulusChain().getCurrent();
-    // The Cheddar target attaches the level model, which comes from the
-    // Cyclops planner (lib/Target/Cheddar/MaxPoolInterfaces.h). The Kernel
-    // dialect promises the interface, so a cast without the model stops a debug
-    // build: check for the model first.
-    if (!op->getName().hasInterface<ReducesLevelOpInterface>())
-      return op.emitOpError(
-          "has no level model; register the Cheddar max pool interfaces");
-    auto levelModel = cast<ReducesLevelOpInterface>(op.getOperation());
-    int64_t levelsToDrop = levelModel.getLevelsToDrop();
-    int64_t requiredInputLevels = levelModel.getRequiredInputLevels();
-    if (inputLevel < requiredInputLevels)
-      return op.emitOpError()
-             << "requires an input level of at least " << requiredInputLevels
-             << " but got " << inputLevel;
-    if (outputLevel != inputLevel - levelsToDrop)
-      return op.emitOpError()
-             << "drops " << levelsToDrop << " levels; expected output level "
-             << inputLevel - levelsToDrop << " but got " << outputLevel;
-
     Type resultType = typeConverter->convertType(op.getOutput().getType());
     // Not makeReusableDest: Cyclops' MaxPool writes its output after the first
     // chain and reads the input again for each later chain, so the output must
     // not be the input object.
     Value dest = makeEmptyDest(rewriter, op.getLoc(), resultType);
-    auto result = cheddar::MaxPoolOp::create(
+    auto result = cheddar::ApplyPreparedMaxPoolOp::create(
         rewriter, op.getLoc(), resultType, bootCtx.value(), adaptor.getInput(),
-        evkMap.value(), dest, op.getNumSlotsAttr(), op.getInputLengthAttr(),
-        op.getWindowSizeAttr(), op.getStrideAttr(), op.getDilationAttr(),
-        op.getCeilModeAttr(), op.getValueBoundAttr(),
-        rewriter.getI64IntegerAttr(inputLevel),
-        rewriter.getI64IntegerAttr(levelsToDrop));
+        evkMap.value(), adaptor.getPrepared(), dest);
     rewriter.replaceOp(op, result.getResult());
     return success();
   }
@@ -1117,7 +1125,9 @@ SmallVector<Type> getDirectSupportTypes(func::FuncOp function,
     // Context derives from it, so server preprocessing passes its own).
     if (useCyclopsRuntime && isa<lwe::RLWEEncodeOp>(op))
       add(cheddar::ClientContextType::get(context));
-    if (isa<ckks::BootstrapOp, kernel::MaxPoolOp>(op)) add(bootType);
+    if (isa<ckks::BootstrapOp, kernel::PrepareMaxPoolOp,
+            kernel::ApplyMaxPoolOp>(op))
+      add(bootType);
     if (isa<lwe::RLWEEncodeOp, lwe::RLWEDecodeOp>(op)) add(encoderType);
     if (isa<lwe::RLWEEncryptOp, lwe::RLWEDecryptOp>(op)) add(uiType);
     // Cyclops resolves multiplication keys per level from the map.
@@ -1125,7 +1135,7 @@ SmallVector<Type> getDirectSupportTypes(func::FuncOp function,
       add(useCyclopsRuntime ? mapType : keyType);
     if (isa<ckks::RotateOp, ckks::BootstrapOp, kernel::LinearTransformOp,
             kernel::ApplyLinearTransformOp, kernel::EvalChebyshevOp,
-            kernel::MaxPoolOp>(op))
+            kernel::ApplyMaxPoolOp>(op))
       add(mapType);
     if (auto call = dyn_cast<func::CallOp>(op);
         call && isDebugPort(call.getCallee())) {
@@ -1377,6 +1387,15 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
       return signalPassFailure();
     }
 
+    // A max pool lowers only in its prepared form.
+    WalkResult unprepared = module->walk([](kernel::MaxPoolOp op) {
+      op.emitOpError(
+          "must be split into a prepare and an apply first; run "
+          "--prepare-max-pools");
+      return WalkResult::interrupt();
+    });
+    if (unprepared.wasInterrupted()) return signalPassFailure();
+
     // Configure bootstrap transforms for the slots actually represented by
     // each ciphertext, not the enclosing RLWE ring's polynomial degree.
     // Preparing twice the CKKS slot capacity wastes FFT transforms and rotation
@@ -1385,7 +1404,7 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
     // A max pool bootstraps its comparisons on the same boot context.
     WalkResult slotWalk =
         module->walk([&](Operation* op) {
-          if (!isa<ckks::BootstrapOp, kernel::MaxPoolOp>(op))
+          if (!isa<ckks::BootstrapOp, kernel::ApplyMaxPoolOp>(op))
             return WalkResult::advance();
           auto ctType = dyn_cast<lwe::LWECiphertextType>(
               getElementTypeOrSelf(op->getOperand(0).getType()));
@@ -1435,7 +1454,7 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
     target.addIllegalOp<kernel::LinearTransformOp,
                         kernel::PrepareLinearTransformOp,
                         kernel::ApplyLinearTransformOp, kernel::EvalChebyshevOp,
-                        kernel::MaxPoolOp>();
+                        kernel::PrepareMaxPoolOp, kernel::ApplyMaxPoolOp>();
     // preprocessing.* ops are legal once their plaintext element types have
     // been converted to cheddar's; --preprocessing-to-cheddar lowers them
     // after.
@@ -1484,8 +1503,9 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
                  ConvertKernelPrepareLinearTransformOp,
                  ConvertKernelApplyLinearTransformOp>(
         typeConverter, context, enableMinKs, useCyclopsRuntime, ringDegree);
-    patterns.add<ConvertKernelEvalChebyshevOp, ConvertKernelMaxPoolOp>(
-        typeConverter, context, useCyclopsRuntime);
+    patterns.add<ConvertKernelEvalChebyshevOp, ConvertKernelPrepareMaxPoolOp,
+                 ConvertKernelApplyMaxPoolOp>(typeConverter, context,
+                                              useCyclopsRuntime);
     // Payload packing ops -> rank-reducing slice ops (benefit 2 so they win
     // over the structural tensor conversion for payload-typed tensors).
     patterns.add<ConvertPayloadExtract, ConvertPayloadInsert,

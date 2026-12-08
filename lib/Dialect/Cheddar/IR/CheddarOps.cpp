@@ -269,7 +269,7 @@ LogicalResult EvalPolyOp::verify() {
   return success();
 }
 
-LogicalResult MaxPoolOp::verify() {
+LogicalResult PrepareMaxPoolOp::verify() {
   if (getLevelConsumption() > getLevel())
     return emitOpError() << "level consumption " << getLevelConsumption()
                          << " exceeds the input level " << getLevel();

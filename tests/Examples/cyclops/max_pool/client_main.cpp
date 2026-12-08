@@ -36,9 +36,9 @@ constexpr double kValueBound = std::max(kLower < 0 ? -kLower : kLower, kUpper);
 // [-0.5, 0.5], which is 0.01 * 2 * value_bound in the units of the model.
 constexpr double kTolerance = 0.01 * 2 * kValueBound;
 
-// Each window has one winner, at least 0.0375 * kRange above the other values.
+// Each window has one winner, at least kRange / 16 above the other values.
 // Cyclops' test uses a separation of 5% of value_bound.
-static_assert(0.0375 * kRange >= 0.05 * kValueBound,
+static_assert(kRange / 16 >= 0.05 * kValueBound,
               "the winners are too close to the other values");
 
 // The last window of each channel holds only values near kLower, so a padding
@@ -53,8 +53,8 @@ api::Input0 makeInput() {
       std::uniform_real_distribution<float> background(
           kLower, kLower + kRange * (low ? 0.0625 : 0.875));
       std::uniform_real_distribution<float> top(
-          kLower + kRange * (low ? 0.1 : 0.9375),
-          low ? kLower + kRange * 0.125 : kUpper - kRange * 0.00125);
+          kLower + kRange * (low ? 0.125 : 0.9375),
+          low ? kLower + kRange * 0.15 : kUpper - kRange * 0.00125);
       int winner = std::uniform_int_distribution<int>(begin, end - 1)(gen);
       for (int i = begin; i < end; ++i)
         input[0][c][i] = i == winner ? top(gen) : background(gen);

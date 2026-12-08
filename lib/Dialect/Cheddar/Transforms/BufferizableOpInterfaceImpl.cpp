@@ -41,7 +41,7 @@ struct CheddarDpsModel
   bool bufferizesToElementwiseAccess(Operation* op,
                                      const bufferization::AnalysisState& state,
                                      ArrayRef<OpOperand*> opOperands) const {
-    return !std::is_same_v<OpTy, MaxPoolOp>;
+    return !std::is_same_v<OpTy, ApplyPreparedMaxPoolOp>;
   }
 
   // Read-write destinations (user interfaces, accumulators) are move-only and

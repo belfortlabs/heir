@@ -44,11 +44,11 @@ else()
   set(runtime cyclops_client)
 endif()
 
-# Builds `name`.mlir into the executable `name`_side. The client compares the
-# result with a cleartext max pool of the model's shape: `channels` channels of
-# `length` values in [`lower`, `upper`], and windows of `window` with the same
-# stride, in ceil mode.
-function(add_max_pool_model name channels length window lower upper)
+# Builds `name`.mlir for `slots` slots into the executable `name`_side. The
+# client compares the result with a cleartext max pool of the model's shape:
+# `channels` channels of `length` values in [`lower`, `upper`], and windows of
+# `window` with the same stride, in ceil mode.
+function(add_max_pool_model name slots channels length window lower upper)
   set(model "${CMAKE_CURRENT_SOURCE_DIR}/${name}.mlir")
   # Each model has its own directory, so that the generated files keep the
   # names that the main files include.
@@ -62,7 +62,7 @@ function(add_max_pool_model name channels length window lower upper)
       "DYLD_LIBRARY_PATH=${CYCLOPS_PLANNER_DIR}"
       "${HEIR_BIN_DIR}/heir-opt" "${model}"
       "--annotate-module=backend=cheddar scheme=ckks"
-      "--torch-linalg-to-ckks=min-slot-count=4096"
+      "--torch-linalg-to-ckks=min-slot-count=${slots}"
       "--scheme-to-cheddar=entry-function=max_pool runtime=cyclops"
       --cheddar-to-emitc --cheddar-emitc-entry-interface=runtime=cyclops
       -o "${out}/max_pool_emitc.mlir"
@@ -98,6 +98,6 @@ function(add_max_pool_model name channels length window lower upper)
 endfunction()
 
 # A ceil-mode MaxPool1d(8) whose last window is partial (see README.md).
-add_max_pool_model(max_pool 4 61 8 -3.0 5.0)
-# A MaxPool1d(2) whose windows tile the channels, with value_bound = 0.5.
-add_max_pool_model(aligned_max_pool 4 8 2 -0.5 0.5)
+add_max_pool_model(max_pool 4096 4 61 8 -3.0 5.0)
+# A MaxPool1d(2) whose windows tile the channels, in 64 slots.
+add_max_pool_model(aligned_max_pool 64 4 8 2 0.0 1.0)

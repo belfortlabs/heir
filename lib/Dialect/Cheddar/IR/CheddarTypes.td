@@ -130,6 +130,15 @@ def Cheddar_LinearTransform :
   let asmName = "lintrans";
 }
 
+def Cheddar_MaxPool : Cheddar_Type<"MaxPool", "max_pool"> {
+  let description = [{
+    A compiled Cyclops `MaxPool<word>` object (Cyclops runtime only). It owns
+    the encoded selection matrices of its gather and compaction stages, and is
+    prepared once before encrypted evaluation.
+  }];
+  let asmName = "maxpool";
+}
+
 // Key types
 
 def Cheddar_EvalKey : Cheddar_Type<"EvalKey", "eval_key"> {
