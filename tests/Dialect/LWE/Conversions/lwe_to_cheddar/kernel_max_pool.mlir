@@ -1,8 +1,8 @@
 // RUN: heir-opt --lwe-to-cheddar=use-cyclops-runtime=true %s | FileCheck %s
 
 // A max pool that --prepare-max-pools split: a window of 2 over 32 of 64
-// slots drops 3 levels in Cyclops' MaxPool planner (Cyclops maxpool at
-// 28637007). The levels come from the prepared type.
+// slots drops 3 levels in Cyclops' MaxPool planner (Cyclops f8b6b7b8). The
+// levels come from the prepared type.
 
 #enc = #lwe.inverse_canonical_encoding<scaling_factor = 45>
 #key = #lwe.key<>

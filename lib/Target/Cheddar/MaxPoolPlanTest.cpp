@@ -11,8 +11,8 @@ namespace heir {
 namespace cheddar {
 namespace {
 
-// The expected values come from Cyclops' MaxPool planner (Cyclops maxpool at
-// 28637007). A value bound of 0.5 needs no scaling stage.
+// The expected values come from Cyclops' MaxPool planner (Cyclops f8b6b7b8).
+// A value bound of 0.5 needs no scaling stage.
 
 // The tests need libcyclops_planner with the MaxPool functions on the library
 // path, e.g. bazel test --test_env=LD_LIBRARY_PATH=/path/to/dir.
@@ -64,8 +64,8 @@ TEST_F(MaxPoolPlanTest, OverlappingWindowsSplitIntoChains) {
 }
 
 TEST_F(MaxPoolPlanTest, DilationNeedsNoExtraGatherStage) {
-  // The fewest-stage selection (Cyclops 1e9f46d6) gathers the dilated windows
-  // in as many stages as the undilated ones.
+  // Cyclops' fewest-stage selection gathers the dilated windows in as many
+  // stages as the undilated ones.
   MaxPoolRequirements r = expectRequirements({4096, 1000, 5, 5, 2, true, 0.5});
   EXPECT_EQ(r.levelDrop, 5);
   EXPECT_EQ(r.minimumInputLevel, 5);

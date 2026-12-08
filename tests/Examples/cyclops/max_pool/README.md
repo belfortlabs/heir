@@ -33,18 +33,17 @@ padding value gives a wrong maximum.
 ## Requirements
 
 - A CUDA GPU for the server. The client needs no GPU.
-- A checkout of Cyclops maxpool at 28637007 or later, which has the MaxPool
-  functions of the planner's C API, and clears the pool input slots that no
-  window reads. HEIR can give the pool a row-major input, which repeats the data
-  in those slots. heir-opt does not link the planner: it loads
-  `libcyclops_planner` from the library path. The script builds the planner from
-  the checkout and gives it to heir-opt.
+- A checkout of Cyclops f8b6b7b8 or later, which has the MaxPool functions of
+  the planner's C API, and clears the pool input slots that no window reads.
+  HEIR can give the pool a row-major input, which repeats the data in those
+  slots. heir-opt does not link the planner: it loads `libcyclops_planner` from
+  the library path. The script builds the planner from the checkout and gives it
+  to heir-opt.
 - CMake 3.30 or later, Ninja, Clang with a C++20 standard library, and
   libtommath.
 
-A ciphertext of fewer than 256 slots bootstraps with the 256-slot transform.
-Cyclops maxpool plans the keys of that transform since f4f5e42c. Before it, key
-planning stops with an error for these pools.
+A ciphertext of fewer than 256 slots bootstraps with the 256-slot transform, and
+Cyclops' key planner plans the keys of that transform.
 
 ## Run
 
@@ -100,8 +99,9 @@ with a worst error of 0.00088, built with gcc-15. The server reported 229
 evaluation keys with 9.86 GiB of key material. After the change to a compact
 pool input, with zeros after the data, it passed with a worst error of 0.0012.
 
-On 2026-12-08, against Cyclops maxpool at 28637007, it passed on an RTX 5090
-with a worst error of 0.0016, built with gcc-15. The server reported 229
-evaluation keys with 9.86 GiB of key material.
+On 2026-12-08, against Cyclops maxpool at 28637007 (the tree that Cyclops main
+has at f8b6b7b8), it passed on an RTX 5090 with a worst error of 0.0016, built
+with gcc-15. The server reported 229 evaluation keys with 9.86 GiB of key
+material.
 
 <!-- mdformat global-off -->

@@ -9,9 +9,9 @@
 //   scales by value_bound = max(|-2|, |6|) = 6;
 // - the 4 channels of 6 values lie end to end, and one kernel.max_pool
 //   pools all of them;
-// - the pool drops 3 levels in Cyclops' MaxPool planner (Cyclops maxpool at
-//   28637007). The league needs a bootstrap end level of at least 11, so the
-//   chain tops out at 11. The layout conversion before the pool consumes 2
+// - the pool drops 3 levels in Cyclops' MaxPool planner (Cyclops f8b6b7b8).
+//   The league needs a bootstrap end level of at least 11, so the chain tops
+//   out at 11. The layout conversion before the pool consumes 2
 //   levels, and the pool needs no bootstrap before it;
 // - --prepare-max-pools splits the pool, and split-preprocessing moves its
 //   preparation into the preprocessing helper.
@@ -29,8 +29,7 @@
 // KEYS-SAME: cheddar.evaluation_keys
 
 // With 32 slots, the league bootstraps with the 256-slot transform that the
-// boot context prepares, and the key planner requests its keys (since Cyclops
-// f4f5e42c).
+// boot context prepares, and the key planner requests its keys.
 // SMALL: func.func @maxpool1d__preprocessing
 // SMALL: cheddar.prepare_max_pool
 // SMALL-SAME: levelConsumption = 3 : i64, num_slots = 32 : i64

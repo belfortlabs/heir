@@ -3,7 +3,7 @@
 // RUN: heir-opt --secret-insert-mgmt-ckks="level-budget=8" %s | FileCheck %s --check-prefix=NOBOOT
 
 // A window of 16 slots drops 2 levels in Cyclops' MaxPool planner
-// (Cyclops maxpool at 28637007), but its league needs 7 levels in its input. After the multiplication and its rescale, one level is consumed:
+// (Cyclops f8b6b7b8), but its league needs 7 levels in its input. After the multiplication and its rescale, one level is consumed:
 // 1 + 7 levels exceed a budget of 7, so a bootstrap goes before the pool, and
 // fit a budget of 8.
 //
