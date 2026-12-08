@@ -1271,11 +1271,10 @@ LogicalResult LayoutPropagation::visitOperation(Conv1DNcwFcwOp op) {
 
 // A max pool lowers to one Cyclops MaxPool call over the channels laid end to
 // end in one ciphertext. The windows tile each channel exactly, so no window
-// crosses into the next channel. The input must hold zeros after the data (the
-// compact layout): Cyclops adds its padding value to the slots that no window
-// reads, and requires zeros there when its plan has no gather stage. A
-// row-major input repeats the data in those slots, so it is converted. The
-// output is compact.
+// crosses into the next channel. Cyclops clears the slots that no window
+// reads, so the input can repeat after the data (the row-major layout) or hold
+// zeros there (the compact layout). Any other input layout is converted to row
+// major. The output is compact.
 LogicalResult LayoutPropagation::visitOperation(PoolingNcwMaxOp op) {
   std::string reason;
   FailureOr<SupportedMaxPool> pool = getSupportedMaxPool(op, reason);
@@ -1298,13 +1297,15 @@ LogicalResult LayoutPropagation::visitOperation(PoolingNcwMaxOp op) {
   Value data = op.getInputs().front();
   auto dataType = cast<RankedTensorType>(data.getType());
   LayoutAttr dataLayout = getComposedLayoutAttr(data);
-  IntegerRelation compact =
-      getCompactRowMajorLayoutRelation(dataType, minSlotCount);
-  if (!isRelationEqual(dataLayout.getIntegerRelation(), compact)) {
-    LLVM_DEBUG(llvm::dbgs() << "max pool input is not compact, "
+  IntegerRelation rowMajor = getRowMajorLayoutRelation(dataType, minSlotCount);
+  if (!isRelationEqual(dataLayout.getIntegerRelation(), rowMajor) &&
+      !isRelationEqual(
+          dataLayout.getIntegerRelation(),
+          getCompactRowMajorLayoutRelation(dataType, minSlotCount))) {
+    LLVM_DEBUG(llvm::dbgs() << "max pool input is not row major, "
                                "inserting layout conversion.\n");
     auto [toReplace, newDataLayoutAttr] =
-        convertToLayout(ctx, builder, op, data, dataLayout, compact);
+        convertToLayout(ctx, builder, op, data, dataLayout, rowMajor);
     debugAssignLayout(toReplace, newDataLayoutAttr);
     assignedLayouts.insert({toReplace, newDataLayoutAttr});
   }

@@ -10,7 +10,7 @@
 // - the 4 channels of 6 values lie end to end, and one kernel.max_pool
 //   pools all of them;
 // - the pool drops 3 levels in Cyclops' MaxPool planner (Cyclops maxpool at
-//   a476a522). The league needs a bootstrap end level of at least 11, so the
+//   28637007). The league needs a bootstrap end level of at least 11, so the
 //   chain tops out at 11. The layout conversion before the pool consumes 2
 //   levels, and the pool needs no bootstrap before it.
 

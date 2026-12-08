@@ -12,7 +12,7 @@ namespace cheddar {
 namespace {
 
 // The expected values come from Cyclops' MaxPool planner (Cyclops maxpool at
-// a476a522). A value bound of 0.5 needs no scaling stage.
+// 28637007). A value bound of 0.5 needs no scaling stage.
 
 // The tests need libcyclops_planner with the MaxPool functions on the library
 // path, e.g. bazel test --test_env=LD_LIBRARY_PATH=/path/to/dir.
@@ -32,19 +32,21 @@ MaxPoolRequirements expectRequirements(const MaxPoolShape& shape) {
   return requirements.value_or(MaxPoolRequirements{-1, -1, -1});
 }
 
-TEST_F(MaxPoolPlanTest, AlignedPowerOfTwoWindowsSkipTheGather) {
-  // 64 channels of 76 slots each (L = 75, padded to a multiple of k = 2): the
-  // league and 2 compaction stages.
+TEST_F(MaxPoolPlanTest, AlignedWindowsGatherOnlyToClearTheUnreadSlots) {
+  // 64 channels of 76 slots each (L = 75, padded to a multiple of k = 2): one
+  // gather stage that clears the slots after the input, the league and 2
+  // compaction stages.
   MaxPoolRequirements r =
       expectRequirements({8192, 64 * 76, 2, 2, 1, false, 0.5});
-  EXPECT_EQ(r.levelDrop, 3);
-  EXPECT_EQ(r.minimumInputLevel, 3);
+  EXPECT_EQ(r.levelDrop, 4);
+  EXPECT_EQ(r.minimumInputLevel, 4);
   EXPECT_EQ(r.minimumBootstrapEndLevel, 11);
 }
 
 TEST_F(MaxPoolPlanTest, SmallWindowsDropTheSameFromEachInputLevel) {
   // The comparisons of a window below 8 slots run on a leveled-down copy, so
-  // a high input level keeps its levels.
+  // a high input level keeps its levels. The windows read all slots, so there
+  // is no gather stage.
   MaxPoolRequirements r = expectRequirements({4096, 4096, 2, 2, 1, false, 0.5});
   EXPECT_EQ(r.levelDrop, 3);
   EXPECT_EQ(r.minimumInputLevel, 3);
@@ -97,15 +99,19 @@ TEST_F(MaxPoolPlanTest, WindowOverAllSlotsNeedsADeepBootstrap) {
   EXPECT_EQ(r.minimumBootstrapEndLevel, 15);
 }
 
-TEST_F(MaxPoolPlanTest, WindowOfOneIsFree) {
+TEST_F(MaxPoolPlanTest, WindowOfOneOnlyClearsTheOtherSlots) {
+  // A window of one compares nothing, but one compaction stage keeps only the
+  // windows and clears the other slots.
   MaxPoolRequirements r = expectRequirements({4096, 100, 1, 1, 1, true, 0.5});
-  EXPECT_EQ(r.levelDrop, 0);
-  EXPECT_EQ(r.minimumInputLevel, 0);
+  EXPECT_EQ(r.levelDrop, 1);
+  EXPECT_EQ(r.minimumInputLevel, 1);
 }
 
 TEST_F(MaxPoolPlanTest, ScalingFoldsIntoExistingStages) {
   // The compaction stages carry the scaling; without gather stages, the
   // scaling into the comparison domain costs one level.
+  EXPECT_EQ(expectRequirements({4096, 4096, 2, 2, 1, false, 4.0}).levelDrop, 4);
+  // The gather stage that clears the slots after the input carries it.
   EXPECT_EQ(expectRequirements({8192, 64 * 76, 2, 2, 1, false, 4.0}).levelDrop,
             4);
   // The ceil-mode pool has gather stages, so its scaling is free.
@@ -113,7 +119,8 @@ TEST_F(MaxPoolPlanTest, ScalingFoldsIntoExistingStages) {
 }
 
 TEST_F(MaxPoolPlanTest, WindowOfOneScalesTwice) {
-  // No gather, no league and no compaction stages: both scalings cost a level.
+  // No gather stage and no league: the scaling into the comparison domain
+  // costs a level. The scaling back folds into the compaction stage.
   EXPECT_EQ(expectRequirements({4096, 100, 1, 1, 1, true, 2.0}).levelDrop, 2);
 }
 

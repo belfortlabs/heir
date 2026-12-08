@@ -5,7 +5,7 @@
 // After layout propagation, linalg.pooling_ncw_max costs the levels of the
 // kernel.max_pool it lowers to. The slot count comes from the module, not from
 // the compact result layout, which ends at slot 15: the pool is a window of 2
-// over 32 of 64 slots, which drops 2 levels. A budget of 3 levels is not
+// over 32 of 64 slots, which drops 3 levels. A budget of 3 levels is not
 // enough for the multiplication and the pool, and a budget of 4 levels is.
 
 // CHECK: mgmt.bootstrap

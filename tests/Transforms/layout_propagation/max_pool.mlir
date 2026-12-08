@@ -1,17 +1,14 @@
 // RUN: heir-opt --layout-propagation=min-slot-count=64 --split-input-file %s | FileCheck %s
 
-// The pool needs zeros after the data. The row-major input repeats the data
-// there, so it is converted to the compact layout. The output is compact too:
-// 16 values in the first 16 slots, with no copies.
+// The input is row major and repeats after the data. Cyclops clears those
+// slots, so the pool keeps the input layout. The output is compact: 16 values
+// in the first 16 slots, with no copies.
 
 // CHECK-DAG: [[compact:#.*]] = #tensor_ext.layout<"{ [i0, i1, i2] -> [ct, slot] : i0 = 0 and ct = 0 and slot = 4i1 + i2 and 0 <= i1 <= 3 and 0 <= i2 <= 3 }">
 // CHECK-DAG: [[rowMajor:#.*]] = #tensor_ext.layout<"{ [i0, i1, i2] -> [ct, slot] : i0 = 0 and ct = 0 and (-8i1 - i2 + slot) mod 32 = 0 and 0 <= i1 <= 3 and 0 <= i2 <= 7 and 0 <= slot <= 63 }">
-// CHECK-DAG: [[compactInput:#.*]] = #tensor_ext.layout<"{ [i0, i1, i2] -> [ct, slot] : i0 = 0 and ct = 0 and slot = 8i1 + i2 and 0 <= i1 <= 3 and 0 <= i2 <= 7 }">
 // CHECK: func.func @pool
 // CHECK-SAME: tensor_ext.layout = [[rowMajor]]
-// CHECK: tensor_ext.convert_layout
-// CHECK-SAME: from_layout = [[rowMajor]]
-// CHECK-SAME: to_layout = [[compactInput]]
+// CHECK-NOT: tensor_ext.convert_layout
 // CHECK: linalg.pooling_ncw_max
 // CHECK-SAME: heir.kernel_info = {gap_factor = 1 : i64, result_shape = array<i64: 1, 4, 4>}
 // CHECK-SAME: tensor_ext.layout = [[compact]]
@@ -32,10 +29,11 @@ module attributes {backend.cheddar} {
 
 // -----
 
-// The output of a max pool is compact, so a second pool needs no conversion.
+// A compact input, such as the output of another max pool, needs no
+// conversion either.
 
 // CHECK: func.func @chained
-// CHECK: tensor_ext.convert_layout
+// CHECK-NOT: tensor_ext.convert_layout
 // CHECK: linalg.pooling_ncw_max
 // CHECK-NOT: tensor_ext.convert_layout
 // CHECK: linalg.pooling_ncw_max
@@ -59,11 +57,13 @@ module attributes {backend.cheddar} {
 
 // -----
 
-// Any other input layout is also converted to the compact layout.
+// Any other input layout is converted to row major first.
 
+// CHECK-DAG: [[rowMajor:#.*]] = #tensor_ext.layout<"{ [i0, i1, i2] -> [ct, slot] : i0 = 0 and ct = 0 and (-8i1 - i2 + slot) mod 32 = 0 and 0 <= i1 <= 3 and 0 <= i2 <= 7 and 0 <= slot <= 63 }">
 // CHECK: func.func @after_transpose
 // CHECK: linalg.transpose
 // CHECK: tensor_ext.convert_layout
+// CHECK-SAME: to_layout = [[rowMajor]]
 // CHECK: linalg.pooling_ncw_max
 module attributes {backend.cheddar} {
   func.func @after_transpose(%arg0: !secret.secret<tensor<1x8x4xf32>>) -> !secret.secret<tensor<1x4x4xf32>> {
@@ -84,8 +84,8 @@ module attributes {backend.cheddar} {
 
 // -----
 
-// An input that fills all the slots has no copies, so it is compact and needs
-// no conversion.
+// An input that fills all the slots has no copies, so its row-major and
+// compact layouts are the same, and it needs no conversion.
 
 // CHECK: func.func @full
 // CHECK-NOT: tensor_ext.convert_layout

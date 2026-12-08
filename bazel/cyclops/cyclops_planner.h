@@ -2,7 +2,7 @@
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
 // The functions of Cyclops' planner/include/cyclops_planner.h (at commit
-// a476a522f3e02c2d248d0d5f4ae51e7229bb4a46 of Cyclops maxpool, which has the
+// 2863700747979fbfb86a49901a0451be9fd82d49 of Cyclops maxpool, which has the
 // MaxPool functions), and the constants HEIR uses, for loading the planner at
 // run time.
 // The constants keep Cyclops' values; the structs keep its layout.

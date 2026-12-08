@@ -52,9 +52,9 @@ def Kernel_MaxPoolOp : Kernel_Op<"max_pool", [
     the other slots.
 
     The slots that no window reads, including the slots at and after
-    `input_length`, must be zero. Cyclops adds `-value_bound` to them, and
-    requires zero there when its plan has no gather stage. Thus a periodic
-    copy of the sequence after `input_length` is not permitted.
+    `input_length`, can hold any values, for example a periodic copy of the
+    sequence. Cyclops clears them in its gather, which adds one stage when
+    the plan has no other gather stage.
 
     `num_slots` is the slot count of the ciphertext. It can be less than half
     the ring degree, so the op keeps it after `--secret-to-ckks` converts the
@@ -65,9 +65,10 @@ def Kernel_MaxPoolOp : Kernel_Op<"max_pool", [
     `ceil_mode`, a last window that starts inside the input but extends past
     it is kept; without it, the op drops that window.
 
-    The slot values must lie in `[-value_bound, value_bound]`. Cyclops scales
-    them into the domain of its comparison polynomial, and pads the windows
-    that it gathers with `-value_bound`, which does not change a maximum.
+    The values that the windows read must lie in
+    `[-value_bound, value_bound]`. Cyclops scales them into the domain of its
+    comparison polynomial, and pads the windows that it gathers with
+    `-value_bound`, which does not change a maximum.
 
     The op lowers to one call of Cyclops' `MaxPool<word>::EvaluateMax`, with
     compact output, a padding value of `-value_bound` and the output level
