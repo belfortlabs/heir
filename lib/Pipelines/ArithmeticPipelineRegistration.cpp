@@ -78,6 +78,7 @@
 #include "lib/Transforms/LinearKernel/StridedLayoutPropagation.h"
 #include "lib/Transforms/OperationBalancer/OperationBalancer.h"
 #include "lib/Transforms/OptimizeRelinearization/OptimizeRelinearization.h"
+#include "lib/Transforms/OutlineFunctionChunks/OutlineFunctionChunks.h"
 #include "lib/Transforms/PopulateScale/PopulateScale.h"
 #include "lib/Transforms/PropagateAnnotation/PropagateAnnotation.h"
 #include "lib/Transforms/ReductionCanonicalizations/ReductionCanonicalizations.h"
@@ -822,6 +823,19 @@ void cheddarToEmitCPipelineBuilder(OpPassManager& pm) {
   pm.addPass(bufferization::createBufferDeallocationSimplificationPass());
   pm.addPass(cheddar::createDeallocateAtLastUsePass());
   pm.addPass(bufferization::createLowerDeallocationsPass());
+
+  // Every buffer of a function is a local variable of the generated C++
+  // function. An unrolled network has tens of thousands of ciphertexts in its
+  // evaluation function, whose frame then exceeds the default stack size.
+  // Split after bufferization and deallocation: the chunks then pass buffers
+  // by reference, and need no copies.
+  OutlineFunctionChunksOptions outlineOptions;
+  outlineOptions.maxOps = 1000;
+  // A local variable does not outlive its function.
+  outlineOptions.hoistAllocations = true;
+  // A single payload handle taken out of its buffer cannot be returned.
+  outlineOptions.onlyBuiltinResults = true;
+  pm.addPass(createOutlineFunctionChunks(outlineOptions));
 
   // MathToEmitC lowers the math ops that have a <cmath> function. Expand
   // the ones without one into ops that do: rsqrt into divf and sqrt, clampf

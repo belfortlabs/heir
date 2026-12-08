@@ -22,3 +22,13 @@ func.func @boot(%ctx: !boot_context, %ct: tensor<!ciphertext>, %evk: !evk_map)
       -> tensor<!ciphertext>
   return %0 : tensor<!ciphertext>
 }
+
+// Releasing a payload buffer writes it, so an argument that is only released
+// is not const.
+// CHECK: func.func @release(
+// CHECK-NOT: const Ciphertext
+// CHECK-SAME: !emitc.opaque<"Ciphertext<word>&">
+func.func @release(%ct: memref<!ciphertext>) {
+  memref.dealloc %ct : memref<!ciphertext>
+  return
+}

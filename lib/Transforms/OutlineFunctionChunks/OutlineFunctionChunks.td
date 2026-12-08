@@ -13,6 +13,12 @@ def OutlineFunctionChunks : Pass<"outline-function-chunks", "ModuleOp"> {
   are the values it defines that are used after it. The original function
   keeps one call per chunk.
 
+  Pure operations without operands, such as constants, and views of buffers
+  are repeated in each chunk that uses them instead of being passed between
+  chunks, so a chunk can be longer than `max-ops`. Arguments of the function
+  keep their attributes in the chunks that receive them. Chunk functions are
+  marked `no_inline`.
+
   Target compilers can reject or take very long on a single function with
   hundreds of thousands of statements, which a fully unrolled FHE program
   easily reaches. The Go compiler, for example, fails with an internal error
@@ -24,6 +30,16 @@ def OutlineFunctionChunks : Pass<"outline-function-chunks", "ModuleOp"> {
   let options = [
     Option<"maxOps", "max-ops", "unsigned", /*default=*/"2000",
            "Largest number of top-level operations in one function.">,
+    Option<"onlyBuiltinResults", "only-builtin-results", "bool",
+           /*default=*/"false",
+           "Only end a chunk where every value it returns has a builtin "
+           "type. For targets that cannot return a value of a dialect type "
+           "from a function.">,
+    Option<"hoistAllocations", "hoist-allocations", "bool",
+           /*default=*/"false",
+           "Keep an allocation of static size whose buffer is used by more "
+           "than one chunk in the original function. For targets where a "
+           "buffer does not outlive the function that allocates it.">,
   ];
 }
 
