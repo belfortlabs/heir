@@ -44,42 +44,60 @@ else()
   set(runtime cyclops_client)
 endif()
 
-set(model "${CMAKE_CURRENT_SOURCE_DIR}/max_pool.mlir")
-# The generated file must not share the model's name: CMake resolves a
-# relative DEPENDS against the source directory first.
-add_custom_command(
-  OUTPUT max_pool_emitc.mlir
-  # heir-opt loads Cyclops' planner library from the library path.
-  COMMAND "${CMAKE_COMMAND}" -E env
-    "LD_LIBRARY_PATH=${CYCLOPS_PLANNER_DIR}"
-    "DYLD_LIBRARY_PATH=${CYCLOPS_PLANNER_DIR}"
-    "${HEIR_BIN_DIR}/heir-opt" "${model}"
-    "--annotate-module=backend=cheddar scheme=ckks"
-    "--torch-linalg-to-ckks=min-slot-count=4096"
-    "--scheme-to-cheddar=entry-function=max_pool runtime=cyclops"
-    --cheddar-to-emitc --cheddar-emitc-entry-interface=runtime=cyclops
-    -o max_pool_emitc.mlir
-  DEPENDS "${model}" "${HEIR_BIN_DIR}/heir-opt")
-foreach(pair "header;h" "source;cpp")
-  list(GET pair 0 kind)
-  list(GET pair 1 suffix)
+# Builds `name`.mlir into the executable `name`_side. The client compares the
+# result with a cleartext max pool of the model's shape: `channels` channels of
+# `length` values in [`lower`, `upper`], and windows of `window` with the same
+# stride, in ceil mode.
+function(add_max_pool_model name channels length window lower upper)
+  set(model "${CMAKE_CURRENT_SOURCE_DIR}/${name}.mlir")
+  # Each model has its own directory, so that the generated files keep the
+  # names that the main files include.
+  set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+  file(MAKE_DIRECTORY "${out}")
   add_custom_command(
-    OUTPUT "max_pool_${side}.${suffix}"
-    COMMAND "${HEIR_BIN_DIR}/heir-translate" max_pool_emitc.mlir --mlir-to-cpp
-      "--file-id=${side}_${kind}" -o "max_pool_${side}.${suffix}"
-    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/max_pool_emitc.mlir"
-      "${HEIR_BIN_DIR}/heir-translate")
-endforeach()
+    OUTPUT "${out}/max_pool_emitc.mlir"
+    # heir-opt loads Cyclops' planner library from the library path.
+    COMMAND "${CMAKE_COMMAND}" -E env
+      "LD_LIBRARY_PATH=${CYCLOPS_PLANNER_DIR}"
+      "DYLD_LIBRARY_PATH=${CYCLOPS_PLANNER_DIR}"
+      "${HEIR_BIN_DIR}/heir-opt" "${model}"
+      "--annotate-module=backend=cheddar scheme=ckks"
+      "--torch-linalg-to-ckks=min-slot-count=4096"
+      "--scheme-to-cheddar=entry-function=max_pool runtime=cyclops"
+      --cheddar-to-emitc --cheddar-emitc-entry-interface=runtime=cyclops
+      -o "${out}/max_pool_emitc.mlir"
+    DEPENDS "${model}" "${HEIR_BIN_DIR}/heir-opt")
+  foreach(pair "header;h" "source;cpp")
+    list(GET pair 0 kind)
+    list(GET pair 1 suffix)
+    add_custom_command(
+      OUTPUT "${out}/max_pool_${side}.${suffix}"
+      COMMAND "${HEIR_BIN_DIR}/heir-translate" "${out}/max_pool_emitc.mlir"
+        --mlir-to-cpp "--file-id=${side}_${kind}"
+        -o "${out}/max_pool_${side}.${suffix}"
+      DEPENDS "${out}/max_pool_emitc.mlir" "${HEIR_BIN_DIR}/heir-translate")
+  endforeach()
 
-add_executable(max_pool_${side} ${side}_main.cpp
-  "${CMAKE_CURRENT_BINARY_DIR}/max_pool_${side}.h"
-  "${CMAKE_CURRENT_BINARY_DIR}/max_pool_${side}.cpp")
-# The generated unit only calls the library; optimizing it buys nothing.
-set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/max_pool_${side}.cpp"
-  PROPERTIES COMPILE_OPTIONS "-O0")
-target_include_directories(max_pool_${side} PRIVATE
-  "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}" "${HEIR_ROOT}/include")
-target_link_libraries(max_pool_${side} PRIVATE ${runtime})
-if(MAX_POOL_SERVER)
-  target_compile_definitions(max_pool_${side} PRIVATE DEFAULT_STREAM=cudaStreamPerThread)
-endif()
+  set(target "${name}_${side}")
+  add_executable(${target} ${side}_main.cpp
+    "${out}/max_pool_${side}.h" "${out}/max_pool_${side}.cpp")
+  # The generated unit only calls the library; optimizing it buys nothing.
+  set_source_files_properties("${out}/max_pool_${side}.cpp"
+    PROPERTIES COMPILE_OPTIONS "-O0")
+  target_include_directories(${target} PRIVATE
+    "${out}" "${CMAKE_CURRENT_SOURCE_DIR}" "${HEIR_ROOT}/include")
+  target_link_libraries(${target} PRIVATE ${runtime})
+  target_compile_definitions(${target} PRIVATE
+    MAX_POOL_CHANNELS=${channels} MAX_POOL_LENGTH=${length}
+    MAX_POOL_WINDOW=${window} MAX_POOL_LOWER=${lower}
+    MAX_POOL_UPPER=${upper})
+  if(MAX_POOL_SERVER)
+    target_compile_definitions(${target} PRIVATE
+      DEFAULT_STREAM=cudaStreamPerThread)
+  endif()
+endfunction()
+
+# A ceil-mode MaxPool1d(8) whose last window is partial (see README.md).
+add_max_pool_model(max_pool 4 61 8 -3.0 5.0)
+# A MaxPool1d(2) whose windows tile the channels, with value_bound = 0.5.
+add_max_pool_model(aligned_max_pool 4 8 2 -0.5 0.5)

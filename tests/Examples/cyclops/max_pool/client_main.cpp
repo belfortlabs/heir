@@ -18,33 +18,43 @@ using namespace heir::examples::max_pool;
 
 namespace {
 
-// The shape of max_pool.mlir: MaxPool1d(8, ceil_mode=True) over 4 channels of
-// 61 values in [-3, 5], so the last window of each channel has 5 values.
-constexpr int kChannels = 4;
-constexpr int kLength = 61;
-constexpr int kWindow = 8;
+// The model's shape, from CMakeLists.txt: MaxPool1d(kWindow, ceil_mode=True)
+// over kChannels channels of kLength values in [kLower, kUpper]. For
+// max_pool.mlir, the last window of each channel has 5 of 8 values.
+constexpr int kChannels = MAX_POOL_CHANNELS;
+constexpr int kLength = MAX_POOL_LENGTH;
+constexpr int kWindow = MAX_POOL_WINDOW;
 constexpr int kWindows = (kLength + kWindow - 1) / kWindow;
+constexpr double kLower = MAX_POOL_LOWER;
+constexpr double kUpper = MAX_POOL_UPPER;
+constexpr double kRange = kUpper - kLower;
+
+// HEIR passes this value_bound to Cyclops' MaxPool.
+constexpr double kValueBound = std::max(kLower < 0 ? -kLower : kLower, kUpper);
 
 // Cyclops' MaxPool test accepts an error of 0.01 in its comparison domain
-// [-0.5, 0.5]. HEIR sets value_bound = max(|-3|, |5|) = 5, so that error is
-// 0.01 * 2 * 5 in the units of the model.
-constexpr double kTolerance = 0.1;
+// [-0.5, 0.5], which is 0.01 * 2 * value_bound in the units of the model.
+constexpr double kTolerance = 0.01 * 2 * kValueBound;
 
-// Each window has one winner, at least 0.25 above the other values: the
-// separation that Cyclops' test uses (5% of value_bound). The last window of
-// each channel holds only negative values, so a padding value above the real
-// values gives a wrong maximum.
+// Each window has one winner, at least 0.0375 * kRange above the other values.
+// Cyclops' test uses a separation of 5% of value_bound.
+static_assert(0.0375 * kRange >= 0.05 * kValueBound,
+              "the winners are too close to the other values");
+
+// The last window of each channel holds only values near kLower, so a padding
+// value above the real values gives a wrong maximum.
 api::Input0 makeInput() {
   std::mt19937 gen(20261002);
   api::Input0 input{};
   for (int c = 0; c < kChannels; ++c) {
     for (int w = 0; w < kWindows; ++w) {
       int begin = w * kWindow, end = std::min(begin + kWindow, kLength);
-      bool negative = w == kWindows - 1;
-      std::uniform_real_distribution<float> background(-3.0f,
-                                                       negative ? -2.5f : 4.0f);
-      std::uniform_real_distribution<float> top(negative ? -2.2f : 4.5f,
-                                                negative ? -2.0f : 4.99f);
+      bool low = w == kWindows - 1;
+      std::uniform_real_distribution<float> background(
+          kLower, kLower + kRange * (low ? 0.0625 : 0.875));
+      std::uniform_real_distribution<float> top(
+          kLower + kRange * (low ? 0.1 : 0.9375),
+          low ? kLower + kRange * 0.125 : kUpper - kRange * 0.00125);
       int winner = std::uniform_int_distribution<int>(begin, end - 1)(gen);
       for (int i = begin; i < end; ++i)
         input[0][c][i] = i == winner ? top(gen) : background(gen);
@@ -54,6 +64,7 @@ api::Input0 makeInput() {
 }
 
 // A ceil-mode max pool: the last window reads only the values that exist.
+// When the windows tile the channels, it is the same as a floor-mode pool.
 api::Output0 maxPool(const api::Input0& input) {
   api::Output0 output{};
   for (int c = 0; c < kChannels; ++c) {

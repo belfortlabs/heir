@@ -1,9 +1,10 @@
 # Cyclops max pool end-to-end test
 
-This test compiles `max_pool.mlir` with HEIR and runs it on Cyclops. The model
-is a ceil-mode `MaxPool1d(8)` over 4 channels of 61 values in `[-3, 5]`, in the
-form that torch-mlir produces: a `-inf` pad, then `linalg.pooling_ncw_max`. It
-checks these steps together:
+This test compiles two models with HEIR and runs them on Cyclops.
+
+`max_pool.mlir` is a ceil-mode `MaxPool1d(8)` over 4 channels of 61 values in
+`[-3, 5]`, in the form that torch-mlir produces: a `-inf` pad, then
+`linalg.pooling_ncw_max`. It checks these steps together:
 
 - `--linalg-canonicalizations` replaces the `-inf` pad with the domain's lower
   bound.
@@ -13,10 +14,19 @@ checks these steps together:
   pool at run time.
 - The key plan of the pool, from Cyclops' CPU planner.
 
-The client decrypts the result and compares it with a cleartext max pool. The
-test accepts an error of 0.1, which is Cyclops' own MaxPool tolerance (0.01 in
-its comparison domain) times `2 * value_bound`. The last window of each channel
-holds only negative values, so a wrong padding value gives a wrong maximum.
+`aligned_max_pool.mlir` is a `MaxPool1d(2)` over 4 channels of 8 values in
+`[-0.5, 0.5]`. Its windows tile the channels, and its row-major input repeats
+the data after slot 32, where no window reads. With `value_bound = 0.5`,
+Cyclops' plan needs no scaling and no gather moves. Thus its only gather stage
+is the one that clears those slots. In `max_pool.mlir`, the gather that spreads
+the candidates over copies also clears them.
+
+For each model, the client decrypts the result and compares it with a cleartext
+max pool. The test accepts an error of `0.01 * 2 * value_bound`: Cyclops' own
+MaxPool tolerance (0.01 in its comparison domain), in the units of the model.
+That is 0.1 for `max_pool.mlir` and 0.01 for `aligned_max_pool.mlir`. The last
+window of each channel holds only values near the lower bound, so a wrong
+padding value gives a wrong maximum.
 
 ## Requirements
 
@@ -43,11 +53,13 @@ tests/Examples/cyclops/max_pool/run_max_pool_e2e.sh \
 ```
 
 The script configures and builds the client and the server separately, because
-the CPU and GPU runtimes define the same Cyclops symbols. It then starts the
-client and the server, which exchange the keys, the encrypted input and the
-encrypted result as files in `BUILD_DIR/exchange`. The evaluation keys take
-about 4.3 GB on disk, so select a `BUILD_DIR` with space. The exit status is the
-result of the client's comparison. `MAX_POOL_E2E_TIMEOUT_S` sets how long each
+the CPU and GPU runtimes define the same Cyclops symbols. Each side has one
+executable for each model, for example `aligned_max_pool_server`. For each
+model, the script starts the client and the server, which exchange the keys, the
+encrypted input and the encrypted result as files in `BUILD_DIR/exchange/MODEL`.
+The evaluation keys take up to about 4.3 GB on disk, so select a `BUILD_DIR`
+with space. The script deletes them after each model. The exit status is 1 when
+the comparison of a model fails. `MAX_POOL_E2E_TIMEOUT_S` sets how long each
 side waits for a file (default 3600 seconds).
 
 ## Known issues
