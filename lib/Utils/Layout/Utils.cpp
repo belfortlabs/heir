@@ -465,6 +465,63 @@ presburger::IntegerRelation getPeriodicReplicationRelation(
   return result;
 }
 
+presburger::IntegerRelation getColumnMajorLayoutRelation(
+    RankedTensorType matrixType, int64_t numSlots) {
+  assert(matrixType.getRank() == 2 && "expected 2-D matrix");
+  auto transposedType = RankedTensorType::get(
+      {matrixType.getDimSize(1), matrixType.getDimSize(0)},
+      matrixType.getElementType());
+  return getTransposedRelation(
+      getRowMajorLayoutRelation(transposedType, numSlots), {1, 0});
+}
+
+RankedTensorType getMatmulDiagonalExpandedType(RankedTensorType plaintextType,
+                                               int64_t rowDim,
+                                               int64_t replicas) {
+  assert(plaintextType.getRank() == 2 && "expected 2-D matrix");
+  assert((rowDim == 0 || rowDim == 1) && "expected rowDim 0 or 1");
+  return RankedTensorType::get(
+      {plaintextType.getDimSize(rowDim) * replicas,
+       plaintextType.getDimSize(1 - rowDim) * replicas},
+      plaintextType.getElementType());
+}
+
+presburger::IntegerRelation getMatmulDiagonalRelation(
+    RankedTensorType plaintextType, int64_t rowDim, int64_t replicas,
+    int64_t numSlots) {
+  RankedTensorType expandedType =
+      getMatmulDiagonalExpandedType(plaintextType, rowDim, replicas);
+
+  // (a_0, a_1) -> (row, col), with the replica index l a local variable.
+  IntegerRelation expanded(PresburgerSpace::getRelationSpace(
+      /*numDomain=*/2, /*numRange=*/2, /*numSymbol=*/0, /*numLocals=*/1));
+  int64_t domainOffset = expanded.getVarKindOffset(VarKind::Domain);
+  int64_t row = expanded.getVarKindOffset(VarKind::Range);
+  int64_t col = row + 1;
+  int64_t replica = expanded.getVarKindOffset(VarKind::Local);
+  for (int i = 0; i < 2; ++i) {
+    addBounds(expanded, domainOffset + i, 0, plaintextType.getDimSize(i) - 1);
+  }
+  addBounds(expanded, replica, 0, replicas - 1);
+  addBounds(expanded, row, 0, expandedType.getDimSize(0) - 1);
+  addBounds(expanded, col, 0, expandedType.getDimSize(1) - 1);
+
+  // row = a_r * replicas + l
+  addConstraint(expanded,
+                {{row, 1}, {domainOffset + rowDim, -replicas}, {replica, -1}},
+                /*equality=*/true);
+  // col = a_c * replicas + l
+  addConstraint(
+      expanded,
+      {{col, 1}, {domainOffset + 1 - rowDim, -replicas}, {replica, -1}},
+      /*equality=*/true);
+
+  // The shape is given, so diagonalizing cannot fail.
+  return diagonalize2dMatrix(expanded, plaintextType, numSlots,
+                             expandedType.getShape())
+      .value();
+}
+
 presburger::IntegerRelation getPerRowLayoutRelation(RankedTensorType matrixType,
                                                     int64_t minSlotCount) {
   auto domainSize = matrixType.getRank();

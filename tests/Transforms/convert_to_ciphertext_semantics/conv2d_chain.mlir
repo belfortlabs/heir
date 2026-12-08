@@ -22,16 +22,18 @@ module attributes {backend.lattigo, scheme.ckks} {
   // as one compact rotate_and_reduce carrying its diagonals, instead of the
   // expanded per-diagonal extract_slice / rotate / multiply chain. The trailing
   // rotate-and-add is the squat-packing post-reduction of the second transform.
+  // Each constant filter folds into its nonzero diagonals only: 8 of the 16
+  // diagonals of the first, and 2 of the 8 diagonals of the second.
   // CHECK: func.func @conv2d_chain
+  // CHECK-DAG: %[[filter2:.*]] = arith.constant dense<{{.*}}> : tensor<2x4096xf32>
+  // CHECK-DAG: %[[filter1:.*]] = arith.constant dense<{{.*}}> : tensor<8x4096xf32>
   // CHECK: secret.generic
   // CHECK: ^body(%[[input:.*]]: tensor<1x4096xf32>):
-  // CHECK: %[[filter1:.*]] = func.call @_assign_layout_{{.*}} : (tensor<1x1x2x2xf32>) -> tensor<16x4096xf32>
   // CHECK: %[[conv1:.*]] = tensor_ext.rotate_and_reduce %[[input]], %[[filter1]]
-  // CHECK-SAME: tensor_ext.lintrans
+  // CHECK-SAME: steps = 16 : index, tensor_ext.diagonal_indices = array<i32: 0, 1, 2, 3, 4, 5, 6, 7>, tensor_ext.lintrans
   // CHECK: %[[bias1:.*]] = arith.addf %[[conv1]]
-  // CHECK: %[[filter2:.*]] = func.call @_assign_layout_{{.*}} : (tensor<1x1x2x1xf32>) -> tensor<8x4096xf32>
   // CHECK: %[[conv2:.*]] = tensor_ext.rotate_and_reduce %[[bias1]], %[[filter2]]
-  // CHECK-SAME: tensor_ext.lintrans
+  // CHECK-SAME: steps = 8 : index, tensor_ext.diagonal_indices = array<i32: 0, 3>, tensor_ext.lintrans
   // CHECK: %[[rot:.*]] = tensor_ext.rotate %[[conv2]]
   // CHECK: arith.addf %[[conv2]], %[[rot]]
   // CHECK: secret.yield

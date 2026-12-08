@@ -369,6 +369,57 @@ struct ConvertAnyAddingMaterializedAttr : public ConvertAnyContextAware<> {
   };
 };
 
+// The operand that the kernel of `op` reads as the matrix of a compact linear
+// transform (see emitCompactLinearTransform), or nullopt when `op` does not
+// lower to one. A backend that evaluates linear transforms directly takes the
+// compact path in the Halevi-Shoup kernels of matvec, of the expanded
+// convolutions and of the diagonal matmul. A matvec can instead go to
+// PreserveLinalgMatvecAsLinearTransform, which also reads the sparse rows.
+//
+// This is the single place that decides the compact path: the kernel patterns
+// branch on it, and allUsersTakeCompactPath reads it before those patterns run
+// to fold their matrices sparsely. A kernel that gains or loses a compact path
+// must update this function. The patterns' other checks, such as the
+// power-of-two filter of the convolutions, fail the conversion when they do
+// not hold.
+static std::optional<unsigned> getCompactMatrixOperand(Operation* op) {
+  auto kernel = op->getAttrOfType<secret::KernelAttr>(
+      secret::SecretDialect::kKernelAttrName);
+  if (!kernel || !op->hasAttr(kLayoutAttrName)) return std::nullopt;
+
+  std::optional<unsigned> operand;
+  if (kernel.getName() == KernelName::MatvecDiagonal) {
+    if (isa<linalg::MatvecOp>(op)) operand = 0;
+    if (isa<linalg::Conv1DNcwFcwOp, linalg::Conv2DNchwFchwOp>(op)) operand = 1;
+  } else if (kernel.getName() == KernelName::MatmulDiagonal &&
+             isa<linalg::MatmulOp>(op)) {
+    std::optional<int64_t> secretIndex = kernel.getSecretOperand();
+    if (secretIndex && (*secretIndex == 0 || *secretIndex == 1)) {
+      operand = 1 - *secretIndex;
+    }
+  }
+  if (!operand) return std::nullopt;
+
+  // Only a kernel makes the target config worth reading: it reports an error
+  // for a module without one.
+  auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
+  if (failed(target) || !target->has_kernel_linear_transform) {
+    return std::nullopt;
+  }
+  return operand;
+}
+
+// Whether every use of `packed` is the matrix operand of a compact linear
+// transform (see getCompactMatrixOperand), which reads the nonzero diagonals
+// with getSparsePackedRows. Another operand, such as the accumulator, needs
+// the full packed value.
+static bool allUsersTakeCompactPath(Value packed) {
+  if (packed.use_empty()) return false;
+  return llvm::all_of(packed.getUses(), [](OpOperand& use) {
+    return getCompactMatrixOperand(use.getOwner()) == use.getOperandNumber();
+  });
+}
+
 class ConvertAssignLayout
     : public ContextAwareOpConversionPattern<tensor_ext::AssignLayoutOp> {
  public:
@@ -450,9 +501,12 @@ class ConvertAssignLayout
       createdOps.push_back(createdOp);
     };
 
+    // A packed weight that only compact linear transforms read keeps only its
+    // nonzero rows.
+    bool sparseRows = allUsersTakeCompactPath(op.getResult());
     auto res =
         implementAssignLayout(input, layout, minSlotCount, b, createdOpCallback,
-                              op.getDomainSchedule(), strategy);
+                              op.getDomainSchedule(), strategy, sparseRows);
     if (failed(res)) {
       // Clean up split blocks if implementation failed
       rewriter.mergeBlocks(nextBlock, scratchBlock);
@@ -460,8 +514,10 @@ class ConvertAssignLayout
       return failure();
     }
 
-    // Simple if it's only a few ops and no loops.
-    bool isSimple = createdOps.size() <= 3;
+    // Simple if it's only a few ops and no loops. The sparse rows of a packed
+    // constant stay inline, where their consumers can read them.
+    bool isSimple = createdOps.size() <= 3 ||
+                    isa_and_present<tensor::ScatterOp>(res->getDefiningOp());
     for (auto* createdOp : createdOps) {
       if (isa<scf::ForOp, scf::WhileOp>(createdOp)) {
         isSimple = false;
@@ -792,17 +848,8 @@ class ConvertLinalgReduce : public ConversionBase<linalg::ReduceOp> {
   }
 };
 
-// Attributes on a packed constant with several consumers: the gathered
-// diagonals, their row indices, and the number of consumers not yet converted.
-// Later consumers reuse the gathered diagonals, so the full matrix is freed
-// after the first.
-constexpr StringLiteral kGatheredDiagonalsAttr =
-    "tensor_ext.gathered_diagonals";
-constexpr StringLiteral kGatheredRemainingAttr =
-    "tensor_ext.gathered_remaining";
-constexpr StringLiteral kGatheredRowsAttr = "tensor_ext.gathered_rows";
-
-// Zero rows (diagonals) of the packed matrix. A constant's rows are read from
+// Zero rows (diagonals) of the packed matrix. The sparse rows of a folded
+// constant name their nonzero rows, and a full constant's rows are read from
 // its data, which also catches diagonals that are zero by value; otherwise the
 // rows the layout leaves empty are enumerated.
 static std::map<int, bool> getZeroDiagonals(
@@ -810,15 +857,13 @@ static std::map<int, bool> getZeroDiagonals(
   std::map<int, bool> zeroDiagonals;
   auto type = cast<RankedTensorType>(matrix.getType());
   int64_t numRows = type.getDimSize(0);
+  if (std::optional<SparsePackedRows> sparse = getSparsePackedRows(matrix)) {
+    for (int64_t row = 0; row < numRows; ++row) zeroDiagonals[row] = true;
+    for (int64_t row : sparse->indices) zeroDiagonals.erase(row);
+    return zeroDiagonals;
+  }
   ArrayRef<char> raw;
   if (auto constantOp = matrix.getDefiningOp<arith::ConstantOp>()) {
-    // Gathered for an earlier consumer, which may have freed the data.
-    if (auto rows =
-            constantOp->getAttrOfType<DenseI64ArrayAttr>(kGatheredRowsAttr)) {
-      for (int64_t row = 0; row < numRows; ++row) zeroDiagonals[row] = true;
-      for (int64_t row : rows.asArrayRef()) zeroDiagonals.erase(row);
-      return zeroDiagonals;
-    }
     if (auto resource =
             dyn_cast<DenseResourceElementsAttr>(constantOp.getValue())) {
       raw = resource.getData();
@@ -1309,7 +1354,7 @@ class ConvertLinalgTranspose
 static FailureOr<Value> emitCompactLinearTransform(
     ContextAwareConversionPatternRewriter& rewriter, Location loc,
     TypedValue<RankedTensorType> input, TypedValue<RankedTensorType> matrix,
-    Value originalMatrix, ArrayRef<int64_t> matrixShape, Attribute layoutAttr,
+    ArrayRef<int64_t> matrixShape, Attribute layoutAttr,
     const std::map<int, bool>& zeroDiagonals);
 
 struct ConvertLinalgMatvecLayout : public ConversionBase<linalg::MatvecOp> {
@@ -1354,12 +1399,10 @@ struct ConvertLinalgMatvecLayout : public ConversionBase<linalg::MatvecOp> {
 
     // Backends that evaluate a linear transform directly take the compact
     // form, exactly as the convolution paths do.
-    auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
     Attribute resultLayout = op->getAttr(kLayoutAttrName);
-    if (resultLayout && succeeded(target) &&
-        target->has_kernel_linear_transform) {
+    if (resultLayout && getCompactMatrixOperand(op)) {
       FailureOr<Value> compact = emitCompactLinearTransform(
-          rewriter, op.getLoc(), input, matrix, op.getInputs()[0],
+          rewriter, op.getLoc(), input, matrix,
           cast<RankedTensorType>(op.getInputs()[0].getType()).getShape(),
           resultLayout, zeroDiagonals);
       if (failed(compact)) return failure();
@@ -1507,51 +1550,6 @@ struct PreserveLinalgMatvecAsLinearTransform
           op, "requires post-processing (numDiagonals < numCols)");
     }
 
-    int64_t slots = convertedMatrixType.getShape()[1];
-    auto elementType = matrixType.getElementType();
-
-    Attribute zeroAttr = rewriter.getZeroAttr(elementType);
-    std::vector<Attribute> diagonalValues(numDiagonals * slots, zeroAttr);
-
-    auto matrixRelation = matrixLayout.getIntegerRelation();
-    PointPairCollector collector(2, 2);
-    enumeratePoints(matrixRelation, collector);
-    for (const auto& pointPair : collector.points) {
-      int64_t row = pointPair.first[0];
-      int64_t col = pointPair.first[1];
-      int64_t d = pointPair.second[0];
-      int64_t s = pointPair.second[1];
-
-      int64_t flatIndex = row * numCols + col;
-      diagonalValues[d * slots + s] = readElement(flatIndex);
-    }
-
-    std::vector<int64_t> nonZeroDiagonalIndices;
-    std::vector<Attribute> nonZeroDiagonalValues;
-    for (int64_t d = 0; d < numDiagonals; ++d) {
-      bool isZero = true;
-      for (int64_t s = 0; s < slots; ++s) {
-        if (diagonalValues[d * slots + s] != zeroAttr) {
-          isZero = false;
-          break;
-        }
-      }
-      if (!isZero) {
-        nonZeroDiagonalIndices.push_back(d);
-        for (int64_t s = 0; s < slots; ++s) {
-          nonZeroDiagonalValues.push_back(diagonalValues[d * slots + s]);
-        }
-      }
-    }
-
-    auto diagonalsType = RankedTensorType::get(
-        {static_cast<int64_t>(nonZeroDiagonalIndices.size()), slots},
-        elementType);
-    auto diagonalsAttr =
-        DenseElementsAttr::get(diagonalsType, nonZeroDiagonalValues);
-    auto diagonalIndicesAttr =
-        rewriter.getDenseI64ArrayAttr(nonZeroDiagonalIndices);
-
     auto resultLayout = findAttributeAssociatedWith(
         op.getResult(0), tensor_ext::TensorExtDialect::kLayoutAttrName);
     if (failed(resultLayout)) {
@@ -1563,14 +1561,55 @@ struct PreserveLinalgMatvecAsLinearTransform
         getTypeConverter()->convertType(outputType, resultLayout.value());
 
     rewriter.setInsertionPointAfter(op);
-    // The diagonals are an operand; materialize the folded values as a
-    // constant.
-    auto diagonalsValue = arith::ConstantOp::create(
-        rewriter, op.getLoc(), cast<TypedAttr>(diagonalsAttr));
-    setMaterializedAttr(diagonalsValue);
+    Value diagonalsValue;
+    DenseI64ArrayAttr diagonalIndicesAttr;
+    if (std::optional<SparsePackedRows> sparse =
+            getSparsePackedRows(adaptor.getInputs()[0])) {
+      // The folded matrix already holds only its nonzero diagonals.
+      diagonalsValue = sparse->rows;
+      diagonalIndicesAttr = rewriter.getDenseI64ArrayAttr(sparse->indices);
+    } else {
+      // A diagonal is allocated when a point first reaches it, so the
+      // diagonals that the layout leaves empty cost nothing.
+      int64_t slots = convertedMatrixType.getShape()[1];
+      auto elementType = matrixType.getElementType();
+      Attribute zeroAttr = rewriter.getZeroAttr(elementType);
+      std::map<int64_t, SmallVector<Attribute>> diagonals;
+      forEachPointPair(
+          matrixLayout.getIntegerRelation(),
+          [&](ArrayRef<int64_t> domainPoint, ArrayRef<int64_t> rangePoint) {
+            auto [it, inserted] = diagonals.try_emplace(rangePoint[0]);
+            if (inserted) it->second.assign(slots, zeroAttr);
+            it->second[rangePoint[1]] =
+                readElement(domainPoint[0] * numCols + domainPoint[1]);
+          });
+
+      std::vector<int64_t> nonZeroDiagonalIndices;
+      std::vector<Attribute> nonZeroDiagonalValues;
+      for (auto& [d, values] : diagonals) {
+        if (llvm::all_of(values, [&](Attribute v) { return v == zeroAttr; }))
+          continue;
+        nonZeroDiagonalIndices.push_back(d);
+        llvm::append_range(nonZeroDiagonalValues, values);
+      }
+
+      auto diagonalsType = RankedTensorType::get(
+          {static_cast<int64_t>(nonZeroDiagonalIndices.size()), slots},
+          elementType);
+      auto diagonalsAttr =
+          DenseElementsAttr::get(diagonalsType, nonZeroDiagonalValues);
+      diagonalIndicesAttr =
+          rewriter.getDenseI64ArrayAttr(nonZeroDiagonalIndices);
+      // The diagonals are an operand; materialize the folded values as a
+      // constant.
+      auto diagonalsOp = arith::ConstantOp::create(
+          rewriter, op.getLoc(), cast<TypedAttr>(diagonalsAttr));
+      setMaterializedAttr(diagonalsOp);
+      diagonalsValue = diagonalsOp.getResult();
+    }
     auto linearTransformOp = kernel::LinearTransformOp::create(
         rewriter, op.getLoc(), convertedOutputType, adaptor.getInputs()[1],
-        diagonalsValue.getResult(), diagonalIndicesAttr,
+        diagonalsValue, diagonalIndicesAttr,
         /*source_row_indices=*/nullptr,
         /*bsgs_ratio=*/nullptr);
 
@@ -1582,31 +1621,6 @@ struct PreserveLinalgMatvecAsLinearTransform
     return success();
   }
 };
-
-// Number of users of `originalMatrix` when it is an assign_layout result whose
-// users all take the compact path; otherwise 0. This assumes every user of
-// these op types takes the compact path when the backend evaluates linear
-// transforms directly.
-static unsigned numPackingConsumers(Value originalMatrix) {
-  if (!originalMatrix.getDefiningOp<tensor_ext::AssignLayoutOp>()) return 0;
-  if (!llvm::all_of(originalMatrix.getUsers(), [](Operation* user) {
-        return isa<linalg::MatvecOp, linalg::Conv1DNcwFcwOp,
-                   linalg::Conv2DNchwFchwOp>(user);
-      }))
-    return 0;
-  return llvm::range_size(originalMatrix.getUsers());
-}
-
-// Drops the data of the packed constant that folding an assign_layout created;
-// the blob manager would otherwise keep it until the context is destroyed.
-// Callers cache the gathered rows first for any remaining consumers.
-static void releaseFoldedMatrix(arith::ConstantOp packed) {
-  auto resource = dyn_cast<DenseResourceElementsAttr>(packed.getValue());
-  if (!resource || !resource.getRawHandle().getKey().contains("_packed"))
-    return;
-  if (auto* entry = resource.getRawHandle().getResource())
-    entry->setBlob(AsmResourceBlob());
-}
 
 // Emits the Halevi-Shoup transform as a compact rotate_and_reduce carrying the
 // diagonals, rather than expanding it into a rotate/multiply/accumulate DAG.
@@ -1621,7 +1635,7 @@ static void releaseFoldedMatrix(arith::ConstantOp packed) {
 static FailureOr<Value> emitCompactLinearTransform(
     ContextAwareConversionPatternRewriter& rewriter, Location loc,
     TypedValue<RankedTensorType> input, TypedValue<RankedTensorType> matrix,
-    Value originalMatrix, ArrayRef<int64_t> matrixShape, Attribute layoutAttr,
+    ArrayRef<int64_t> matrixShape, Attribute layoutAttr,
     const std::map<int, bool>& zeroDiagonals) {
   int64_t numDiagonals = matrix.getType().getShape()[0];
 
@@ -1634,61 +1648,23 @@ static FailureOr<Value> emitCompactLinearTransform(
     nonzeroIndices.clear();
   }
 
-  // Gather the nonzero diagonals of a constant matrix here so the full packed
-  // matrix can be freed; implement-rotate-and-reduce would otherwise gather
-  // them later.
+  // The sparse rows of a folded constant are already the nonzero diagonals.
+  // A full constant matrix is gathered here; implement-rotate-and-reduce would
+  // otherwise gather it later.
   Value plaintexts = matrix;
-  auto packedOp = matrix.getDefiningOp<arith::ConstantOp>();
-  if (!nonzeroIndices.empty()) {
+  if (std::optional<SparsePackedRows> sparse = getSparsePackedRows(matrix)) {
+    plaintexts = sparse->rows;
+  } else if (!nonzeroIndices.empty()) {
     SmallVector<int64_t> rows(nonzeroIndices.begin(), nonzeroIndices.end());
     auto compactType = RankedTensorType::get(
         {static_cast<int64_t>(rows.size()), matrix.getType().getDimSize(1)},
         matrix.getType().getElementType());
-    TypedAttr gathered;
-    if (packedOp) {
-      auto cached = packedOp->getAttrOfType<TypedAttr>(kGatheredDiagonalsAttr);
-      if (cached && cached.getType() == compactType) gathered = cached;
-    }
-    if (!gathered)
-      gathered = tensor_ext::gatherRowsIfConstant(matrix, compactType, rows);
-    if (gathered) {
+    if (TypedAttr gathered =
+            tensor_ext::gatherRowsIfConstant(matrix, compactType, rows)) {
       auto gatheredOp = arith::ConstantOp::create(rewriter, loc, gathered);
       setMaterializedAttr(gatheredOp);
       plaintexts = gatheredOp.getResult();
-      // The consumer count is read on the first consumer only; later ones
-      // decrement the stored remainder.
-      std::optional<int64_t> remaining;
-      if (packedOp) {
-        if (auto remainingAttr =
-                packedOp->getAttrOfType<IntegerAttr>(kGatheredRemainingAttr))
-          remaining = remainingAttr.getInt() - 1;
-        else if (unsigned consumers = numPackingConsumers(originalMatrix))
-          remaining = static_cast<int64_t>(consumers) - 1;
-      }
-      if (remaining) {
-        if (*remaining > 0) {
-          packedOp->setAttr(kGatheredDiagonalsAttr, gathered);
-          packedOp->setAttr(kGatheredRowsAttr,
-                            rewriter.getDenseI64ArrayAttr(rows));
-          packedOp->setAttr(kGatheredRemainingAttr,
-                            rewriter.getI64IntegerAttr(*remaining));
-        } else {
-          packedOp->removeAttr(kGatheredDiagonalsAttr);
-          packedOp->removeAttr(kGatheredRowsAttr);
-          packedOp->removeAttr(kGatheredRemainingAttr);
-        }
-        releaseFoldedMatrix(packedOp);
-      }
     }
-  }
-  if (plaintexts == matrix && packedOp) {
-    auto resource = dyn_cast<DenseResourceElementsAttr>(packedOp.getValue());
-    AsmResourceBlob* blob =
-        resource ? resource.getRawHandle().getBlob() : nullptr;
-    if (blob && blob->getData().empty())
-      return emitError(loc)
-             << "the data of packed matrix " << resource.getRawHandle().getKey()
-             << " was freed before this consumer read it";
   }
 
   bool isFloat = isa<FloatType>(input.getType().getElementType());
@@ -2045,12 +2021,10 @@ struct ConvertLinalgConv1DNcwFcw
     }
 
     // Backends that evaluate a linear transform directly take the compact form.
-    auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
-    if (resultLayout && succeeded(target) &&
-        target->has_kernel_linear_transform) {
+    if (resultLayout && getCompactMatrixOperand(op)) {
       FailureOr<Value> compact = emitCompactLinearTransform(
-          rewriter, op.getLoc(), data, matrix, op.getInputs()[1],
-          matrixShapeForLayout, resultLayout, zeroDiagonals);
+          rewriter, op.getLoc(), data, matrix, matrixShapeForLayout,
+          resultLayout, zeroDiagonals);
       if (failed(compact)) return failure();
       addBiasAndReplace(rewriter, op, *compact, adaptor.getOutputs()[0],
                         resultLayout);
@@ -2210,12 +2184,10 @@ struct ConvertLinalgConv2DNchwFchw
     }
 
     // Backends that evaluate a linear transform directly take the compact form.
-    auto target = getTargetConfig(op->getParentOfType<ModuleOp>());
-    if (resultLayout && succeeded(target) &&
-        target->has_kernel_linear_transform) {
+    if (resultLayout && getCompactMatrixOperand(op)) {
       FailureOr<Value> compact = emitCompactLinearTransform(
-          rewriter, op.getLoc(), data, matrix, op.getInputs()[1],
-          matrixShapeForLayout, resultLayout, zeroDiagonals);
+          rewriter, op.getLoc(), data, matrix, matrixShapeForLayout,
+          resultLayout, zeroDiagonals);
       if (failed(compact)) return failure();
       addBiasAndReplace(rewriter, op, *compact, adaptor.getOutputs()[0],
                         resultLayout);
@@ -3430,24 +3402,109 @@ struct DropRotateAndReduceUnitDims
   }
 };
 
-struct ConvertLinalgMatmul
-    : public ContextAwareOpConversionPattern<linalg::MatmulOp> {
+struct ConvertLinalgMatmul : public ConversionBase<linalg::MatmulOp> {
  public:
-  using ContextAwareOpConversionPattern<
-      linalg::MatmulOp>::ContextAwareOpConversionPattern;
+  using ConversionBase<linalg::MatmulOp>::ConversionBase;
 
   ConvertLinalgMatmul(
       const ContextAwareTypeConverter& contextAwareTypeConverter,
-      MLIRContext* context)
-      : ContextAwareOpConversionPattern(contextAwareTypeConverter, context,
-                                        /*benefit=*/10) {}
+      MLIRContext* context, bool unrollKernels = true)
+      : ConversionBase(contextAwareTypeConverter, context,
+                       /*benefit=*/10),
+        unrollKernels(unrollKernels) {}
 
-  LayoutAttr getLayoutAttr(Value value) const {
-    auto layoutLookup = getTypeConverter()->getContextualAttr(value);
-    if (failed(layoutLookup)) {
-      return nullptr;
+  bool supportsDiagonal(linalg::MatmulOp op) const {
+    auto kernelAttr = op->getAttrOfType<secret::KernelAttr>(
+        secret::SecretDialect::kKernelAttrName);
+    return kernelAttr && kernelAttr.getName() == KernelName::MatmulDiagonal;
+  }
+
+  // A ciphertext-plaintext matmul of any shape, as one Halevi-Shoup matvec on
+  // the flattened secret operand. Layout propagation packed the plaintext
+  // operand as the diagonals of its Kronecker expansion (see
+  // getMatmulDiagonalRelation), and the secret operand and the result so that
+  // the matvec computes the matmul.
+  LogicalResult diagonalKernel(
+      linalg::MatmulOp op, OpAdaptor adaptor,
+      ContextAwareConversionPatternRewriter& rewriter) const {
+    LLVM_DEBUG(llvm::dbgs()
+               << "Converting linalg.matmul op with diagonal kernel: " << op
+               << "\n");
+
+    // Layout propagation chose this kernel from the secretness analysis, and
+    // recorded which operand is secret in the kernel attribute.
+    std::optional<int64_t> secretOperand =
+        op->getAttrOfType<secret::KernelAttr>(
+              secret::SecretDialect::kKernelAttrName)
+            .getSecretOperand();
+    if (!secretOperand || *secretOperand < 0 || *secretOperand > 1) {
+      return op.emitError() << "the diagonal matmul kernel needs a "
+                               "secretOperand of 0 or 1";
     }
-    return dyn_cast<LayoutAttr>(layoutLookup.value());
+    int64_t secretIndex = *secretOperand;
+    bool secretLhs = secretIndex == 0;
+    int64_t plaintextIndex = 1 - secretIndex;
+
+    auto vector =
+        cast<TypedValue<RankedTensorType>>(adaptor.getInputs()[secretIndex]);
+    auto matrix =
+        cast<TypedValue<RankedTensorType>>(adaptor.getInputs()[plaintextIndex]);
+
+    auto lhsType = cast<RankedTensorType>(op.getInputs()[0].getType());
+    auto rhsType = cast<RankedTensorType>(op.getInputs()[1].getType());
+    auto plaintextType = secretLhs ? rhsType : lhsType;
+    int64_t rowDim = secretLhs ? 1 : 0;
+    int64_t replicas =
+        secretLhs ? lhsType.getDimSize(0) : rhsType.getDimSize(1);
+    RankedTensorType expandedType =
+        getMatmulDiagonalExpandedType(plaintextType, rowDim, replicas);
+    std::vector<int64_t> expandedShape(expandedType.getShape().begin(),
+                                       expandedType.getShape().end());
+
+    LayoutAttr matrixLayout = getLayoutAttr(matrix);
+    if (!matrixLayout) {
+      return op.emitError() << "missing layout for the cleartext operand";
+    }
+    std::map<int, bool> zeroDiagonals =
+        getZeroDiagonals(matrix, matrixLayout.getIntegerRelation());
+    LLVM_DEBUG(llvm::dbgs()
+               << "Got " << zeroDiagonals.size()
+               << " zero diagonals for matrix: " << matrix << "\n");
+
+    Attribute resultLayout = op->getAttr(kLayoutAttrName);
+    if (auto arrayAttr = dyn_cast_or_null<ArrayAttr>(resultLayout)) {
+      resultLayout = LayoutAttr::composeLayouts(arrayAttr, op.getContext());
+    }
+    if (!resultLayout) {
+      return op.emitError() << "missing layout for the matmul result";
+    }
+
+    // Backends that evaluate a linear transform directly take the compact
+    // form, as the matvec and convolution paths do.
+    if (getCompactMatrixOperand(op)) {
+      FailureOr<Value> compact = emitCompactLinearTransform(
+          rewriter, op.getLoc(), vector, matrix, expandedShape, resultLayout,
+          zeroDiagonals);
+      if (failed(compact)) return failure();
+      addBiasAndReplace(rewriter, op, *compact, adaptor.getOutputs()[0],
+                        resultLayout);
+      return success();
+    }
+
+    auto dagType = kernel::mlirTypeToDagType(
+        vector.getType(), vector.getType().getShape().back());
+    std::shared_ptr<ArithmeticDagNode<SSAValue>> implementedKernel =
+        implementHaleviShoup(SSAValue(vector), SSAValue(matrix), expandedShape,
+                             dagType, zeroDiagonals,
+                             /*unroll=*/unrollKernels);
+
+    rewriter.setInsertionPointAfter(op);
+    Value finalOutput =
+        materializeKernel(rewriter, op.getLoc(), implementedKernel,
+                          vector.getType(), resultLayout);
+    addBiasAndReplace(rewriter, op, finalOutput, adaptor.getOutputs()[0],
+                      resultLayout);
+    return success();
   }
 
   bool supportsBicyclicDiagonal(linalg::MatmulOp op) const {
@@ -3623,8 +3680,14 @@ struct ConvertLinalgMatmul
       bicyclicKernel(op, adaptor, rewriter);
       return success();
     }
+    if (supportsDiagonal(op)) {
+      return diagonalKernel(op, adaptor, rewriter);
+    }
     return failure();
   }
+
+ private:
+  bool unrollKernels;
 };
 
 struct ConvertLinalgBatchMatmul
@@ -3922,17 +3985,16 @@ struct ConvertToCiphertextSemantics
     patterns.add<
         ConvertAnyAddingMaterializedAttr, ConvertBootstrap,
         ConvertConvertLayout, ConvertFunc, ConvertLinalgBroadcast,
-        ConvertLinalgMatmul, ConvertLinalgTranspose, ConvertLinalgBatchMatmul,
-        ConvertLinalgReduce, ConvertLinalgDot, ConvertSecretGeneric,
-        ConvertTensorCollapseShape, ConvertTensorExpandShape,
-        ConvertTensorExtractLayout, ConvertTensorExtractSlice, ConvertTensorPad,
-        ConvertTensorInsertLayout, ConvertTensorInsertSlice,
-        PreserveLinalgMatvecAsLinearTransform, ConvertLinalgPoolingNcwMax>(
-        typeConverter, context);
-    patterns.add<ConvertLinalgMatvecLayout, ConvertLinalgConv1D,
-                 ConvertLinalgConv2D, ConvertLinalgConv2DNchwFchw,
-                 ConvertLinalgConv1DNcwFcw>(typeConverter, context,
-                                            unrollKernels);
+        ConvertLinalgTranspose, ConvertLinalgBatchMatmul, ConvertLinalgReduce,
+        ConvertLinalgDot, ConvertSecretGeneric, ConvertTensorCollapseShape,
+        ConvertTensorExpandShape, ConvertTensorExtractLayout,
+        ConvertTensorExtractSlice, ConvertTensorPad, ConvertTensorInsertLayout,
+        ConvertTensorInsertSlice, PreserveLinalgMatvecAsLinearTransform,
+        ConvertLinalgPoolingNcwMax>(typeConverter, context);
+    patterns.add<ConvertLinalgMatmul, ConvertLinalgMatvecLayout,
+                 ConvertLinalgConv1D, ConvertLinalgConv2D,
+                 ConvertLinalgConv2DNchwFchw, ConvertLinalgConv1DNcwFcw>(
+        typeConverter, context, unrollKernels);
     patterns.add<ConvertAssignLayout>(typeConverter, context, ctSize,
                                       codegenStrategy);
 
@@ -3961,9 +4023,15 @@ struct ConvertToCiphertextSemantics
       signalPassFailure();
     });
 
-    clearAttrs(module, kGatheredDiagonalsAttr);
-    clearAttrs(module, kGatheredRowsAttr);
-    clearAttrs(module, kGatheredRemainingAttr);
+    // The sparse rows of a packed constant are only for the kernels that read
+    // them, which leave the scatter unused for the cleanup above to remove.
+    module->walk([&](tensor::ScatterOp op) {
+      if (!hasMaterializedAttr(op)) return;
+      op->emitError() << "the sparse rows of a packed constant reached a "
+                         "consumer that cannot read them";
+      signalPassFailure();
+    });
+
     clearAttrs(module, kLayoutAttrName);
     clearAttrs(module, kMaterializedAttrName);
   }

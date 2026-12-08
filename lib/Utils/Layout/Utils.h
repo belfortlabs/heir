@@ -126,6 +126,28 @@ presburger::IntegerRelation getPeriodicReplicationRelation(
 presburger::IntegerRelation getPerRowLayoutRelation(RankedTensorType matrixType,
                                                     int64_t minSlotCount);
 
+// Returns the row-major layout of the transpose of a 2-D matrix, as a relation
+// on the matrix's own indices: entry (i, j) of an m x n matrix goes to flat
+// position j * m + i.
+presburger::IntegerRelation getColumnMajorLayoutRelation(
+    RankedTensorType matrixType, int64_t numSlots);
+
+// A ciphertext-plaintext matmul is one matvec on the flattened secret operand:
+//
+//   secret lhs X (m x n), plaintext W (n x p): Y^T = W^T X^T, so
+//     vec(Y^T) = (W^T kron I_m) vec(X^T), with X and Y packed column-major;
+//   plaintext A (m x n), secret rhs X (n x p): Y = A X, so
+//     vec(Y) = (A kron I_p) vec(X), with X and Y packed row-major.
+RankedTensorType getMatmulDiagonalExpandedType(RankedTensorType plaintextType,
+                                               int64_t rowDim,
+                                               int64_t replicas);
+
+// The layout of the plaintext operand of a ciphertext-plaintext matmul: the
+// expanded matrix above, diagonalized for the Halevi-Shoup kernel.
+presburger::IntegerRelation getMatmulDiagonalRelation(
+    RankedTensorType plaintextType, int64_t rowDim, int64_t replicas,
+    int64_t numSlots);
+
 // Returns the diagonal packing relation for the rank-3 plaintext operand
 // of the batch ciphertext-plaintext matmul:
 //   BatchDiag'(B, c)_k =

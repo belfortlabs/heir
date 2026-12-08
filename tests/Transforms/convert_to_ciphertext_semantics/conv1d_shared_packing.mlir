@@ -1,15 +1,15 @@
 // RUN: heir-opt --layout-propagation=min-slot-count=64 --cse --convert-to-ciphertext-semantics=min-slot-count=64 %s | FileCheck %s
 
-// With --cse both convolutions consume one assign_layout. The second reuses the
-// diagonals gathered for the first, whose full packed matrix is freed.
+// With --cse both convolutions consume one assign_layout, and both read the one
+// constant that holds its nonzero diagonals.
 
 // CHECK: func.func @shared_filter
-// CHECK: %[[DIAGS:.*]] = arith.constant dense_resource<conv_filter_packed_gathered> : tensor<4x64xf32>
+// CHECK: %[[DIAGS:.*]] = arith.constant dense_resource<conv_filter_packed> : tensor<4x64xf32>
 // CHECK: tensor_ext.rotate_and_reduce %{{.*}}, %[[DIAGS]]
 // CHECK: tensor_ext.rotate_and_reduce %{{.*}}, %[[DIAGS]]
 // CHECK: dialect_resources
 // CHECK-NEXT: builtin
-// CHECK-NEXT: conv_filter_packed_gathered: "0x
+// CHECK-NEXT: conv_filter_packed: "0x
 // CHECK-NEXT: }
 
 module attributes {

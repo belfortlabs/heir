@@ -1896,63 +1896,76 @@ LogicalResult LayoutPropagation::visitOperation(MatmulOp op) {
     return success();
   }
 
-  // Each ciphertext holds a row of the input matrix, or a whole diagonal of the
-  // filter matrix.
-  if (failed(requireSlots(op, std::max(nDim, pDim)))) {
+  if (inputSecret == filterSecret) {
+    return op->emitOpError()
+           << "a ciphertext-ciphertext matmul needs pairwise coprime "
+              "dimensions, but its operands are "
+           << lhsType << " and " << rhsType;
+  }
+
+  // Ciphertext-plaintext matmul of any shape: one Halevi-Shoup matvec on the
+  // flattened secret operand, against the plaintext operand expanded by a
+  // Kronecker product with an identity (see getMatmulDiagonalRelation). A
+  // secret lhs and the result are packed column-major, a secret rhs and the
+  // result row-major, so that the expanded matrix has few nonzero diagonals.
+  Value secretOperand = inputSecret ? lhs : rhs;
+  RankedTensorType secretType = inputSecret ? lhsType : rhsType;
+  Value plaintext = inputSecret ? rhs : lhs;
+  RankedTensorType plaintextType = inputSecret ? rhsType : lhsType;
+  int64_t rowDim = inputSecret ? 1 : 0;
+  int64_t replicas = inputSecret ? mDim : pDim;
+  RankedTensorType outputType = cast<RankedTensorType>(result.getType());
+  auto secretPacking = [&](RankedTensorType type) {
+    return inputSecret ? getColumnMajorLayoutRelation(type, minSlotCount)
+                       : getRowMajorLayoutRelation(type, minSlotCount);
+  };
+
+  // The secret operand and the result each fit one ciphertext, and each
+  // ciphertext of the plaintext operand holds a whole diagonal.
+  RankedTensorType expandedType =
+      getMatmulDiagonalExpandedType(plaintextType, rowDim, replicas);
+  if (failed(requireSlots(op, std::max(expandedType.getDimSize(0),
+                                       expandedType.getDimSize(1))))) {
     return failure();
   }
 
-  // Assign a per-row layout to the input matrix. Each row of the input matrix
-  // will be packed into a separate ciphertext.
-  auto lhsLayout = getComposedLayoutAttr(lhs);
-  if (!isRelationPerRow(lhsType, minSlotCount,
-                        lhsLayout.getIntegerRelation())) {
-    // Insert a layout conversion op to make the matrix layout per-row
-    auto [toReplace, newInputMatrixLayoutAttr] =
-        convertToLayout(ctx, builder, op, lhs, lhsLayout,
-                        getPerRowLayoutRelation(lhsType, minSlotCount));
-    debugAssignLayout(toReplace, newInputMatrixLayoutAttr);
-    assignedLayouts.insert({toReplace, newInputMatrixLayoutAttr});
+  LayoutAttr secretLayout = getComposedLayoutAttr(secretOperand);
+  IntegerRelation secretRelation = secretPacking(secretType);
+  if (!isRelationEqual(secretLayout.getIntegerRelation(), secretRelation)) {
+    auto [toReplace, newSecretLayoutAttr] = convertToLayout(
+        ctx, builder, op, secretOperand, secretLayout, secretRelation);
+    debugAssignLayout(toReplace, newSecretLayoutAttr);
+    assignedLayouts.insert({toReplace, newSecretLayoutAttr});
   }
 
-  // Assign or change the filter matrix a diagonal layout.
-  auto rhsTransposeType = RankedTensorType::get(
-      {rhsType.getDimSize(1), rhsType.getDimSize(0)}, rhsType.getElementType());
-  auto rhsLayout = getComposedLayoutAttr(rhs);
-  IntegerRelation rhsLayoutRelation = rhsLayout.getIntegerRelation();
-  auto clonedFilterMatrixRelation = rhsLayoutRelation.clone();
-  auto domainOffset =
-      rhsLayoutRelation.getVarKindOffset(presburger::VarKind::Domain);
-  clonedFilterMatrixRelation->swapVar(domainOffset, domainOffset + 1);
-  if (!isRelationSquatDiagonal(rhsTransposeType, minSlotCount,
-                               *clonedFilterMatrixRelation)) {
-    // Insert a layout conversion op to make the matrix layout squat diagonal
-    auto [toReplace, newFilterMatrixLayoutAttr] = convertToLayout(
-        ctx, builder, op, rhs, rhsLayout,
-        getDiagonalLayoutRelation(rhsTransposeType, minSlotCount));
-    debugAssignLayout(toReplace, newFilterMatrixLayoutAttr);
-    assignedLayouts.insert({toReplace, newFilterMatrixLayoutAttr});
+  LayoutAttr plaintextLayout = getComposedLayoutAttr(plaintext);
+  IntegerRelation plaintextRelation =
+      getMatmulDiagonalRelation(plaintextType, rowDim, replicas, minSlotCount);
+  if (!isRelationEqual(plaintextLayout.getIntegerRelation(),
+                       plaintextRelation)) {
+    auto [toReplace, newPlaintextLayoutAttr] =
+        convertToLayout(ctx, builder, op, plaintext, plaintextLayout,
+                        plaintextRelation, /*domainSchedule=*/{0, 1});
+    debugAssignLayout(toReplace, newPlaintextLayoutAttr);
+    assignedLayouts.insert({toReplace, newPlaintextLayoutAttr});
   }
 
-  // The output has the same per-row layout as the input matrix.
-  RankedTensorType outputType = cast<RankedTensorType>(result.getType());
-  IntegerRelation outputLayoutResult =
-      getPerRowLayoutRelation(outputType, minSlotCount);
   LayoutAttr outputLayoutAttr =
-      LayoutAttr::getFromIntegerRelation(ctx, outputLayoutResult);
-  // The input matrix is per-row, so the result is not gapped.
+      LayoutAttr::getFromIntegerRelation(ctx, secretPacking(outputType));
+  // The secret operand is packed densely, so the result is not gapped.
   auto kernelInfoAttr = makeUngappedKernelInfoAttr(ctx, outputType.getShape());
 
   assignedLayouts.insert({result, outputLayoutAttr});
   setResultLayoutAttr(op, kernelInfoAttr);
   debugAssignLayout(result, outputLayoutAttr);
 
-  // Add secret.kernel attribute for MatmulDiagonal
   auto kernelAttr =
-      secret::KernelAttr::get(ctx, KernelName::MatmulDiagonal, /*force=*/false);
+      secret::KernelAttr::get(ctx, KernelName::MatmulDiagonal, /*force=*/false,
+                              /*secretOperand=*/inputSecret ? 0 : 1);
   op->setAttr(secret::SecretDialect::kKernelAttrName, kernelAttr);
 
-  return success();
+  // The kernel adds the accumulator (init) to its output.
+  return alignInitWithResultLayout(op, op.getOutputs()[0], outputLayoutAttr);
 }
 
 LogicalResult LayoutPropagation::visitOperation(ReduceOp op) {

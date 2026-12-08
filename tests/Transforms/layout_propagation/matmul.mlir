@@ -7,7 +7,7 @@ module {
     %0 = secret.generic(%arg0: !secret.secret<tensor<3x2xf32>>) {
     ^body(%input0: tensor<3x2xf32>):
       // CHECK: linalg.matmul
-      // CHECK-SAME: #secret.kernel<name = "MatmulDiagonal"
+      // CHECK-SAME: #secret.kernel<name = "MatmulDiagonal", force = false, secretOperand = 0>
       %1 = linalg.matmul ins(%input0, %arg1 : tensor<3x2xf32>, tensor<2x3xf32>) outs(%cst : tensor<3x3xf32>) -> tensor<3x3xf32>
       secret.yield %1 : tensor<3x3xf32>
     } -> !secret.secret<tensor<3x3xf32>>
