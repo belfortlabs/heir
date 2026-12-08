@@ -1409,6 +1409,8 @@ struct ConvertReshapePointer : public OpConversionPattern<ReshapeOp> {
 // last use instead of at scope exit (peak memory would otherwise be the sum
 // of all intermediates). `v = {}` does not compile: the constructors are
 // explicit.
+// The reset writes the buffer, which matters when the buffer is a function
+// argument: a chunk of a split function releases buffers of its caller.
 struct EraseDealloc : public OpConversionPattern<mlir::memref::DeallocOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult matchAndRewrite(
@@ -1418,20 +1420,23 @@ struct EraseDealloc : public OpConversionPattern<mlir::memref::DeallocOp> {
     if (isPayloadArray(memTy)) {
       auto array = cast<emitc::ArrayType>(memTy);
       if (array.getRank() == 1)
-        elementLoop(
-            rewriter, op.getLoc(), array.getShape()[0],
-            "{}[_i] = " +
-                cast<OpaqueType>(array.getElementType()).getValue().str() +
-                "();",
-            ValueRange{adaptor.getMemref()});
+        markDestination(
+            elementLoop(
+                rewriter, op.getLoc(), array.getShape()[0],
+                "{}[_i] = " +
+                    cast<OpaqueType>(array.getElementType()).getValue().str() +
+                    "();",
+                ValueRange{adaptor.getMemref()}),
+            0);
       rewriter.eraseOp(op);
       return success();
     }
     if (auto l = dyn_cast<emitc::LValueType>(memTy)) {
       if (auto opaque = dyn_cast<emitc::OpaqueType>(l.getValueType())) {
         std::string reset = "{} = " + opaque.getValue().str() + "();";
-        VerbatimOp::create(rewriter, op.getLoc(), reset,
-                           ValueRange{adaptor.getMemref()});
+        markDestination(VerbatimOp::create(rewriter, op.getLoc(), reset,
+                                           ValueRange{adaptor.getMemref()}),
+                        0);
       }
       // Other lvalues are scope-bound values with nothing to free.
       rewriter.eraseOp(op);
