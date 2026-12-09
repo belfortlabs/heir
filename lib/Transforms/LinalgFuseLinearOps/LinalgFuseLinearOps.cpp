@@ -7,6 +7,9 @@
 #include <utility>
 
 #include "lib/Analysis/SecretnessAnalysis/SecretnessAnalysis.h"
+#include "llvm/include/llvm/ADT/APFloat.h"                 // from @llvm-project
+#include "llvm/include/llvm/ADT/STLExtras.h"               // from @llvm-project
+#include "llvm/include/llvm/ADT/SmallVector.h"             // from @llvm-project
 #include "llvm/include/llvm/ADT/TypeSwitch.h"              // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlow/Utils.h"     // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlowFramework.h"  // from @llvm-project
@@ -142,11 +145,82 @@ static void moveSliceBefore(Operation* op, Operation* target) {
   op->moveBefore(target);
 }
 
+// If `scaleVal`, which has the shape of a linear op's result, is a vector
+// laid out along dimension `channelDim` of that shape and repeated along all
+// other dimensions, returns the vector.
+Value findChannelVector(Value scaleVal, int64_t channelDim) {
+  auto type = cast<ShapedType>(scaleVal.getType());
+  if (auto broadcast = scaleVal.getDefiningOp<linalg::BroadcastOp>()) {
+    Value input = broadcast.getInput();
+    if (cast<ShapedType>(input.getType()).getRank() != 1) return Value();
+    // The one dimension the broadcast does not add is the input's.
+    if (llvm::is_contained(broadcast.getDimensions(), channelDim))
+      return Value();
+    return input;
+  }
+  if (auto expand = scaleVal.getDefiningOp<tensor::ExpandShapeOp>()) {
+    Value source = expand.getSrc();
+    auto sourceType = cast<ShapedType>(source.getType());
+    if (sourceType.getRank() != 1 || !type.hasStaticShape()) return Value();
+    // Every other dimension has size one when this one holds all elements.
+    if (type.getDimSize(channelDim) != type.getNumElements()) return Value();
+    return source;
+  }
+  return Value();
+}
+
+// If the constant `attr` varies along dimension `channelDim` only, returns
+// its values along that dimension as a constant vector.
+DenseElementsAttr findChannelVector(Attribute attr, int64_t channelDim) {
+  auto dense = dyn_cast<DenseElementsAttr>(attr);
+  if (auto resource = dyn_cast<DenseResourceElementsAttr>(attr)) {
+    dense = DenseElementsAttr::getFromRawBuffer(resource.getType(),
+                                                resource.getData());
+  }
+  if (!dense || !isa<FloatType>(dense.getElementType())) return {};
+  ShapedType type = dense.getType();
+  if (!type.hasStaticShape() || channelDim >= type.getRank()) return {};
+
+  int64_t numChannels = type.getDimSize(channelDim);
+  int64_t innerSize = 1;
+  for (int64_t dim = channelDim + 1; dim < type.getRank(); ++dim) {
+    innerSize *= type.getDimSize(dim);
+  }
+  SmallVector<APFloat> channelValues;
+  channelValues.reserve(numChannels);
+  int64_t index = 0;
+  for (const APFloat& value : dense.getValues<APFloat>()) {
+    int64_t channel = (index++ / innerSize) % numChannels;
+    if (channel == static_cast<int64_t>(channelValues.size())) {
+      channelValues.push_back(value);
+    } else if (!value.bitwiseIsEqual(channelValues[channel])) {
+      return {};
+    }
+  }
+  return DenseElementsAttr::get(
+      RankedTensorType::get({numChannels}, dense.getElementType()),
+      ArrayRef<APFloat>(channelValues));
+}
+
 // Given a value, walk the use-def chain backwards to try to find a scalar SSA
 // value, passing through ops that only splat/reshape a scalar as a dense
-// tensor. Alternatively, if the end of the chain is a tensor type, check
-// to see if it can be broadcast to a given weightsType.
-FailureOr<OpFoldResult> findOriginalScalar(Value scaleVal, Type weightsType) {
+// tensor. Alternatively, find the vector that the value repeats along
+// dimension `channelDim`; the caller checks that it can be broadcast to the
+// weights.
+FailureOr<OpFoldResult> findOriginalScalar(Value scaleVal, int64_t channelDim) {
+  if (Value channelVector = findChannelVector(scaleVal, channelDim)) {
+    return OpFoldResult(channelVector);
+  }
+  if (auto constantOp = scaleVal.getDefiningOp<arith::ConstantOp>()) {
+    Attribute valueAttr = constantOp.getValue();
+    auto denseAttr = dyn_cast<DenseElementsAttr>(valueAttr);
+    if (!denseAttr || !denseAttr.isSplat()) {
+      if (auto channelVector = findChannelVector(valueAttr, channelDim)) {
+        return OpFoldResult(channelVector);
+      }
+    }
+  }
+
   Value val = scaleVal;
   Operation* definingOp = nullptr;
   while (val.getDefiningOp() && isa<ShapedType>(val.getType())) {
@@ -182,10 +256,10 @@ FailureOr<OpFoldResult> findOriginalScalar(Value scaleVal, Type weightsType) {
     }
   }
 
-  // Case 3: we stopped at an SSA value that is a 1D tensor. This is checked
-  // for broadcast compatibility by the caller.
-  if (auto shapedTy = dyn_cast<ShapedType>(val.getType())) {
-    if (shapedTy.getRank() == 1) return OpFoldResult(val);
+  // Case 3: the scale is itself a 1D tensor, as is the result it scales.
+  // This is checked for broadcast compatibility by the caller.
+  if (val == scaleVal && cast<ShapedType>(val.getType()).getRank() == 1) {
+    return OpFoldResult(val);
   }
 
   return failure();
@@ -211,36 +285,56 @@ LogicalResult fuseScaleOrDivIntoLinearOp(PatternRewriter& rewriter, OpTy op,
 
   Value weights;
   int64_t weightOperandIdx = -1;
+  // The dimension of the weights that indexes the result's channels, and the
+  // dimension of the result that does.
   int64_t matchDim = -1;
+  int64_t resultChannelDim = -1;
 
   // Opt-in only specific ops where the `addend` can be fused into the
   // corresponding cleartext weights matrix.
   llvm::TypeSwitch<Operation*>(linearOp)
-      .template Case<linalg::MatmulOp, linalg::VecmatOp>([&](auto op) {
+      .template Case<linalg::MatmulOp>([&](auto op) {
         weights = op.getOperand(1);
         weightOperandIdx = 1;
         matchDim = 1;
+        resultChannelDim = 1;
+      })
+      .template Case<linalg::VecmatOp>([&](auto op) {
+        weights = op.getOperand(1);
+        weightOperandIdx = 1;
+        matchDim = 1;
+        resultChannelDim = 0;
       })
       .template Case<linalg::MatvecOp>([&](auto op) {
         weights = op.getOperand(0);
         weightOperandIdx = 0;
         matchDim = 0;
+        resultChannelDim = 0;
       })
-      .template Case<linalg::Conv2DNchwFchwOp, linalg::Conv2DNhwcFhwcOp,
-                     linalg::Conv1DNcwFcwOp>([&](auto op) {
+      .template Case<linalg::Conv2DNchwFchwOp, linalg::Conv1DNcwFcwOp>(
+          [&](auto op) {
+            weights = op.getOperand(1);
+            weightOperandIdx = 1;
+            matchDim = 0;
+            resultChannelDim = 1;
+          })
+      .template Case<linalg::Conv2DNhwcFhwcOp>([&](auto op) {
         weights = op.getOperand(1);
         weightOperandIdx = 1;
         matchDim = 0;
+        resultChannelDim = 3;
       })
       .template Case<linalg::Conv2DNhwcHwcfOp>([&](auto op) {
         weights = op.getOperand(1);
         weightOperandIdx = 1;
         matchDim = 3;
+        resultChannelDim = 3;
       })
       .template Case<linalg::Conv1DNwcWcfOp>([&](auto op) {
         weights = op.getOperand(1);
         weightOperandIdx = 1;
         matchDim = 2;
+        resultChannelDim = 2;
       })
       .Default([](auto) {});
 
@@ -255,7 +349,7 @@ LogicalResult fuseScaleOrDivIntoLinearOp(PatternRewriter& rewriter, OpTy op,
   // division. So the `scaleVal` may need to be traced back through broadcasts
   // until a dense constant or scalar SSA value is identified.
   FailureOr<OpFoldResult> maybeScaleOfr =
-      findOriginalScalar(scaleVal, weightsType);
+      findOriginalScalar(scaleVal, resultChannelDim);
   if (failed(maybeScaleOfr)) return failure();
   OpFoldResult scaleOfr = *maybeScaleOfr;
 
@@ -269,14 +363,24 @@ LogicalResult fuseScaleOrDivIntoLinearOp(PatternRewriter& rewriter, OpTy op,
   // the weights we want to fuse it to.
 
   Value newScaleVal;
+  Value origVal;
   if (auto attr = dyn_cast<Attribute>(scaleOfr)) {
-    auto newDenseAttr = DenseElementsAttr::get(
-        weightsType, cast<DenseElementsAttr>(attr).getSplatValue<Attribute>());
-    auto newConstantOp =
-        arith::ConstantOp::create(rewriter, linearOp->getLoc(), newDenseAttr);
-    newScaleVal = newConstantOp.getResult();
+    auto denseAttr = cast<DenseElementsAttr>(attr);
+    if (denseAttr.isSplat()) {
+      auto newDenseAttr = DenseElementsAttr::get(
+          weightsType, denseAttr.getSplatValue<Attribute>());
+      auto newConstantOp =
+          arith::ConstantOp::create(rewriter, linearOp->getLoc(), newDenseAttr);
+      newScaleVal = newConstantOp.getResult();
+    } else {
+      origVal =
+          arith::ConstantOp::create(rewriter, linearOp->getLoc(), denseAttr)
+              .getResult();
+    }
   } else {
-    Value origVal = cast<Value>(scaleOfr);
+    origVal = cast<Value>(scaleOfr);
+  }
+  if (!newScaleVal) {
     auto origType = cast<ShapedType>(origVal.getType());
     if (origType == weightsType) {
       newScaleVal = origVal;
@@ -419,6 +523,20 @@ struct FuseSubIntoLinearOp : public OpRewritePattern<arith::SubFOp> {
   DataFlowSolver& solver;
 };
 
+// Drops the secretness of a value when its operation is erased. An operation
+// created later can be allocated where an erased one was, and its results
+// would otherwise be reported with the secretness of the erased ones.
+struct EraseSecretnessListener : public RewriterBase::Listener {
+  explicit EraseSecretnessListener(DataFlowSolver& solver) : solver(solver) {}
+
+  void notifyOperationErased(Operation* op) override {
+    for (Value result : op->getResults()) solver.eraseState(result);
+  }
+
+ private:
+  DataFlowSolver& solver;
+};
+
 }  // namespace
 
 struct LinalgFuseLinearOps
@@ -439,7 +557,10 @@ struct LinalgFuseLinearOps
     patterns.add<FuseScaleIntoLinearOp, FuseDivIntoLinearOp,
                  FuseAddIntoLinearOp, FuseSubIntoLinearOp>(context, solver);
 
-    if (failed(applyPatternsGreedily(module, std::move(patterns)))) {
+    EraseSecretnessListener listener(solver);
+    GreedyRewriteConfig config;
+    config.setListener(&listener);
+    if (failed(applyPatternsGreedily(module, std::move(patterns), config))) {
       return signalPassFailure();
     }
   }
