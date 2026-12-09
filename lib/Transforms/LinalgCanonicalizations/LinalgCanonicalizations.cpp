@@ -18,6 +18,7 @@
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/LinalgInterfaces.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/Transforms/Transforms.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Math/IR/Math.h"      // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Utils/ReshapeOpsUtils.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Utils/StaticValueUtils.h"  // from @llvm-project
@@ -1520,6 +1521,106 @@ struct ConstantGatherToMatmul : public OpRewritePattern<linalg::GenericOp> {
   }
 };
 
+// Splits a sum reduction whose body applies a function to each element
+// before adding it, such as the sum of squares of a norm,
+//
+//   ^bb0(%in: f32, %out: f32):
+//     %0 = math.absf %in
+//     %1 = math.powf %0, %two
+//     %2 = arith.addf %1, %out
+//     linalg.yield %2
+//
+// into an elementwise linalg.generic that applies the function and a
+// reduction that only adds. The sum is then a linear operation, and the
+// function is approximated like any other elementwise operation.
+struct SplitReductionBody : public OpRewritePattern<linalg::GenericOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(linalg::GenericOp op,
+                                PatternRewriter& rewriter) const override {
+    if (op.getNumDpsInputs() != 1 || op.getNumDpsInits() != 1 ||
+        op->getNumResults() != 1 || op.getNumReductionLoops() == 0 ||
+        !op.getMatchingIndexingMap(op.getDpsInputOperand(0)).isIdentity()) {
+      return failure();
+    }
+    Block* body = op.getBody();
+    Value in = body->getArgument(0);
+    Value out = body->getArgument(1);
+    auto add =
+        body->getTerminator()->getOperand(0).getDefiningOp<arith::AddFOp>();
+    if (!add || add->getBlock() != body) return failure();
+    Value term = add.getLhs() == out ? add.getRhs() : add.getLhs();
+    if ((add.getLhs() != out && add.getRhs() != out) || term == out ||
+        term == in) {
+      return failure();
+    }
+    // Everything but the sum is a function of the element alone.
+    if (!out.hasOneUse()) return failure();
+    for (Operation& nested : *body) {
+      if (&nested == add.getOperation() ||
+          nested.hasTrait<OpTrait::IsTerminator>()) {
+        continue;
+      }
+      if (!isPure(&nested) || isa<linalg::IndexOp>(&nested)) return failure();
+    }
+
+    auto inputType = cast<RankedTensorType>(op.getDpsInputs()[0].getType());
+    if (!inputType.hasStaticShape()) return failure();
+    Location loc = op.getLoc();
+    int64_t rank = inputType.getRank();
+    Value init = tensor::EmptyOp::create(rewriter, loc, inputType.getShape(),
+                                         inputType.getElementType());
+    AffineMap identity = rewriter.getMultiDimIdentityMap(rank);
+    auto elementwise = linalg::GenericOp::create(
+        rewriter, loc, TypeRange{inputType}, op.getDpsInputs(),
+        ValueRange{init}, ArrayRef<AffineMap>{identity, identity},
+        SmallVector<utils::IteratorType>(rank, utils::IteratorType::parallel),
+        [&](OpBuilder& builder, Location nestedLoc, ValueRange args) {
+          IRMapping mapping;
+          mapping.map(in, args[0]);
+          for (Operation& nested : *body) {
+            if (&nested == add.getOperation() ||
+                nested.hasTrait<OpTrait::IsTerminator>()) {
+              continue;
+            }
+            builder.clone(nested, mapping);
+          }
+          linalg::YieldOp::create(builder, nestedLoc, mapping.lookup(term));
+        });
+
+    rewriter.modifyOpInPlace(op, [&] {
+      op.getDpsInputOperand(0)->set(elementwise.getResult(0));
+      add->setOperands({in, out});
+    });
+    // The operations the sum no longer uses.
+    for (Operation& nested : llvm::make_early_inc_range(llvm::reverse(*body))) {
+      if (!nested.hasTrait<OpTrait::IsTerminator>() && nested.use_empty()) {
+        rewriter.eraseOp(&nested);
+      }
+    }
+    return success();
+  }
+};
+
+// Rewrites a square written as a power, powf(x, 2) or powf(|x|, 2), as
+// x * x, which is exact and needs no approximation.
+struct SquareToMul : public OpRewritePattern<math::PowFOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(math::PowFOp op,
+                                PatternRewriter& rewriter) const override {
+    APFloat exponent(0.0);
+    if (!matchPattern(op.getRhs(), m_ConstantFloat(&exponent)) ||
+        !exponent.isExactlyValue(2.0)) {
+      return failure();
+    }
+    Value base = op.getLhs();
+    if (auto abs = base.getDefiningOp<math::AbsFOp>()) base = abs.getOperand();
+    rewriter.replaceOpWithNewOp<arith::MulFOp>(op, base, base);
+    return success();
+  }
+};
+
 // Moves the attributes that describe the approximation of a maximum or
 // minimum reduction from the linalg.generic to the maximum or minimum in its
 // body. Rewrites that build a new generic, such as dropping unit dimensions,
@@ -1567,8 +1668,8 @@ struct LinalgCanonicalizations
         FoldConstantBroadcast, FoldConstantFill, FoldConstantLinalgTranspose,
         FuseConv2DPooling, LinalgGenericToElementwise, LinalgMapToElementwise,
         MaterializeBroadcasts, RepeatingGatherToBroadcast, RewritePReluAsRelu,
-        RewriteTransposedMatvec, RewriteTransposedVecmat,
-        ZeroPadNonNegativeMaxPoolInput>(context);
+        SplitReductionBody, SquareToMul, RewriteTransposedMatvec,
+        RewriteTransposedVecmat, ZeroPadNonNegativeMaxPoolInput>(context);
     mlir::linalg::populateDecomposeProjectedPermutationPatterns(patterns);
 
     // TODO (#1221): Investigate whether folding (default: on) can be skipped

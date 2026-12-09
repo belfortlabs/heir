@@ -50,6 +50,10 @@ void _mlir_ciface_constant_gather(Ct* res, Ct* x);
 void _mlir_ciface_constant_gather__encrypt__arg0(Ct* res, Tensor<2>* arg);
 void _mlir_ciface_constant_gather__decrypt__result0(Tensor<2>* res, Ct* arg);
 
+void _mlir_ciface_sum_of_squares(Ct* res, Ct* x);
+void _mlir_ciface_sum_of_squares__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_sum_of_squares__decrypt__result0(Tensor<1>* res, Ct* arg);
+
 void _mlir_ciface_channel_scale(Ct* res, Ct* x);
 void _mlir_ciface_channel_scale__encrypt__arg0(Ct* res, Tensor<4>* arg);
 void _mlir_ciface_channel_scale__decrypt__result0(Tensor<4>* res, Ct* arg);
@@ -593,6 +597,22 @@ TEST(LinearKernelLayoutTest, ConstantGather) {
   _mlir_ciface_constant_gather__encrypt__arg0(&enc, &xRef);
   _mlir_ciface_constant_gather(&res, &enc);
   _mlir_ciface_constant_gather__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelLayoutTest, SumOfSquares) {
+  std::mt19937 rng(48);
+  std::vector<float> x = randomValues(rng, 3 * 5);
+  std::vector<float> expected(3, 0.0f);
+  for (int64_t i = 0; i < 3; ++i)
+    for (int64_t j = 0; j < 5; ++j) expected[i] += x[i * 5 + j] * x[i * 5 + j];
+
+  Tensor<2> xRef = view<2>(x, {3, 5});
+  Ct enc, res;
+  Tensor<1> out;
+  _mlir_ciface_sum_of_squares__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_sum_of_squares(&res, &enc);
+  _mlir_ciface_sum_of_squares__decrypt__result0(&out, &res);
   expectNear(out, expected);
 }
 
