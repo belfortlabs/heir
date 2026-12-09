@@ -1,23 +1,26 @@
 #include "lib/Dialect/CKKS/Transforms/OutputRingSwitch.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
 
+#include "cyclops_planner.h"  // from @heir//bazel/cyclops:planner
 #include "include/isl/ctx.h"  // from @isl
 #include "include/isl/map.h"  // from @isl
 #include "include/isl/set.h"  // from @isl
 #include "lib/Dialect/CKKS/IR/CKKSAttributes.h"
 #include "lib/Dialect/CKKS/IR/CKKSDialect.h"
 #include "lib/Dialect/CKKS/IR/CKKSOps.h"
+#include "lib/Dialect/Cheddar/IR/CheddarAttributes.h"
+#include "lib/Dialect/Cheddar/IR/CheddarDialect.h"
 #include "lib/Dialect/LWE/IR/LWEOps.h"
 #include "lib/Dialect/LWE/IR/LWETypes.h"
 #include "lib/Dialect/ModuleAttributes.h"
 #include "lib/Dialect/TensorExt/IR/TensorExtAttributes.h"
 #include "lib/Dialect/TensorExt/IR/TensorExtDialect.h"
-#include "lib/Parameters/RLWESecurityParams.h"
+#include "lib/Target/Cheddar/CyclopsParams.h"
+#include "lib/Target/Cheddar/CyclopsPlanner.h"
 #include "lib/Utils/Layout/IslConversion.h"
 #include "llvm/include/llvm/ADT/STLExtras.h"       // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"     // from @llvm-project
@@ -48,7 +51,7 @@ namespace ckks {
 
 namespace {
 
-// The smallest ring the RLWE security table covers.
+// The smallest ring the switch goes to.
 constexpr int64_t kMinRingDegree = 1024;
 
 // Whether a layout relation `data -> [ct, slot]` assigns slot s and slot
@@ -166,14 +169,25 @@ void retypeDecryptHelper(func::FuncOp helper, lwe::LWECiphertextType switched,
                                         /*replaceTypes=*/true);
 }
 
-// log2(q_0 * P): the modulus of the level-0 key switch into the smaller ring.
-double logLevelZeroKeySwitchModulus(lwe::LWECiphertextType type,
-                                    SchemeParamAttr schemeParam) {
-  double bits = std::log2(
-      type.getModulusChain().getElements()[0].getValue().roundToDouble());
-  for (int64_t prime : schemeParam.getP().asArrayRef())
-    bits += std::log2(static_cast<double>(prime));
-  return bits;
+// The Cyclops parameters the emitted client constructs: the imported
+// parameter set, or the one configure-crypto-context derives from the scheme.
+// The fields it adds there (encryption level, hamming weights) do not affect
+// the ring-switch key.
+cheddar::ParameterSetAttr parameterSetOf(ModuleOp module,
+                                         SchemeParamAttr schemeParam) {
+  if (auto imported = module->getAttrOfType<cheddar::ParameterSetAttr>(
+          cheddar::kParameterSetAttrName))
+    return imported;
+  return cheddar::ParameterSetAttr::get(
+      module.getContext(), schemeParam.getLogN(),
+      schemeParam.getLogDefaultScale(), schemeParam.getQ(), schemeParam.getP(),
+      /*terminalPrimes=*/DenseI64ArrayAttr(),
+      /*levelConfig=*/DenseI64ArrayAttr(), /*wordBits=*/std::nullopt,
+      /*defaultEncryptionLevel=*/std::nullopt,
+      /*additionalBase=*/DenseI64ArrayAttr(), /*defaultNumAux=*/std::nullopt,
+      /*levelSpecificKs=*/BoolAttr(), /*maxKeySwitchAux=*/std::nullopt,
+      /*maxLogPq=*/FloatAttr(), /*denseHammingWeight=*/std::nullopt,
+      /*sparseHammingWeight=*/std::nullopt);
 }
 
 // Reduces one ciphertext to level 0 and moves it to the ring of degree
@@ -263,6 +277,8 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
       return signalPassFailure();
     }
 
+    // Created on the first result the planner is asked about.
+    cheddar::CyclopsParams params(nullptr, nullptr);
     SmallVector<func::FuncOp> helpers;
     module.walk([&](func::FuncOp func) {
       if (hasInterfaceRole(func, kClientDecRole)) helpers.push_back(func);
@@ -274,25 +290,60 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
       if (!name || !index) continue;
       auto entry = module.lookupSymbol<func::FuncOp>(name);
       if (!entry || entry.isExternal()) continue;
-      switchResult(module, entry, index.getInt(), helper, schemeParam);
+      if (failed(switchResult(module, entry, index.getInt(), helper,
+                              schemeParam, params)))
+        return signalPassFailure();
     }
+  }
+
+  // The smallest log2 degree from `minLog` up whose level-0 ring-switch key
+  // Cyclops accepts, as the planner computes it from the module's parameters.
+  FailureOr<int64_t> secureLogDegree(ModuleOp module,
+                                     SchemeParamAttr schemeParam,
+                                     cheddar::CyclopsParams& params,
+                                     int64_t minLog) {
+    const cheddar::CyclopsPlanner& api = cheddar::getCyclopsPlanner();
+    if (!api.ringSwitchError.empty()) {
+      module.emitError() << "output-ring-switch needs a Cyclops planner with "
+                            "cyclops_min_ring_switch_log_degree: "
+                         << api.ringSwitchError;
+      return failure();
+    }
+    auto report = [&](StringRef message) {
+      module.emitError() << "Cyclops planner failed: " << message;
+    };
+    if (!params) {
+      params = cheddar::createCyclopsParams(
+          api, parameterSetOf(module, schemeParam), report);
+      if (!params) return failure();
+    }
+    int logDegree = 0;
+    char* error = nullptr;
+    if (api.cyclops_min_ring_switch_log_degree(
+            params.get(), /*level=*/0, minLog, &logDegree, &error) != 0) {
+      report(error ? error : "out of memory");
+      api.cyclops_free_error(error);
+      return failure();
+    }
+    return logDegree;
   }
 
   // The result's layout comes from `entry`, which the client sees; the
   // switch goes into the function the server evaluates.
-  void switchResult(ModuleOp module, func::FuncOp entry, int64_t index,
-                    func::FuncOp helper, SchemeParamAttr schemeParam) {
+  LogicalResult switchResult(ModuleOp module, func::FuncOp entry, int64_t index,
+                             func::FuncOp helper, SchemeParamAttr schemeParam,
+                             cheddar::CyclopsParams& params) {
     func::FuncOp evaluate = findEvaluateFunction(module, entry);
     if (index < 0 || index >= entry.getNumResults() ||
         index >= evaluate.getNumResults() || evaluate.isExternal())
-      return;
+      return success();
     Type resultType = evaluate.getResultTypes()[index];
     auto ctType =
         dyn_cast<lwe::LWECiphertextType>(getElementTypeOrSelf(resultType));
-    if (!ctType || !ctType.getModulusChain()) return;
+    if (!ctType || !ctType.getModulusChain()) return success();
     if (auto tensorType = dyn_cast<RankedTensorType>(resultType);
         tensorType && !tensorType.hasStaticShape())
-      return;
+      return success();
     auto originalType = entry.getResultAttrOfType<tensor_ext::OriginalTypeAttr>(
         index, tensor_ext::TensorExtDialect::kOriginalTypeAttrName);
     auto layout =
@@ -302,7 +353,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
     if (!layout) {
       LLVM_DEBUG(llvm::dbgs() << "result " << index << " of @"
                               << entry.getSymName() << " has no layout\n");
-      return;
+      return success();
     }
 
     int64_t degree = lwe::getRingDegree(ctType);
@@ -316,7 +367,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
       LLVM_DEBUG(llvm::dbgs()
                  << "result " << index << " of @" << entry.getSymName()
                  << " is not decoded from all encoded slots\n");
-      return;
+      return success();
     }
 
     int64_t period = smallestPeriod(layout.getIntegerRelation(), *numSlots);
@@ -324,21 +375,21 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
     // M / 2 apart, so the layout's period must fit them.
     int64_t byPeriod = 2 * period;
     int64_t byRatio = degree >> kMaxRingSwitchLogRatio;
-    // The switch key lives at level 0 in the smaller ring and must be secure
-    // there.
-    int64_t bySecurity = computeRingDim(
-        static_cast<int>(
-            std::ceil(logLevelZeroKeySwitchModulus(ctType, schemeParam))),
-        kMinRingDegree);
-    int64_t target = std::max({byPeriod, byRatio, bySecurity, kMinRingDegree,
+    int64_t lowest = std::max({byPeriod, byRatio, kMinRingDegree,
                                int64_t{1} << minLogDegree.getValue()});
+    if (lowest >= degree) return success();
+    // The switch key is encrypted under the smaller ring's secret, so Cyclops
+    // must accept the level-0 key-switch modulus there.
+    FailureOr<int64_t> logTarget = secureLogDegree(module, schemeParam, params,
+                                                   llvm::Log2_64_Ceil(lowest));
+    if (failed(logTarget)) return failure();
+    int64_t target = int64_t{1} << *logTarget;
     LLVM_DEBUG(llvm::dbgs()
                << "result " << index << " of @" << entry.getSymName()
                << ": period " << period << " in " << *numSlots
                << " slots, ring " << degree << " -> " << target << " (period "
-               << byPeriod << ", ratio " << byRatio << ", security "
-               << bySecurity << ")\n");
-    if (target >= degree) return;
+               << byPeriod << ", ratio " << byRatio << ")\n");
+    if (target >= degree) return success();
 
     auto returnOp =
         cast<func::ReturnOp>(evaluate.getBody().back().getTerminator());
@@ -350,6 +401,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
 
     recordOutputRing(module, entry, index, llvm::Log2_64(target));
     retypeDecryptHelper(helper, lwe::getCtTy(switched), degree);
+    return success();
   }
 };
 

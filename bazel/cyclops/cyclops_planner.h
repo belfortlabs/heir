@@ -2,7 +2,7 @@
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
 // The functions of Cyclops' planner/include/cyclops_planner.h (at commit
-// 216cd0969ac80da93c8a12e1b2f35e9bf64f2b56), and the constants HEIR uses, for
+// fd8e80558d89f27bdfa93eaf206bab5203f82b39), and the constants HEIR uses, for
 // loading the planner at run time.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
@@ -120,6 +120,9 @@ int cyclops_add_mod1_required_keys(cyclops_evk_request* request,
                                    const cyclops_mod1* mod1, int level,
                                    int log_message_ratio, int key_mode,
                                    char** error);
+int cyclops_min_ring_switch_log_degree(const cyclops_params* params, int level,
+                                       int min_log_degree, int* log_degree,
+                                       char** error);
 int cyclops_expand_parameter_set(const char* parameter_set,
                                  const char* bootstrap_profile, char** expanded,
                                  char** error);

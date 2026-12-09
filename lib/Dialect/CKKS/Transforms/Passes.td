@@ -48,9 +48,12 @@ def OutputRingSwitch : Pass<"ckks-output-ring-switch", "::mlir::ModuleOp"> {
 
     * is at least `2 * T`,
     * is at least `N / 16` (one key switch spans at most a factor of 16),
-    * keeps `log2(q_0 * P)` within the 128-bit RLWE security bound for `M`,
-      since the switching key lives in the smaller ring, and
-    * is at least `2^min-log-degree`.
+    * is at least `2^min-log-degree`, and
+    * has a level-0 ring-switch key that Cyclops accepts: the key is encrypted
+      under the smaller ring's secret, so its modulus must fit that secret's
+      security budget. The pass asks the Cyclops planner
+      (`cyclops_min_ring_switch_log_degree`) for this bound, so it needs
+      `libcyclops_planner` on the library path.
 
     Results whose smallest such ring is not smaller than `N` are left
     unchanged. The switch goes into the function that holds the entry's
@@ -73,6 +76,7 @@ def OutputRingSwitch : Pass<"ckks-output-ring-switch", "::mlir::ModuleOp"> {
 
   let dependentDialects = [
     "mlir::arith::ArithDialect",
+    "mlir::heir::cheddar::CheddarDialect",
     "mlir::heir::ckks::CKKSDialect",
     "mlir::heir::lwe::LWEDialect",
     "mlir::tensor::TensorDialect",

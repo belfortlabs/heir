@@ -1,9 +1,11 @@
 // RUN: heir-opt --mlir-print-local-scope --split-input-file --secret-to-ckks --ckks-output-ring-switch %s | FileCheck %s
+// REQUIRES: cyclops-planner
 
 // Ten logits repeating every 16 slots in all 1024 encoded slots, N = 2^15. The
-// period allows a ring of degree 32, one switch allows 2^15 / 16 = 2048, and
-// log2(q0 * P) ~ 112 bits needs 8192 for 128-bit security, so the result
-// leaves in the 8192 ring at level 0.
+// period allows a ring of degree 32 and one switch allows 2^15 / 16 = 2048.
+// The level-0 switch key spans q0 * P ~ 2^110, above the 108 bits Cyclops
+// allows the dense secret of a 4096 ring, so the result leaves in the 8192
+// ring at level 0.
 
 #layout = #tensor_ext.layout<"{ [i0, i1] -> [ct, slot] : i0 = 0 and ct = 0 and (-i1 + slot) mod 16 = 0 and 0 <= i1 <= 9 and 0 <= slot <= 1023 }">
 #original_type = #tensor_ext.original_type<originalType = tensor<1x10xf32>, layout = #layout>
