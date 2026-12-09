@@ -214,3 +214,53 @@ func.func @leading_channels(%x: tensor<1x40x8x8xf32> {secret.secret}) -> tensor<
   %out = arith.mulf %s, %s : tensor<1x10x8x8xf32>
   return %out : tensor<1x10x8x8xf32>
 }
+
+// The minimum over all elements, and the maximum over the columns of a
+// matrix in the form torch exports for max(dim). The attributes give the
+// range of the input, from which each ReLU of the decomposition gets its
+// domain.
+func.func @minimum_of_all(%x: tensor<1x8xf32> {secret.secret}) -> tensor<1xf32> {
+  %inf = arith.constant 0x7F800000 : f32
+  %e = tensor.empty() : tensor<f32>
+  %init = linalg.fill ins(%inf : f32) outs(%e : tensor<f32>) -> tensor<f32>
+  %0 = linalg.generic {indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>, affine_map<(d0, d1) -> ()>], iterator_types = ["reduction", "reduction"]} ins(%x : tensor<1x8xf32>) outs(%init : tensor<f32>) attrs = {degree = 63 : i32, domain_lower = -1.0, domain_upper = 1.0} {
+  ^bb0(%in: f32, %out: f32):
+    %min = arith.minimumf %in, %out : f32
+    linalg.yield %min : f32
+  } -> tensor<f32>
+  %1 = tensor.expand_shape %0 [] output_shape [1] : tensor<f32> into tensor<1xf32>
+  return %1 : tensor<1xf32>
+}
+
+func.func @row_maximum(%x: tensor<3x5xf32> {secret.secret}) -> tensor<3xf32> {
+  %neg_inf = arith.constant 0xFF800000 : f32
+  %c0 = arith.constant 0 : i64
+  %e0 = tensor.empty() : tensor<3xf32>
+  %e1 = tensor.empty() : tensor<3xi64>
+  %init = linalg.fill ins(%neg_inf : f32) outs(%e0 : tensor<3xf32>) -> tensor<3xf32>
+  %idx = linalg.fill ins(%c0 : i64) outs(%e1 : tensor<3xi64>) -> tensor<3xi64>
+  %0:2 = linalg.generic {indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>, affine_map<(d0, d1) -> (d0)>, affine_map<(d0, d1) -> (d0)>], iterator_types = ["parallel", "reduction"]} ins(%x : tensor<3x5xf32>) outs(%init, %idx : tensor<3xf32>, tensor<3xi64>) attrs = {degree = 63 : i32, domain_lower = -1.0, domain_upper = 1.0} {
+  ^bb0(%in: f32, %out: f32, %out_idx: i64):
+    %i = linalg.index 1 : index
+    %i64 = arith.index_cast %i : index to i64
+    %max = arith.maximumf %in, %out : f32
+    %gt = arith.cmpf ogt, %in, %out : f32
+    %sel = arith.select %gt, %i64, %out_idx : i64
+    linalg.yield %max, %sel : f32, i64
+  } -> (tensor<3xf32>, tensor<3xi64>)
+  return %0#0 : tensor<3xf32>
+}
+
+// A gather at constant positions, as torch exports index_select.
+func.func @constant_gather(%x: tensor<1x12xf32> {secret.secret}) -> tensor<1x5xf32> {
+  %c0 = arith.constant 0 : index
+  %indices = arith.constant dense<[7, 0, 11, 3, 7]> : tensor<5xi64>
+  %init = tensor.empty() : tensor<1x5xf32>
+  %0 = linalg.generic {indexing_maps = [affine_map<(d0, d1) -> (d1)>, affine_map<(d0, d1) -> (d0, d1)>], iterator_types = ["parallel", "parallel"]} ins(%indices : tensor<5xi64>) outs(%init : tensor<1x5xf32>) {
+  ^bb0(%in: i64, %out: f32):
+    %i = arith.index_cast %in : i64 to index
+    %e = tensor.extract %x[%c0, %i] : tensor<1x12xf32>
+    linalg.yield %e : f32
+  } -> tensor<1x5xf32>
+  return %0 : tensor<1x5xf32>
+}
