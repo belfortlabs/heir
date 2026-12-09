@@ -343,11 +343,14 @@ LogicalResult ConvertClientReveal::matchAndRewrite(
   return success();
 }
 
-// Assert the slice parameters are aligned with the ciphertext axis.
+// Assert the slice parameters are aligned with the ciphertext axis. With
+// `singleCiphertext`, the slice must be one ciphertext row; otherwise it is a
+// static number of consecutive rows.
 static LogicalResult validateSliceAlignment(
     Value tensorVal, ArrayRef<OpFoldResult> offsets,
     ArrayRef<OpFoldResult> sizes, ArrayRef<OpFoldResult> strides, Operation* op,
-    ContextAwareConversionPatternRewriter& rewriter) {
+    ContextAwareConversionPatternRewriter& rewriter,
+    bool singleCiphertext = true) {
   auto inputTy = dyn_cast<RankedTensorType>(tensorVal.getType());
   if (!inputTy) {
     return rewriter.notifyMatchFailure(op, "expected ranked tensor input");
@@ -378,7 +381,11 @@ static LogicalResult validateSliceAlignment(
                                        "expected slice to have unit stride");
   }
 
-  if (getConstantIntValue(sizes[0]) != 1) {
+  if (!singleCiphertext && !getConstantIntValue(sizes[0]).has_value()) {
+    return rewriter.notifyMatchFailure(
+        op, "expected slice to include a static number of ciphertext rows");
+  }
+  if (singleCiphertext && getConstantIntValue(sizes[0]) != 1) {
     return rewriter.notifyMatchFailure(
         op,
         "expected slice to include a full ciphertext row, but first sizes "
@@ -402,10 +409,10 @@ static LogicalResult validateSliceAlignment(
   return success();
 }
 
-// An extract_slice op corresponds to extracting one ciphertext from a tensor
-// of ciphertexts. E.g., the input ciphertext-semantic tensor might be
-// tensor<4x4096>, and the supported extract_slice op extracts one 4096-sized
-// slice aligned with one row of the tensor.
+// An extract_slice op corresponds to extracting consecutive ciphertexts from
+// a tensor of ciphertexts. E.g., the input ciphertext-semantic tensor might be
+// tensor<4x4096>, and the supported extract_slice op extracts 4096-sized
+// slices aligned with rows of the tensor.
 FailureOr<Operation*> ConvertExtractSlice::matchAndRewriteInner(
     secret::GenericOp genericOp, TypeRange outputTypes, ValueRange inputs,
     ArrayRef<NamedAttribute> attributes,
@@ -417,8 +424,9 @@ FailureOr<Operation*> ConvertExtractSlice::matchAndRewriteInner(
   auto sizes = op.getMixedSizes();
   auto strides = op.getMixedStrides();
 
-  auto validationRes = validateSliceAlignment(op.getSource(), offsets, sizes,
-                                              strides, op, rewriter);
+  auto validationRes =
+      validateSliceAlignment(op.getSource(), offsets, sizes, strides, op,
+                             rewriter, /*singleCiphertext=*/false);
   if (failed(validationRes)) {
     return validationRes;
   }
@@ -433,18 +441,23 @@ FailureOr<Operation*> ConvertExtractSlice::matchAndRewriteInner(
     offsetVal = cast<Value>(offset);
   }
 
-  // Exactly one ciphertext output is guaranteed since validateSliceAlignment
-  // ensures that the result size is exactly a ciphertext size. This may be a
-  // tensor<1x!ct> since ciphertexts are always tensor<Nx!ct>.
+  // validateSliceAlignment ensures that the result is whole ciphertexts. One
+  // ciphertext may be a tensor<1x!ct> since ciphertexts are always
+  // tensor<Nx!ct>.
   Operation* extractOp;
   if (auto resultCtTy = dyn_cast<lwe::LWECiphertextType>(outputTypes[0])) {
+    if (getConstantIntValue(sizes[0]) != 1) {
+      return rewriter.notifyMatchFailure(
+          op,
+          "expected a slice with a single ciphertext result to include "
+          "one ciphertext row");
+    }
     extractOp = tensor::ExtractOp::create(rewriter, op.getLoc(), resultCtTy,
                                           inputs[0], {offsetVal});
   } else {
     extractOp = tensor::ExtractSliceOp::create(
         rewriter, op.getLoc(), cast<RankedTensorType>(outputTypes[0]),
-        inputs[0], {offsetVal}, {rewriter.getIndexAttr(1)},
-        {rewriter.getIndexAttr(1)});
+        inputs[0], {offsetVal}, {sizes[0]}, {rewriter.getIndexAttr(1)});
   }
   rewriter.replaceOp(genericOp, extractOp);
   return extractOp;

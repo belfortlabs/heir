@@ -545,10 +545,30 @@ struct ConvertStridedTensorOp : public StridedPattern {
     if (!out) return failure();
 
     if (isRelabel(op, operands, *out)) {
+      // The result sits in the operand's slots. A slice may end in an earlier
+      // ciphertext than the operand does; it is then the leading ciphertexts.
+      Value source = operands[0];
+      auto sourceType = cast<RankedTensorType>(source.getType());
+      if (int64_t numOut = out->numCiphertexts();
+          !isView(op->getResult(0), *out) &&
+          numOut < sourceType.getDimSize(0)) {
+        int64_t numSlots = sourceType.getDimSize(1);
+        source = tensor::ExtractSliceOp::create(
+            rewriter, op->getLoc(),
+            RankedTensorType::get({numOut, numSlots},
+                                  sourceType.getElementType()),
+            source,
+            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(0),
+                                   rewriter.getIndexAttr(0)},
+            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(numOut),
+                                   rewriter.getIndexAttr(numSlots)},
+            ArrayRef<OpFoldResult>{rewriter.getIndexAttr(1),
+                                   rewriter.getIndexAttr(1)});
+      }
       // A cast to the same type carries the new layout for the users; it is
       // folded away after the conversion.
       auto castOp = UnrealizedConversionCastOp::create(
-          rewriter, op->getLoc(), operands[0].getType(), operands[0]);
+          rewriter, op->getLoc(), source.getType(), source);
       castOp->setAttr(kLayoutAttrName, op->getAttr(kLayoutAttrName));
       markStridedConverted(castOp);
       rewriter.replaceOp(op, castOp.getResult(0));
