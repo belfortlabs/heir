@@ -118,3 +118,50 @@ func.func @input_statistics(%x: tensor<4xf32>) -> tensor<4xf32> {
   %0 = arith.maximumf %x, %zero {calib_in_channel_dim = -1 : i64, calib_in_channel_min = [-4.0], calib_in_channel_max = [3.0], calib_in_abs_mean = [2.0], degree = 63 : i32, domain_lower = -8.0 : f64, domain_upper = 8.0 : f64} : tensor<4xf32>
   return %0 : tensor<4xf32>
 }
+
+// Statistics of a function argument, and of a transposed value: the channels
+// move with their dimension.
+
+// CHECK: func.func @argument
+// CHECK-NOT: calib.
+// CHECK: %[[transposed:.*]] = linalg.transpose
+// CHECK: arith.constant dense<{{\[\[}}2.000000e-01, 1.000000e-01], {{\[}}2.000000e-01, 1.000000e-01]]> : tensor<2x2xf32>
+// CHECK: %[[scaled:.*]] = arith.mulf %[[transposed]]
+// CHECK: arith.maximumf %[[scaled]]
+func.func @argument(%x: tensor<2x2xf32> {calib.out_channel_dim = 0 : i64, calib.out_channel_min = [-4.0, -2.0], calib.out_channel_max = [3.0, 8.0], calib.out_abs_mean = [0.4, 0.8]}) -> tensor<2x2xf32> {
+  %zero = arith.constant dense<0.0> : tensor<2x2xf32>
+  %init = tensor.empty() : tensor<2x2xf32>
+  %t = linalg.transpose ins(%x : tensor<2x2xf32>) outs(%init : tensor<2x2xf32>) permutation = [1, 0]
+  %0 = arith.maximumf %t, %zero : tensor<2x2xf32>
+  return %0 : tensor<2x2xf32>
+}
+
+// The maximum of two values is the second plus the ReLU of their difference,
+// whose range the front end recorded as [-2, 3]: bound 1.25 * 3.
+
+// CHECK: func.func @maximum_of_two
+// CHECK: %[[a:.*]] = arith.addf %{{.*}}, %{{.*}} : tensor<4xf32>
+// CHECK: %[[b:.*]] = arith.subf %{{.*}}, %{{.*}} : tensor<4xf32>
+// CHECK: %[[difference:.*]] = arith.subf %[[a]], %[[b]]
+// CHECK: arith.constant dense<3.750000e+00> : tensor<4xf32>
+// CHECK: %[[scaled:.*]] = arith.mulf %[[difference]]
+// CHECK: %[[relu:.*]] = arith.maximumf %[[scaled]]
+// CHECK: %[[relu_scaled:.*]] = arith.mulf %[[relu]]
+// CHECK: %[[result:.*]] = arith.addf %[[b]], %[[relu_scaled]]
+// CHECK: return %[[result]]
+func.func @maximum_of_two(%x: tensor<4xf32>, %y: tensor<4xf32>) -> tensor<4xf32> {
+  %a = arith.addf %x, %y {calib_out_channel_dim = -1 : i64, calib_out_channel_min = [-4.0], calib_out_channel_max = [4.0], calib_out_abs_mean = [2.0]} : tensor<4xf32>
+  %b = arith.subf %x, %y {calib_out_channel_dim = -1 : i64, calib_out_channel_min = [-4.0], calib_out_channel_max = [4.0], calib_out_abs_mean = [2.0]} : tensor<4xf32>
+  %0 = arith.maximumf %a, %b {calib_diff_min = -2.0 : f64, calib_diff_max = 3.0 : f64} : tensor<4xf32>
+  return %0 : tensor<4xf32>
+}
+
+// The domain of a reciprocal is the range of the divisor and stays positive.
+
+// CHECK: func.func @reciprocal
+// CHECK: arith.divf %{{.*}}, %{{.*}} {domain_lower = 4.000000e-01 : f64, domain_upper = 5.000000e+00 : f64}
+func.func @reciprocal(%x: tensor<4xf32>, %y: tensor<4xf32>) -> tensor<4xf32> {
+  %a = arith.addf %x, %y {calib_out_channel_dim = -1 : i64, calib_out_channel_min = [0.5], calib_out_channel_max = [4.5], calib_out_abs_mean = [2.0]} : tensor<4xf32>
+  %0 = arith.divf %x, %a : tensor<4xf32>
+  return %0 : tensor<4xf32>
+}
