@@ -105,7 +105,7 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
       *this, "relu-margin",
       llvm::cl::desc("Factor applied to the calibrated bound of a ReLU input "
                      "that carries calibration statistics."),
-      llvm::cl::init(1.25)};
+      llvm::cl::init(2.0)};
   PassOptions::Option<double> reluTolerance{
       *this, "relu-tolerance",
       llvm::cl::desc("Largest error of a ReLU approximation relative to the "

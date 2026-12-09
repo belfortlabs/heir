@@ -376,8 +376,11 @@ struct ReluNormalization : impl::ReluNormalizationBase<ReluNormalization> {
     alwaysPositive = true;
     for (int64_t c = 0; c < channels; ++c) {
       double lo = stats.min[c] - k, hi = stats.max[c] - k;
-      if (hi > 0) neverPositive = false;
-      if (lo < 0) alwaysPositive = false;
+      // The sign is taken as fixed only if the range widened by the margin
+      // keeps it.
+      double center = (lo + hi) / 2, radius = margin * (hi - lo) / 2;
+      if (center + radius > 0) neverPositive = false;
+      if (center - radius < 0) alwaysPositive = false;
       bounds[c] = std::max(std::abs(lo), std::abs(hi));
       tensorBound = std::max(tensorBound, bounds[c]);
     }
