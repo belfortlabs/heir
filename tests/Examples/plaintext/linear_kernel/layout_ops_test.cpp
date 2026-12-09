@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <random>
@@ -36,6 +37,18 @@ void _mlir_ciface_global_sum__decrypt__result0(Tensor<2>* res, Ct* arg);
 void _mlir_ciface_sum_pool_multi(Ct* res, Ct* x);
 void _mlir_ciface_sum_pool_multi__encrypt__arg0(Ct* res, Tensor<4>* arg);
 void _mlir_ciface_sum_pool_multi__decrypt__result0(Tensor<4>* res, Ct* arg);
+
+void _mlir_ciface_minimum_of_all(Ct* res, Ct* x);
+void _mlir_ciface_minimum_of_all__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_minimum_of_all__decrypt__result0(Tensor<1>* res, Ct* arg);
+
+void _mlir_ciface_row_maximum(Ct* res, Ct* x);
+void _mlir_ciface_row_maximum__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_row_maximum__decrypt__result0(Tensor<1>* res, Ct* arg);
+
+void _mlir_ciface_constant_gather(Ct* res, Ct* x);
+void _mlir_ciface_constant_gather__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_constant_gather__decrypt__result0(Tensor<2>* res, Ct* arg);
 
 void _mlir_ciface_channel_scale(Ct* res, Ct* x);
 void _mlir_ciface_channel_scale__encrypt__arg0(Ct* res, Tensor<4>* arg);
@@ -524,6 +537,62 @@ TEST(LinearKernelLayoutTest, LeadingChannels) {
   _mlir_ciface_leading_channels__encrypt__arg0(&enc, &xRef);
   _mlir_ciface_leading_channels(&res, &enc);
   _mlir_ciface_leading_channels__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+// An extremum of n values is a tree of ReLUs, each a polynomial of degree 63
+// on [-2, 2] with an error of about 0.01.
+constexpr float kExtremumTolerance = 5e-2;
+
+TEST(LinearKernelLayoutTest, MinimumOfAll) {
+  std::mt19937 rng(45);
+  std::vector<float> x = randomValues(rng, 8);
+  std::vector<float> expected = {x[0]};
+  for (float v : x) expected[0] = std::min(expected[0], v);
+
+  Tensor<2> xRef = view<2>(x, {1, 8});
+  Ct enc, res;
+  Tensor<1> out;
+  _mlir_ciface_minimum_of_all__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_minimum_of_all(&res, &enc);
+  _mlir_ciface_minimum_of_all__decrypt__result0(&out, &res);
+  EXPECT_NEAR(out.data[out.offset], expected[0], kExtremumTolerance);
+}
+
+TEST(LinearKernelLayoutTest, RowMaximum) {
+  std::mt19937 rng(46);
+  std::vector<float> x = randomValues(rng, 3 * 5);
+  std::vector<float> expected;
+  for (int64_t i = 0; i < 3; ++i) {
+    expected.push_back(x[i * 5]);
+    for (int64_t j = 1; j < 5; ++j) {
+      expected[i] = std::max(expected[i], x[i * 5 + j]);
+    }
+  }
+
+  Tensor<2> xRef = view<2>(x, {3, 5});
+  Ct enc, res;
+  Tensor<1> out;
+  _mlir_ciface_row_maximum__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_row_maximum(&res, &enc);
+  _mlir_ciface_row_maximum__decrypt__result0(&out, &res);
+  for (size_t i = 0; i < expected.size(); ++i) {
+    EXPECT_NEAR(out.data[out.offset + i], expected[i], kExtremumTolerance)
+        << "at element " << i;
+  }
+}
+
+TEST(LinearKernelLayoutTest, ConstantGather) {
+  std::mt19937 rng(47);
+  std::vector<float> x = randomValues(rng, 12);
+  std::vector<float> expected = {x[7], x[0], x[11], x[3], x[7]};
+
+  Tensor<2> xRef = view<2>(x, {1, 12});
+  Ct enc, res;
+  Tensor<2> out;
+  _mlir_ciface_constant_gather__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_constant_gather(&res, &enc);
+  _mlir_ciface_constant_gather__decrypt__result0(&out, &res);
   expectNear(out, expected);
 }
 
