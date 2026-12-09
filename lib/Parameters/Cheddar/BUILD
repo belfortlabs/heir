@@ -59,3 +59,28 @@ cc_test(
         "@llvm-project//llvm:Support",
     ],
 )
+
+# The Cyclops parameter set a Cheddar backend module is compiled for unless a
+# parameter file is named. It is copied unchanged from client/parameters/ of
+# belfortlabs/cyclops at c4b4d20487ff855811f3d8de0592ab6871d70ff3 and compiled
+# into the binary as a raw string literal.
+exports_files(["data/bootparam_35bit_14lvl.json"])
+
+genrule(
+    name = "default_cyclops_parameters_inc",
+    srcs = ["data/bootparam_35bit_14lvl.json"],
+    outs = ["DefaultCyclopsParameters.inc"],
+    cmd = "(echo 'R\"cyclops(' && cat $< && echo ')cyclops\"') > $@",
+)
+
+cc_library(
+    name = "DefaultCyclopsParameters",
+    srcs = [
+        "DefaultCyclopsParameters.cpp",
+        "DefaultCyclopsParameters.inc",
+    ],
+    hdrs = ["DefaultCyclopsParameters.h"],
+    deps = [
+        "@llvm-project//llvm:Support",
+    ],
+)

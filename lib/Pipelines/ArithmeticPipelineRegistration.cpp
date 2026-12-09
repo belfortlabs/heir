@@ -540,6 +540,9 @@ void mlirToRLWEPipeline(OpPassManager& pm,
       generateParamOptions.minSlotCount = options.minSlotCount;
       generateParamOptions.usePublicKey = options.usePublicKey;
       generateParamOptions.parameterFile = options.parameterFile;
+      generateParamOptions.cheddarParameterFile = options.cheddarParameterFile;
+      generateParamOptions.cheddarGeneratedChain =
+          options.cheddarGeneratedChain;
       pm.addPass(createGenerateParamCKKS(generateParamOptions));
 
       PopulateScaleCKKSOptions populateScaleCKKSOptions;
@@ -929,6 +932,8 @@ void torchLinalgToCkksBuilder(OpPassManager& manager,
       options.plaintextExecutionResultFileName;
   suboptions.codegenStrategy = options.codegenStrategy;
   suboptions.parameterFile = options.parameterFile;
+  suboptions.cheddarParameterFile = options.cheddarParameterFile;
+  suboptions.cheddarGeneratedChain = options.cheddarGeneratedChain;
   suboptions.debug = options.debug;
 
   mlirToRLWEPipelineBuilder(mlir::heir::RLWEScheme::ckksScheme)(manager,

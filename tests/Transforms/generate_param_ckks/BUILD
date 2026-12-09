@@ -6,6 +6,8 @@ glob_lit_tests(
     name = "all_tests",
     data = [
         "@heir//tests:test_utilities",
+        "@heir//tests/Parameters/cheddar:parameter_files",
+        "@heir//tests/Parameters/cyclops:parameter_files",
     ] + glob([
         "*.json",
         "*.yaml",

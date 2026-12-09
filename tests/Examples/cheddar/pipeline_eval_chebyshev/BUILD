@@ -16,7 +16,7 @@ heir_opt(
     generated_filename = "pipeline_eval_chebyshev_emitc.mlir",
     pass_flags = [
         "--annotate-module=backend=cheddar scheme=ckks",
-        "--torch-linalg-to-ckks=min-slot-count=1024",
+        "--torch-linalg-to-ckks=min-slot-count=1024 cheddar-generated-chain=true",
         "--scheme-to-cheddar=entry-function=chebyshev_cube",
         "--cheddar-to-emitc",
     ],

@@ -16,7 +16,7 @@ heir_opt(
     generated_filename = "generated_bootstrap_setup_emitc.mlir",
     pass_flags = [
         "--annotate-module=backend=cheddar scheme=ckks",
-        "--mlir-to-ckks=min-slot-count=8192 greedy-level-budget=6 greedy-bootstrap-waterline=3",
+        "--mlir-to-ckks=min-slot-count=8192 greedy-level-budget=6 greedy-bootstrap-waterline=3 cheddar-generated-chain=true",
         "--scheme-to-cheddar=entry-function=bootstrap",
         "--cheddar-to-emitc",
     ],
