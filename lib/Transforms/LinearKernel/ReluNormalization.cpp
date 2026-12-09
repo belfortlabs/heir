@@ -14,6 +14,7 @@
 #include "llvm/include/llvm/Support/Debug.h"             // from @llvm-project
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
+#include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"      // from @llvm-project
@@ -34,6 +35,8 @@ namespace {
 // Statistics of an operation's result and of its input.
 constexpr StringRef kResult = "calib_out_";
 constexpr StringRef kInput = "calib_in_";
+// Statistics of a function argument, as attributes of the argument.
+constexpr StringRef kArgument = "calib.out_";
 
 // The approximations of ReLU on [-1, 1], cheapest first, with the worst-case
 // error of each as built by `polynomial-approximation`: a Caratheodory-Fejer
@@ -128,21 +131,21 @@ struct Statistics {
   }
 };
 
-// The statistics a front end attached to the operation that produces a
-// value.
-std::optional<Statistics> readStatistics(Operation* op, StringRef prefix,
+// The statistics a front end attached to a value of the given type, read
+// through `get` from the operation that produces it or from a function
+// argument.
+std::optional<Statistics> readStatistics(function_ref<Attribute(StringRef)> get,
+                                         StringRef prefix,
                                          RankedTensorType type) {
-  std::string kChannelDim = (prefix + "channel_dim").str();
-  std::string kChannelMin = (prefix + "channel_min").str();
-  std::string kChannelMax = (prefix + "channel_max").str();
-  std::string kAbsMean = (prefix + "abs_mean").str();
-  if (!op->hasAttr(kChannelMin)) return std::nullopt;
+  Attribute minAttr = get((prefix + "channel_min").str());
+  if (!minAttr) return std::nullopt;
   Statistics result;
-  if (auto attr = op->getAttrOfType<IntegerAttr>(kChannelDim))
+  if (auto attr =
+          dyn_cast_or_null<IntegerAttr>(get((prefix + "channel_dim").str())))
     result.channelDim = attr.getInt();
-  auto minima = readFloats(op->getAttr(kChannelMin));
-  auto maxima = readFloats(op->getAttr(kChannelMax));
-  auto means = readFloats(op->getAttr(kAbsMean));
+  auto minima = readFloats(minAttr);
+  auto maxima = readFloats(get((prefix + "channel_max").str()));
+  auto means = readFloats(get((prefix + "abs_mean").str()));
   int64_t channels = 1;
   if (result.channelDim >= 0) {
     if (result.channelDim >= type.getRank()) return std::nullopt;
@@ -151,15 +154,18 @@ std::optional<Statistics> readStatistics(Operation* op, StringRef prefix,
   if (!minima || !maxima || !means ||
       static_cast<int64_t>(minima->size()) != channels ||
       static_cast<int64_t>(maxima->size()) != channels ||
-      static_cast<int64_t>(means->size()) != channels) {
-    op->emitWarning() << "ignoring calibration statistics: expected "
-                      << channels << " entries per attribute";
+      static_cast<int64_t>(means->size()) != channels)
     return std::nullopt;
-  }
   result.min = *minima;
   result.max = *maxima;
   result.magnitude = *means;
   return result;
+}
+
+std::optional<Statistics> readStatistics(Operation* op, StringRef prefix,
+                                         RankedTensorType type) {
+  return readStatistics([&](StringRef name) { return op->getAttr(name); },
+                        prefix, type);
 }
 
 // The values of a constant tensor per channel along `channelDim`, or its
@@ -203,8 +209,18 @@ std::optional<double> constantSplat(Value value) {
 // range is known.
 std::optional<Statistics> statisticsOf(Value value, int depth = 0) {
   auto type = dyn_cast<RankedTensorType>(value.getType());
+  if (!type || !type.hasStaticShape() || depth > 16) return std::nullopt;
+  if (auto argument = dyn_cast<BlockArgument>(value)) {
+    auto func = dyn_cast<func::FuncOp>(argument.getOwner()->getParentOp());
+    if (!func || !argument.getOwner()->isEntryBlock()) return std::nullopt;
+    return readStatistics(
+        [&](StringRef name) {
+          return func.getArgAttr(argument.getArgNumber(), name);
+        },
+        kArgument, type);
+  }
   Operation* op = value.getDefiningOp();
-  if (!type || !type.hasStaticShape() || !op || depth > 16) return std::nullopt;
+  if (!op) return std::nullopt;
   if (auto own = readStatistics(op, kResult, type)) return own;
 
   // Applies `fn(statistics entry, constant entry)` per channel.
@@ -296,6 +312,20 @@ std::optional<Statistics> statisticsOf(Value value, int depth = 0) {
       return stats;
     }
     return std::nullopt;
+  }
+  if (isa<arith::ExtFOp, arith::TruncFOp, tensor::CastOp>(op))
+    return statisticsOf(op->getOperand(0), depth + 1);
+  if (auto transpose = dyn_cast<linalg::TransposeOp>(op)) {
+    auto stats = statisticsOf(transpose.getInput(), depth + 1);
+    if (!stats || stats->channelDim < 0) return stats;
+    ArrayRef<int64_t> permutation = transpose.getPermutation();
+    for (int64_t i = 0, e = permutation.size(); i < e; ++i) {
+      if (permutation[i] == stats->channelDim) {
+        stats->channelDim = i;
+        break;
+      }
+    }
+    return stats;
   }
   // A part of a tensor or a tensor in another shape: the channels survive
   // only if their dimension does.
@@ -425,6 +455,8 @@ struct ReluNormalization : impl::ReluNormalizationBase<ReluNormalization> {
       std::optional<double> lower, upper;
     };
     std::vector<Clamp> clamps;
+    // Maxima and minima of two values.
+    std::vector<Operation*> pairs;
     llvm::DenseSet<Operation*> inner;
     auto boundOf = [](Operation* op, Value& input) -> std::optional<double> {
       for (int i : {0, 1}) {
@@ -444,7 +476,10 @@ struct ReluNormalization : impl::ReluNormalizationBase<ReluNormalization> {
         return;
       Clamp clamp{op, op, nullptr, std::nullopt, std::nullopt};
       auto bound = boundOf(op, clamp.input);
-      if (!bound) return;
+      if (!bound) {
+        pairs.push_back(op);
+        return;
+      }
       (isa<arith::MaximumFOp>(op) ? clamp.lower : clamp.upper) = bound;
       clamps.push_back(clamp);
     });
@@ -510,21 +545,73 @@ struct ReluNormalization : impl::ReluNormalizationBase<ReluNormalization> {
       if (maximum->use_empty()) maximum->erase();
     }
 
+    // max(a, b) = b + max(a - b, 0) and min(a, b) = a - max(a - b, 0).
+    for (Operation* op : pairs) {
+      Value a = op->getOperand(0), b = op->getOperand(1);
+      OpBuilder builder(op);
+      Location loc = op->getLoc();
+      Value difference = arith::SubFOp::create(builder, loc, a, b);
+      auto stats = statisticsOf(difference);
+      if (!stats) {
+        difference.getDefiningOp()->erase();
+        continue;
+      }
+      // The front end may have recorded the range of the difference, which
+      // is narrower than what the ranges of the two values imply.
+      auto lower = op->getAttrOfType<FloatAttr>("calib_diff_min");
+      auto upper = op->getAttrOfType<FloatAttr>("calib_diff_max");
+      for (int64_t c = 0; c < stats->channels(); ++c) {
+        if (lower)
+          stats->min[c] = std::max(stats->min[c], lower.getValueAsDouble());
+        if (upper)
+          stats->max[c] = std::min(stats->max[c], upper.getValueAsDouble());
+      }
+      if (!perChannelMode) stats = stats->wholeTensor();
+      bool isMax = isa<arith::MaximumFOp>(op);
+      bool alwaysPositive;
+      Value relu =
+          shiftedRelu(builder, loc, difference, 0, *stats, alwaysPositive);
+      Value result;
+      if (!relu) {
+        result = isMax ? b : a;
+      } else if (alwaysPositive) {
+        result = isMax ? a : b;
+      } else if (isMax) {
+        result = arith::AddFOp::create(builder, loc, b, relu);
+      } else {
+        result = arith::SubFOp::create(builder, loc, a, relu);
+      }
+      op->getResult(0).replaceAllUsesWith(result);
+      op->erase();
+      if (difference.use_empty()) difference.getDefiningOp()->erase();
+    }
+
     // Functions approximated on a domain that the front end did not give:
-    // the range of the input, widened by the margin.
-    getOperation()->walk([&](Operation* op) {
-      StringRef dialect = op->getName().getDialectNamespace();
-      if ((dialect != "math" && dialect != "math_ext") ||
-          op->getNumOperands() != 1 || op->hasAttr("domain_lower"))
-        return;
-      auto stats = statisticsOf(op->getOperand(0));
+    // the range of the input, widened by the margin. A positive range stays
+    // positive, as a reciprocal or a square root requires.
+    auto setDomain = [&](Operation* op, Value input) {
+      if (op->hasAttr("domain_lower")) return;
+      auto stats = statisticsOf(input);
       if (!stats) return;
       Statistics whole = stats->wholeTensor();
-      double center = (whole.min[0] + whole.max[0]) / 2;
-      double radius = margin * (whole.max[0] - whole.min[0]) / 2;
+      double lo = whole.min[0], hi = whole.max[0];
+      double center = (lo + hi) / 2;
+      double radius = margin * (hi - lo) / 2;
       Builder builder(op->getContext());
-      op->setAttr("domain_lower", builder.getF64FloatAttr(center - radius));
-      op->setAttr("domain_upper", builder.getF64FloatAttr(center + radius));
+      op->setAttr("domain_lower", builder.getF64FloatAttr(
+                                      lo > 0 ? lo / margin : center - radius));
+      op->setAttr("domain_upper", builder.getF64FloatAttr(
+                                      hi < 0 ? hi / margin : center + radius));
+    };
+    getOperation()->walk([&](Operation* op) {
+      StringRef dialect = op->getName().getDialectNamespace();
+      if ((dialect == "math" || dialect == "math_ext") &&
+          op->getNumOperands() == 1) {
+        setDomain(op, op->getOperand(0));
+      } else if (auto div = dyn_cast<arith::DivFOp>(op)) {
+        if (!matchPattern(div.getRhs(), m_Constant()))
+          setDomain(op, div.getRhs());
+      }
     });
 
     // Later rewrites change what an operation computes, so the statistics
@@ -535,6 +622,17 @@ struct ReluNormalization : impl::ReluNormalizationBase<ReluNormalization> {
         if (attr.getName().getValue().starts_with("calib_"))
           names.push_back(attr.getName());
       for (StringAttr name : names) op->removeAttr(name);
+      auto func = dyn_cast<func::FuncOp>(op);
+      if (!func) return;
+      for (unsigned i = 0, e = func.getNumArguments(); i < e; ++i) {
+        SmallVector<StringAttr> argNames;
+        DictionaryAttr attrs = func.getArgAttrDict(i);
+        if (!attrs) continue;
+        for (NamedAttribute attr : attrs)
+          if (attr.getName().getValue().starts_with("calib."))
+            argNames.push_back(attr.getName());
+        for (StringAttr name : argNames) func.removeArgAttr(i, name);
+      }
     });
   }
 };
