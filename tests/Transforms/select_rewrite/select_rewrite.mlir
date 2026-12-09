@@ -52,13 +52,10 @@ func.func @mixed_arith_select(%cond : i1, %lhs : tensor<2xi32>, %rhs : tensor<2x
 // CHECK func @float_arith_select
 // CHECK: [[COND:%.*]]: i1, [[LHS:%.*]]: f32, [[RHS:%.*]]: f32
 func.func @float_arith_select(%cond : i1, %lhs : f32, %rhs : f32) ->  f32 {
-    // CHECK: [[ONE:%.*]] = arith.constant true
-    // CHECK-DAG: [[NCOND:%.*]] = arith.subi [[ONE]], [[COND]]
-    // CHECK-DAG: [[XCOND:%.*]] = arith.uitofp  [[COND]]
-    // CHECK-DAG: [[XNCOND:%.*]] = arith.uitofp  [[NCOND]]
-    // CHECK-DAG: [[MLHS:%.*]] = arith.mulf [[XCOND]], [[LHS]]
-    // CHECK-DAG: [[MRHS:%.*]] = arith.mulf [[XNCOND]], [[RHS]]
-    // CHECK: [[RES:%.*]] = arith.addf [[MLHS]], [[MRHS]]
+    // CHECK-DAG: [[XCOND:%.*]] = arith.uitofp [[COND]]
+    // CHECK-DAG: [[DIFF:%.*]] = arith.subf [[LHS]], [[RHS]]
+    // CHECK: [[SCALED:%.*]] = arith.mulf [[XCOND]], [[DIFF]]
+    // CHECK: [[RES:%.*]] = arith.addf [[RHS]], [[SCALED]]
     // CHECK-NOT: arith.select
     %0 = arith.select %cond, %lhs, %rhs : f32
     // CHECK: return [[RES:%.*]] : f32
@@ -68,13 +65,10 @@ func.func @float_arith_select(%cond : i1, %lhs : f32, %rhs : f32) ->  f32 {
 // CHECK: func @vector_float_arith_select
 // CHECK: [[COND:%.*]]: tensor<2xi1>, [[LHS:%.*]]: tensor<2xf32>, [[RHS:%.*]]: tensor<2xf32>
 func.func @vector_float_arith_select(%cond : tensor<2xi1>, %lhs : tensor<2xf32>, %rhs : tensor<2xf32>) ->  tensor<2xf32> {
-    // CHECK: [[ONE:%.*]] = arith.constant dense<true>
-    // CHECK-DAG: [[NCOND:%.*]] = arith.subi [[ONE]], [[COND]]
-    // CHECK-DAG: [[XCOND:%.*]] = arith.uitofp  [[COND]]
-    // CHECK-DAG: [[XNCOND:%.*]] = arith.uitofp  [[NCOND]]
-    // CHECK-DAG: [[MLHS:%.*]] = arith.mulf [[XCOND]], [[LHS]]
-    // CHECK-DAG: [[MRHS:%.*]] = arith.mulf [[XNCOND]], [[RHS]]
-    // CHECK: [[RES:%.*]] = arith.addf [[MLHS]], [[MRHS]]
+    // CHECK-DAG: [[XCOND:%.*]] = arith.uitofp [[COND]]
+    // CHECK-DAG: [[DIFF:%.*]] = arith.subf [[LHS]], [[RHS]]
+    // CHECK: [[SCALED:%.*]] = arith.mulf [[XCOND]], [[DIFF]]
+    // CHECK: [[RES:%.*]] = arith.addf [[RHS]], [[SCALED]]
     // CHECK-NOT: arith.select
     %0 = arith.select %cond, %lhs, %rhs :  tensor<2xi1>, tensor<2xf32>
     // CHECK: return [[RES:%.*]] : tensor<2xf32>
