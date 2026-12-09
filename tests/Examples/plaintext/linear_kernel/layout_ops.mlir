@@ -264,3 +264,19 @@ func.func @constant_gather(%x: tensor<1x12xf32> {secret.secret}) -> tensor<1x5xf
   } -> tensor<1x5xf32>
   return %0 : tensor<1x5xf32>
 }
+
+// The sum of squares of an L2 norm, with the square inside the reduction.
+func.func @sum_of_squares(%x: tensor<3x5xf32> {secret.secret}) -> tensor<3xf32> {
+  %zero = arith.constant 0.0 : f32
+  %two = arith.constant 2.0 : f32
+  %e = tensor.empty() : tensor<3xf32>
+  %init = linalg.fill ins(%zero : f32) outs(%e : tensor<3xf32>) -> tensor<3xf32>
+  %0 = linalg.generic {indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>, affine_map<(d0, d1) -> (d0)>], iterator_types = ["parallel", "reduction"]} ins(%x : tensor<3x5xf32>) outs(%init : tensor<3xf32>) {
+  ^bb0(%in: f32, %out: f32):
+    %abs = math.absf %in : f32
+    %sq = math.powf %abs, %two : f32
+    %sum = arith.addf %sq, %out : f32
+    linalg.yield %sum : f32
+  } -> tensor<3xf32>
+  return %0 : tensor<3xf32>
+}
