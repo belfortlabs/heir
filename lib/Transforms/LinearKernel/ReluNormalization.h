@@ -1,10 +1,8 @@
 #ifndef LIB_TRANSFORMS_LINEARKERNEL_RELUNORMALIZATION_H_
 #define LIB_TRANSFORMS_LINEARKERNEL_RELUNORMALIZATION_H_
 
-#include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
-#include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
-#include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
-#include "mlir/include/mlir/Pass/Pass.h"                 // from @llvm-project
+#include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"  // from @llvm-project
+#include "mlir/include/mlir/Pass/Pass.h"               // from @llvm-project
 
 namespace mlir {
 namespace heir {
