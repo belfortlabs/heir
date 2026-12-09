@@ -2,8 +2,8 @@
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
 // The functions of Cyclops' planner/include/cyclops_planner.h (at commit
-// f8b6b7b82f1522514adb7e01bec2ca606d3948be of Cyclops, which has the MaxPool
-// functions), and the constants HEIR uses, for loading the planner at run time.
+// 216cd0969ac80da93c8a12e1b2f35e9bf64f2b56), and the constants HEIR uses, for
+// loading the planner at run time.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
 
@@ -46,6 +46,8 @@ typedef struct {
   int64_t level;
   int64_t key_mode;
   int64_t required_num_aux;
+  int64_t conjugate;
+  int64_t rotated_operand;
 } cyclops_key;
 
 typedef struct cyclops_params cyclops_params;
@@ -121,6 +123,10 @@ int cyclops_add_mod1_required_keys(cyclops_evk_request* request,
 int cyclops_expand_parameter_set(const char* parameter_set,
                                  const char* bootstrap_profile, char** expanded,
                                  char** error);
+int cyclops_resnet20_plan(cyclops_evk_request* request,
+                          const char* parameter_set, int word_bits,
+                          int relu_alpha, int relu_chebyshev, char** plan,
+                          char** error);
 
 typedef struct {
   int total_slots;
