@@ -442,8 +442,7 @@ bool isStaticSlice(tensor::ExtractSliceOp slice) {
   return !hasDynamic(slice.getStaticOffsets()) &&
          !hasDynamic(slice.getStaticSizes()) &&
          !hasDynamic(slice.getStaticStrides()) &&
-         slice.getSourceType().hasStaticShape() &&
-         slice.getResultType().getRank() > 0;
+         slice.getSourceType().hasStaticShape();
 }
 
 // For a slice that drops unit dimensions: the source axes that each result
