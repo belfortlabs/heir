@@ -543,6 +543,18 @@ struct CheddarConfigureCryptoContext
       signalPassFailure();
       return;
     }
+    // Cyclops is only targeted with 32-bit words: its kernels are written
+    // for them, and a 64-bit chain doubles every plaintext and key.
+    if (useCyclopsRuntime && parameterSet->getWordBitsOrDefault() != 32) {
+      entry.emitOpError()
+          << "the Cyclops runtime requires a parameter set of 32-bit words, "
+             "but this one has "
+          << parameterSet->getWordBitsOrDefault()
+          << "-bit words; compile with the built-in Cyclops chain or a "
+             "32-bit cheddar-parameter-file";
+      signalPassFailure();
+      return;
+    }
     int64_t defaultEncLevel =
         parameterSet->getDefaultEncryptionLevelOrDefault();
 

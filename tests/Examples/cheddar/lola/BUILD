@@ -18,7 +18,7 @@ heir_opt(
     pass_flags = [
         "--annotate-module=backend=cheddar scheme=ckks",
         "--linalg-canonicalizations",
-        "--torch-linalg-to-ckks=min-slot-count=2048",
+        "--torch-linalg-to-ckks=min-slot-count=2048 cheddar-generated-chain=true",
         "--scheme-to-cheddar=entry-function=lola",
         "--cheddar-to-emitc",
     ],

@@ -1,6 +1,6 @@
-// RUN: heir-opt --generate-param-ckks="first-mod-bits=55 scaling-mod-bits=40 min-slot-count=8" %s | FileCheck %s
+// RUN: heir-opt --generate-param-ckks="first-mod-bits=55 scaling-mod-bits=40 min-slot-count=8 cheddar-generated-chain=true" %s | FileCheck %s
 
-// A Cheddar bootstrap extends the generated Q chain with its CtS, EvalMod,
+// With cheddar-generated-chain, a Cheddar bootstrap extends the generated Q chain with its CtS, EvalMod,
 // and StC levels and records the split consumed by context configuration.
 // The last twelve primes must have the extra precision needed by CtS/EvalMod.
 // Their size must also participate in security sizing: an all-40-bit chain

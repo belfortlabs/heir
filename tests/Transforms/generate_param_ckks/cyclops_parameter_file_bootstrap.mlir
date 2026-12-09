@@ -1,4 +1,4 @@
-// RUN: heir-opt --generate-param-ckks="cheddar-parameter-file=%S/../../Parameters/cyclops/bootparam_35bit_14lvl.json min-slot-count=8" %s | FileCheck %s
+// RUN: heir-opt --generate-param-ckks="cheddar-parameter-file=%S/../../../lib/Parameters/Cheddar/data/bootparam_35bit_14lvl.json min-slot-count=8" %s | FileCheck %s
 
 // A bootstrapping program takes the largest ring, whose profile carries the
 // bootstrap chain: 15 residual levels plus 3 StC + 8 EvalMod + 5 CtS levels

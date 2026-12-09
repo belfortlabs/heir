@@ -1,4 +1,4 @@
-// RUN: heir-opt --annotate-module="backend=cheddar scheme=ckks" --mlir-to-ckks="min-slot-count=8192 greedy-level-budget=6 greedy-bootstrap-waterline=3" --scheme-to-cheddar="entry-function=bootstrap log-message-ratio=1" %s | FileCheck %s
+// RUN: heir-opt --annotate-module="backend=cheddar scheme=ckks" --mlir-to-ckks="min-slot-count=8192 greedy-level-budget=6 greedy-bootstrap-waterline=3 cheddar-generated-chain=true" --scheme-to-cheddar="entry-function=bootstrap log-message-ratio=1" %s | FileCheck %s
 
 // Exercise parameter generation and context configuration together. The
 // generated Q chain must be deep enough for 4 CtS + 8 EvalMod + 2 StC levels;

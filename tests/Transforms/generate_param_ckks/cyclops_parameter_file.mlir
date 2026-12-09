@@ -1,4 +1,4 @@
-// RUN: heir-opt --generate-param-ckks="cheddar-parameter-file=%S/../../Parameters/cyclops/bootparam_35bit_14lvl.json min-slot-count=1024" %s | FileCheck %s
+// RUN: heir-opt --generate-param-ckks="cheddar-parameter-file=%S/../../../lib/Parameters/Cheddar/data/bootparam_35bit_14lvl.json min-slot-count=1024" %s | FileCheck %s
 
 // A two-level program on a 32-bit Cyclops chain. The smallest ring that holds
 // three levels at 1024 slots is logN 13 (its profile holds three residual

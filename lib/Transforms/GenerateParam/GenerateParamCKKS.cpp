@@ -2,6 +2,8 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "lib/Analysis/LevelAnalysis/LevelAnalysis.h"
 #include "lib/Analysis/RangeAnalysis/RangeAnalysis.h"
@@ -12,12 +14,20 @@
 #include "lib/Dialect/Cheddar/IR/CheddarAttributes.h"
 #include "lib/Dialect/HEIRInterfaces.h"
 #include "lib/Dialect/Mgmt/IR/MgmtAttributes.h"
+#include "lib/Dialect/Mgmt/IR/MgmtDialect.h"
+#include "lib/Dialect/Mgmt/Transforms/AnnotateMgmt.h"
 #include "lib/Dialect/ModuleAttributes.h"
 #include "lib/Parameters/CKKS/Params.h"
+#include "lib/Parameters/Cheddar/ChainParameterFile.h"
+#include "lib/Parameters/Cheddar/DefaultCyclopsParameters.h"
 #include "lib/Parameters/Cheddar/ParameterFile.h"
+#include "lib/Parameters/RLWEParams.h"
 #include "lib/Utils/LogArithmetic.h"
+#include "llvm/include/llvm/ADT/SmallVector.h"             // from @llvm-project
+#include "llvm/include/llvm/ADT/Twine.h"                   // from @llvm-project
 #include "llvm/include/llvm/Support/Debug.h"               // from @llvm-project
 #include "llvm/include/llvm/Support/DebugLog.h"            // from @llvm-project
+#include "llvm/include/llvm/Support/Error.h"               // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlow/Utils.h"     // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlowFramework.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"                 // from @llvm-project
@@ -26,7 +36,9 @@
 #include "mlir/include/mlir/IR/Diagnostics.h"              // from @llvm-project
 #include "mlir/include/mlir/IR/Operation.h"                // from @llvm-project
 #include "mlir/include/mlir/IR/Value.h"                    // from @llvm-project
+#include "mlir/include/mlir/Pass/PassManager.h"            // from @llvm-project
 #include "mlir/include/mlir/Support/LLVM.h"                // from @llvm-project
+#include "mlir/include/mlir/Support/LogicalResult.h"       // from @llvm-project
 #include "mlir/include/mlir/Support/WalkResult.h"          // from @llvm-project
 
 // IWYU pragma: begin_keep
@@ -67,6 +79,32 @@ constexpr int kCheddarBootArithmeticLevels =
 constexpr int kCheddarBootModBits = 50;
 constexpr int kCheddarBootOverhead =
     kCheddarBootNumCts + kCheddarBootNumStc + kCheddarBootEvalModLevels;
+
+constexpr int kDefaultScalingModBits = 45;
+
+// The largest prime of a model chain modeling a parameter file: a model
+// prime is one 64-bit modulus, and HEIR's own chains use primes of at most
+// 60 bits.
+constexpr int kMaxModelPrimeBits = 60;
+
+// The bootstrap message ratio for a parameter file that does not state one:
+// log2(q0 / scale) less two bits. A smaller ratio puts large messages at the
+// edge of EvalMod's approximation domain, a larger one leaves too little
+// room above the noise floor; two bits below the headroom balanced the two
+// on scale-snu chains.
+constexpr double kLogMessageRatioMargin = 2.0;
+
+DenseI64ArrayAttr primesAttr(MLIRContext* context,
+                             const std::vector<uint64_t>& primes) {
+  SmallVector<int64_t> values(primes.begin(), primes.end());
+  return DenseI64ArrayAttr::get(context, values);
+}
+
+std::optional<int64_t> optionalField(int value) {
+  if (value < 0) return std::nullopt;
+  return value;
+}
+
 }  // namespace
 
 struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
@@ -127,12 +165,239 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
                             builder.getI64IntegerAttr(1LL << (logN - 1)));
   }
 
+  // Takes the modulus chain from a CHEDDAR parameter file. The passes that
+  // read ckks.scheme_param after this one assume one prime per level:
+  // secret-to-ckks builds the ciphertext type's RNS ring from one modulus per
+  // level, and populate-scale and validate-scale read each level's log2 size.
+  // A file's level can span several primes, so ckks.scheme_param gets one
+  // model prime per level instead, sized to the file's modulus growth at that
+  // level (its level-0 modulus, capped at kMaxModelPrimeBits, for level 0).
+  // The file's own primes and level layout go into cheddar.parameter_set,
+  // which the Cheddar backend reads.
+  LogicalResult importCheddarParameters(int computeMaxLevel,
+                                        bool hasBootstrap) {
+    Operation* module = getOperation();
+    MLIRContext* context = &getContext();
+    // Without a file the chain is the built-in Cyclops one.
+    std::string fileName = cheddarParameterFile.empty()
+                               ? "the built-in Cyclops parameter set"
+                               : cheddarParameterFile.getValue();
+    llvm::Expected<cheddar::ParameterFile> file =
+        cheddarParameterFile.empty()
+            ? cheddar::ParameterFile::parse(
+                  cheddar::defaultCyclopsParameterFile(), fileName)
+            : cheddar::ParameterFile::load(cheddarParameterFile);
+    if (!file) return module->emitError() << llvm::toString(file.takeError());
+    if (scalingModBits != 0 && scalingModBits != file->logDefaultScale)
+      return module->emitError()
+             << "scaling-mod-bits=" << static_cast<int>(scalingModBits)
+             << " conflicts with the " << file->logDefaultScale
+             << "-bit scale of " << fileName;
+
+    int minLogDegree = 0;
+    while ((int64_t{1} << minLogDegree) <
+           2 * static_cast<int64_t>(minSlotCount))
+      ++minLogDegree;
+    const cheddar::RingProfile* profile =
+        file->selectProfile(minLogDegree, computeMaxLevel, hasBootstrap);
+    if (!profile) {
+      InFlightDiagnostic diagnostic = module->emitError();
+      diagnostic << "no ring profile in " << fileName << " holds "
+                 << computeMaxLevel << " levels"
+                 << (hasBootstrap ? " plus the bootstrap chain" : "")
+                 << " at logN >= " << minLogDegree << "; the file offers";
+      for (const cheddar::RingProfile& candidate : file->profiles) {
+        diagnostic << " logN " << candidate.logDegree << ": "
+                   << candidate.defaultEncryptionLevel << " levels";
+        if (file->hasBootstrap(candidate))
+          diagnostic << " (" << file->topLevel(candidate, true)
+                     << " with bootstrapping)";
+        diagnostic << ",";
+      }
+      return diagnostic;
+    }
+    // A bootstrap lands at a fixed level of the file's chain, and HEIR's
+    // level model puts bootstrap outputs at the program's top level. A
+    // program whose deepest stretch between bootstraps is shorter than the
+    // residual chain is placed at the top of the chain so its bootstraps land
+    // where the runtime's do, and its lowest levels go unused. Without a
+    // bootstrap the program computes on the chain's lowest levels, up to its
+    // own depth. Either way the top is pinned so that later level annotation
+    // keeps the program where the chain was sized.
+    if (hasBootstrap) computeMaxLevel = file->topLevel(*profile, true);
+    OpBuilder builder(context);
+    module->setAttr(mgmt::MgmtDialect::kTopLevelAttrName,
+                    builder.getI64IntegerAttr(computeMaxLevel));
+    OpPassManager annotate("builtin.module");
+    annotate.addPass(mgmt::createAnnotateMgmt());
+    if (failed(runPipeline(annotate, module))) return failure();
+    // A program that does not bootstrap is given the levels it uses where the
+    // runtime accepts a prefix of the chain (see ParameterFile::prefixChains).
+    std::vector<cheddar::LevelLayout> layout = file->levels;
+    if (!hasBootstrap && file->prefixChains) layout.resize(computeMaxLevel + 1);
+    int64_t defaultEncryptionLevel =
+        hasBootstrap ? profile->defaultEncryptionLevel : computeMaxLevel;
+    LDBG() << "Selected ring profile logN=" << profile->logDegree << " with "
+           << layout.size() << " levels";
+
+    // The file fixes the level-0 headroom; report when the program's values
+    // at level 0 are known to need more, the way an explicit first-mod-bits
+    // choice is checked.
+    double headroom = file->log2Modulus(layout[0]) - file->logDefaultScale;
+    if (std::optional<int> extraBits = getExtraBitsForLevel0();
+        extraBits && *extraBits > headroom)
+      module->emitWarning()
+          << "Range analysis indicates that level 0 must be larger than the "
+             "scaling modulus by at least "
+          << *extraBits << " bits, but " << fileName << " leaves " << headroom
+          << " bits";
+
+    int ringDim = 1 << profile->logDegree;
+    std::vector<int64_t> existing;
+    std::vector<int64_t> qi;
+    std::vector<int64_t> pi;
+    std::vector<double> logqi;
+    std::vector<double> logpi;
+    // findPrime returns a larger prime when no NTT-friendly prime of the
+    // requested size exists, which would model a growth the file does not
+    // have, so a model prime must come out at the size it models.
+    auto modelPrime = [&](int bits,
+                          const llvm::Twine& what) -> FailureOr<int64_t> {
+      if (bits >= 1 && bits <= kMaxModelPrimeBits) {
+        int64_t prime = findPrime(bits, ringDim, existing);
+        if (std::llround(std::log2(prime)) == bits) {
+          existing.push_back(prime);
+          return prime;
+        }
+      }
+      module->emitError() << fileName << ": " << what << " is " << bits
+                          << " bits, which no model prime at logN "
+                          << profile->logDegree << " can have";
+      return failure();
+    };
+    for (size_t level = 0; level < layout.size(); ++level) {
+      int bits = std::llround(file->log2ModulusGrowth(layout, level));
+      // Nothing rescales by the level-0 modulus: the model reads its size
+      // only as the room above the scale, so a smaller model prime keeps
+      // that bound conservative. A 32-bit chain's level 0 can hold more
+      // bits than one model prime.
+      if (level == 0) bits = std::min(bits, kMaxModelPrimeBits);
+      FailureOr<int64_t> prime =
+          modelPrime(bits, "the modulus growth at level " + llvm::Twine(level));
+      if (failed(prime)) return failure();
+      qi.push_back(*prime);
+      logqi.push_back(std::log2(*prime));
+    }
+    for (uint64_t aux : file->auxPrimes) {
+      int bits = std::llround(std::log2(static_cast<double>(aux)));
+      FailureOr<int64_t> prime =
+          modelPrime(bits, "auxiliary prime " + llvm::Twine(aux));
+      if (failed(prime)) return failure();
+      pi.push_back(*prime);
+      logpi.push_back(std::log2(*prime));
+    }
+    int dnum =
+        static_cast<int>(std::ceil(static_cast<double>(qi.size()) / pi.size()));
+    ckks::SchemeParam schemeParam(
+        RLWESchemeParam(ringDim, layout.size() - 1, logqi, qi, dnum, logpi, pi,
+                        usePublicKey, /*encryptionTechniqueExtended=*/true),
+        file->logDefaultScale);
+    LDBG() << "Scheme Param (model chain):\n" << schemeParam;
+
+    module->setAttr(kRequestedSlotCountAttrName,
+                    builder.getI64IntegerAttr(minSlotCount));
+    module->setAttr(kActualSlotCountAttrName,
+                    builder.getI64IntegerAttr(ringDim / 2));
+    module->setAttr(ckks::CKKSDialect::kSchemeParamAttrName,
+                    ckks::SchemeParamAttr::get(
+                        context, profile->logDegree,
+                        DenseI64ArrayAttr::get(context, ArrayRef(qi)),
+                        DenseI64ArrayAttr::get(context, ArrayRef(pi)),
+                        file->logDefaultScale,
+                        usePublicKey ? ckks::CKKSEncryptionType::pk
+                                     : ckks::CKKSEncryptionType::sk,
+                        ckks::CKKSEncryptionTechnique::extended,
+                        /*moduliPerLevel=*/nullptr));
+
+    SmallVector<int32_t> levelConfig;
+    for (const cheddar::LevelLayout& level : layout) {
+      levelConfig.push_back(level.numMain);
+      levelConfig.push_back(level.numTerminal);
+    }
+    DenseI32ArrayAttr additionalBase;
+    if (file->additionalBase != cheddar::LevelLayout{})
+      additionalBase = builder.getDenseI32ArrayAttr(
+          {file->additionalBase.numMain, file->additionalBase.numTerminal});
+    // Rings that do not bootstrap keep a single secret: the sparse companion
+    // takes the dense weight.
+    int64_t sparseHammingWeight =
+        hasBootstrap ? file->boot->sparseHammingWeight : profile->hammingWeight;
+    module->setAttr(
+        cheddar::kParameterSetAttrName,
+        cheddar::ParameterSetAttr::get(
+            context, profile->logDegree, file->logDefaultScale,
+            primesAttr(context, file->mainPrimes),
+            primesAttr(context, file->auxPrimes),
+            file->terminalPrimes.empty()
+                ? DenseI64ArrayAttr()
+                : primesAttr(context, file->terminalPrimes),
+            builder.getDenseI32ArrayAttr(levelConfig), file->wordBits(),
+            defaultEncryptionLevel, additionalBase,
+            optionalField(file->defaultNumAux),
+            file->levelSpecificKs ? builder.getBoolAttr(*file->levelSpecificKs)
+                                  : BoolAttr(),
+            optionalField(file->maxKeySwitchAux),
+            profile->maxLogPq > 0.0 ? builder.getF64FloatAttr(profile->maxLogPq)
+                                    : FloatAttr(),
+            profile->hammingWeight, sparseHammingWeight, /*boot=*/false,
+            /*numCtsLevels=*/std::nullopt, /*numStcLevels=*/std::nullopt));
+    if (!hasBootstrap) return success();
+
+    const cheddar::BootstrapConfig& boot = *file->boot;
+    int64_t logMessageRatio = boot.logMessageRatio;
+    if (logMessageRatio <= 0) {
+      logMessageRatio =
+          static_cast<int64_t>(std::floor(headroom - kLogMessageRatioMargin));
+      if (logMessageRatio <= 0)
+        return module->emitError()
+               << fileName << " leaves " << headroom
+               << " bits between q0 and the scale, too few for a bootstrap";
+    }
+    cheddar::EvalModAttr evalMod;
+    if (boot.evalMod.present) {
+      const cheddar::EvalModConfig& config = boot.evalMod;
+      evalMod = cheddar::EvalModAttr::get(
+          context,
+          config.type.empty() ? StringAttr()
+                              : builder.getStringAttr(config.type),
+          optionalField(config.degree), optionalField(config.interval),
+          optionalField(config.logIntervalReduction),
+          optionalField(config.invDegree),
+          config.invType.empty() ? StringAttr()
+                                 : builder.getStringAttr(config.invType),
+          config.invInterval < 0.0
+              ? FloatAttr()
+              : builder.getF64FloatAttr(config.invInterval));
+    }
+    module->setAttr(cheddar::kBootstrapConfigAttrName,
+                    cheddar::BootstrapConfigAttr::get(
+                        context, boot.numCtsLevels, boot.numStcLevels,
+                        boot.numEvalModLevels, logMessageRatio, evalMod));
+    return success();
+  }
+
   void runOnOperation() override {
     LDBG() << "Starting generate-param-ckks pass";
 
     std::optional<int> maxLevel = getMaxLevel(getOperation());
     LDBG() << "Max level identified as " << maxLevel;
 
+    if (!parameterFile.empty() && !cheddarParameterFile.empty()) {
+      getOperation()->emitError(
+          "parameter-file and cheddar-parameter-file cannot both be given");
+      signalPassFailure();
+      return;
+    }
     if (!parameterFile.empty()) {
       for (StringRef existingAttrName :
            {StringRef(ckks::CKKSDialect::kSchemeParamAttrName),
@@ -243,6 +508,36 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
       return;
     }
 
+    bool hasBootstrap = containsBootstrap(getOperation());
+    bool cheddarTarget = moduleIsCheddar(getOperation());
+    if (!cheddarTarget &&
+        (!cheddarParameterFile.empty() || cheddarGeneratedChain)) {
+      getOperation()->emitError()
+          << (cheddarGeneratedChain ? "cheddar-generated-chain"
+                                    : "cheddar-parameter-file")
+          << " requires a Cheddar backend module (annotate-module "
+             "backend=cheddar)";
+      signalPassFailure();
+      return;
+    }
+    if (cheddarGeneratedChain && !cheddarParameterFile.empty()) {
+      getOperation()->emitError(
+          "cheddar-parameter-file and cheddar-generated-chain cannot both be "
+          "given");
+      signalPassFailure();
+      return;
+    }
+    // A Cheddar module's chain comes from a parameter file, the one named or
+    // the built-in Cyclops chain of 32-bit words, unless a generated chain of
+    // 64-bit words is asked for (scale-snu runtime only).
+    if (cheddarTarget && !cheddarGeneratedChain) {
+      if (failed(importCheddarParameters(maxLevel.value_or(0), hasBootstrap)))
+        signalPassFailure();
+      return;
+    }
+
+    if (scalingModBits == 0) scalingModBits = kDefaultScalingModBits;
+
     if (firstModBits == 0 || validateFirstModBits) {
       auto extraBits = getExtraBitsForLevel0();
       if (!extraBits.has_value()) {
@@ -272,26 +567,18 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
     // below. Widening it would desync the packed layouts from the ciphertexts.
     int64_t requestedSlotCount = minSlotCount;
 
-    // for lattigo, defaults to extended encryption technique
-    bool cheddarTarget = moduleIsCheddar(getOperation());
-    bool hasBootstrap = containsBootstrap(getOperation());
     // Lattigo and scale-snu/cheddar use the extended-encryption CKKS
-    // parameter path, and their bootstrap configurations require
-    // LogN >= 14.
+    // parameter path, and their bootstrap configurations require LogN >= 14,
+    // i.e., ringDim >= 16384. Since ringDim is computed from minSlotCount
+    // (minRingDim = 2 * minSlotCount), we bump minSlotCount to 8192 if
+    // bootstrapping is present.
     if (moduleIsLattigo(getOperation()) || cheddarTarget) {
       encryptionTechniqueExtended = true;
-      LDBG() << "For lattigo, fixing extended encryption technique";
-
-      // Lattigo bootstrapping requires LogN >= 14, i.e., ringDim >= 16384.
-      // Since ringDim is computed from minSlotCount (minRingDim = 2 *
-      // minSlotCount), we bump minSlotCount to 8192 if bootstrapping is
-      // present.
-      if (containsBootstrap(getOperation())) {
-        if (minSlotCount < 8192) {
-          LDBG() << "Lattigo bootstrapping detected, bumping minSlotCount from "
-                 << minSlotCount << " to 8192";
-          minSlotCount = 8192;
-        }
+      LDBG() << "For lattigo/cheddar, fixing extended encryption technique";
+      if (hasBootstrap && minSlotCount < 8192) {
+        LDBG() << "Bootstrapping detected, bumping minSlotCount from "
+               << minSlotCount << " to 8192";
+        minSlotCount = 8192;
       }
     }
 

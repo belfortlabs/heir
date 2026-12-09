@@ -71,14 +71,31 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
       llvm::cl::init(55)};
   PassOptions::Option<int> scalingModBits{
       *this, "scaling-mod-bits",
-      llvm::cl::desc("The number of bits in the scaling modulus for CKKS"),
-      llvm::cl::init(45)};
+      llvm::cl::desc("The number of bits in the scaling modulus for CKKS. 0 "
+                     "selects 45 bits, or the scale of the Cheddar parameter "
+                     "file, which any other value must equal"),
+      llvm::cl::init(0)};
   PassOptions::Option<std::string> parameterFile{
       *this, "parameter-file",
       llvm::cl::desc(
           "Path to a YAML or JSON file containing static CKKS scheme "
           "parameters"),
       llvm::cl::init("")};
+  PassOptions::Option<std::string> cheddarParameterFile{
+      *this, "cheddar-parameter-file",
+      llvm::cl::desc(
+          "Take the CKKS modulus chain and the Cheddar runtime parameter set "
+          "from this parameter file (a scale-snu/cheddar-fhe bootparam JSON "
+          "or a Cyclops multi-profile parameter set) instead of the built-in "
+          "Cyclops chain of 32-bit words; Cheddar backend only"),
+      llvm::cl::init("")};
+  PassOptions::Option<bool> cheddarGeneratedChain{
+      *this, "cheddar-generated-chain",
+      llvm::cl::desc(
+          "Generate a Cheddar backend module's modulus chain with one prime "
+          "of a 64-bit word per level instead of taking it from a parameter "
+          "file; scale-snu runtime only, Cyclops requires 32-bit words"),
+      llvm::cl::init(false)};
   PassOptions::Option<int> bfvModBits{
       *this, "bfv-mod-bits",
       llvm::cl::desc("The number of bits for all moduli for B/FV"),

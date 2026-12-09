@@ -18,7 +18,7 @@ heir_opt(
         "--ext-const-threshold=1",
         "--annotate-module=backend=cheddar scheme=ckks",
         "--linalg-canonicalizations",
-        "--torch-linalg-to-ckks=min-slot-count=1024 greedy-level-budget=10",
+        "--torch-linalg-to-ckks=min-slot-count=1024 greedy-level-budget=10 cheddar-generated-chain=true",
         "--scheme-to-cheddar=entry-function=mnist",
         "--cheddar-to-emitc",
     ],
