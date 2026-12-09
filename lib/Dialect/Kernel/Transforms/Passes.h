@@ -4,6 +4,7 @@
 // IWYU pragma: begin_keep
 #include "lib/Dialect/Kernel/IR/KernelDialect.h"
 #include "lib/Dialect/Kernel/Transforms/PrepareLinearTransforms.h"
+#include "lib/Dialect/Kernel/Transforms/PrepareMaxPools.h"
 // IWYU pragma: end_keep
 
 namespace mlir {

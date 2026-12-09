@@ -456,3 +456,18 @@ func.func @test_eval_poly(
   %result = cheddar.eval_poly %ctx, %ct, %evk, %out {coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64} : (!cheddar.context, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
+
+// CHECK: @test_prepared_max_pool
+func.func @test_prepared_max_pool(
+    %ctx: !cheddar.boot_context,
+    %ct: tensor<1x!cheddar.ciphertext>,
+    %evk: !cheddar.evk_map,
+    %out: tensor<1x!cheddar.ciphertext>) -> tensor<1x!cheddar.ciphertext> {
+  %dest = tensor.empty() : tensor<!cheddar.max_pool>
+  // CHECK: %[[POOL:.*]] = cheddar.prepare_max_pool
+  // CHECK-SAME: level = 4 : i64, levelConsumption = 3 : i64
+  %pool = cheddar.prepare_max_pool %ctx, %dest {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, dilation = 1 : i64, ceil_mode = false, level = 4 : i64, levelConsumption = 3 : i64, value_bound = 0.5 : f64} : (!cheddar.boot_context, tensor<!cheddar.max_pool>) -> tensor<!cheddar.max_pool>
+  // CHECK: cheddar.apply_prepared_max_pool %{{.*}}, %{{.*}}, %{{.*}}, %[[POOL]], %{{.*}}
+  %result = cheddar.apply_prepared_max_pool %ctx, %ct, %evk, %pool, %out : (!cheddar.boot_context, tensor<1x!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.max_pool>, tensor<1x!cheddar.ciphertext>) -> tensor<1x!cheddar.ciphertext>
+  return %result : tensor<1x!cheddar.ciphertext>
+}

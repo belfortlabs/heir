@@ -48,6 +48,7 @@ constexpr ::llvm::StringLiteral kBootstrapSlotsAttrName =
     "cheddar.bootstrap_slots";
 constexpr ::llvm::StringLiteral kLinearTransformKeysAttrName =
     "cheddar.linear_transform_keys";
+constexpr ::llvm::StringLiteral kMaxPoolKeysAttrName = "cheddar.max_pool_keys";
 
 // What cheddar-plan-evaluation-keys leaves in place of the attributes above:
 // the resolved key list, as flat (family, rot_idx, level, key_mode,

@@ -13,6 +13,7 @@ cc_library(
     hdrs = ["Passes.h"],
     deps = [
         ":PrepareLinearTransforms",
+        ":PrepareMaxPools",
         ":pass_inc_gen",
         "@heir//lib/Dialect/Kernel/IR:Dialect",
     ],
@@ -33,6 +34,23 @@ cc_library(
         "@llvm-project//mlir:Pass",
         "@llvm-project//mlir:Support",
         "@llvm-project//mlir:TensorDialect",
+    ],
+)
+
+cc_library(
+    name = "PrepareMaxPools",
+    srcs = ["PrepareMaxPools.cpp"],
+    hdrs = ["PrepareMaxPools.h"],
+    deps = [
+        ":pass_inc_gen",
+        "@heir//lib/Dialect:HEIRInterfaces",
+        "@heir//lib/Dialect:ModuleAttributes",
+        "@heir//lib/Dialect/Kernel/IR:Dialect",
+        "@heir//lib/Dialect/LWE/IR:Dialect",
+        "@heir//lib/Target/CompilationTarget",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:Pass",
+        "@llvm-project//mlir:Support",
     ],
 )
 

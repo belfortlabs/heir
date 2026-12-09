@@ -46,4 +46,28 @@ def Kernel_PreparedLinearTransform : Kernel_Type<"PreparedLinearTransform",
   let assemblyFormat = "`<` `level` `=` $level `,` `slots` `=` $slots `,` `log_bsgs_ratio` `=` $log_bsgs_ratio `>`";
 }
 
+def Kernel_PreparedMaxPool : Kernel_Type<"PreparedMaxPool",
+    "prepared_max_pool", [PlaintextTypeInterface]> {
+  let summary = "A max pool prepared for evaluation by a backend";
+  let description = [{
+    The result of `kernel.prepare_max_pool`: a backend max pool compiled for
+    one input level, ready to be applied to a ciphertext with
+    `kernel.apply_max_pool`.
+
+    - `level`: the input level the pool is compiled for, which must equal the
+      level of the ciphertext it is applied to.
+    - `levels_to_drop`: the levels between the input and the output.
+
+    The type implements PlaintextTypeInterface: a prepared max pool holds only
+    cleartext data (encoded selection matrices and metadata), so
+    split-preprocessing moves its preparation out of the evaluation function.
+  }];
+
+  let parameters = (ins
+    "int64_t":$level,
+    "int64_t":$levels_to_drop
+  );
+  let assemblyFormat = "`<` `level` `=` $level `,` `levels_to_drop` `=` $levels_to_drop `>`";
+}
+
 #endif  // LIB_DIALECT_KERNEL_IR_KERNELTYPES_TD_

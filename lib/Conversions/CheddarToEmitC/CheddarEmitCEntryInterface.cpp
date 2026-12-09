@@ -771,7 +771,7 @@ LogicalResult verifyKeyPlanningMetadata(func::FuncOp setup) {
   for (StringRef stale :
        {cheddar::kRotationKeysAttrName, cheddar::kMultiplicationKeysAttrName,
         cheddar::kLinearTransformKeysAttrName, cheddar::kBootstrapSlotsAttrName,
-        cheddar::kBootstrapConfigAttrName})
+        cheddar::kBootstrapConfigAttrName, cheddar::kMaxPoolKeysAttrName})
     if (setup->hasAttr(stale))
       return setup.emitOpError()
              << "still carries " << stale
@@ -1216,9 +1216,9 @@ struct CheddarEmitCEntryInterfacePass
       if (failed(verifyKeyPlanningMetadata(functions->setup)))
         return signalPassFailure();
       sides = {InterfaceSide::Client, InterfaceSide::Server};
-      extensionIncludes = {"extension/boot/standard/BootContext.h",
-                           "extension/poly/EvalPoly.h",
-                           "extension/linalg/LinearTransform.h"};
+      extensionIncludes = {
+          "extension/boot/standard/BootContext.h", "extension/poly/EvalPoly.h",
+          "extension/linalg/LinearTransform.h", "extension/max/MaxPool.h"};
     }
     for (InterfaceSide side : sides)
       if (failed(buildInterface(module, *functions, runtime, wordType,

@@ -39,4 +39,29 @@ def PrepareLinearTransforms : Pass<"prepare-linear-transforms", "ModuleOp"> {
   ];
 }
 
+def PrepareMaxPools : Pass<"prepare-max-pools", "ModuleOp"> {
+  let summary = "Split kernel.max_pool into prepare and apply";
+  let description = [{
+    Splits each `kernel.max_pool` into a `kernel.prepare_max_pool` and a
+    `kernel.apply_max_pool` of the prepared pool, when the module's target
+    declares `has_kernel_max_pool` and the scheme is CKKS.
+
+    For Cyclops, the preparation constructs and compiles a `MaxPool<word>`,
+    which encodes its selection matrices. This work does not depend on the
+    input. The prepare op implements PlaintextEncodeOpInterface, so a later
+    split-preprocessing pass moves it into the `__preprocessing` helper, and
+    an inference only applies the prepared pool.
+
+    The prepared type records the input level and the level drop, from the
+    LWE types of the pool. The pass checks them against the pool's level
+    model, which the Cheddar target attaches from the Cyclops planner. The
+    pass runs after the CKKS level analysis, which gives the LWE types their
+    modulus chains, and before split-preprocessing. The Cheddar lowering
+    accepts only the prepared form.
+  }];
+  let dependentDialects = [
+    "mlir::heir::kernel::KernelDialect"
+  ];
+}
+
 #endif  // LIB_DIALECT_KERNEL_TRANSFORMS_PASSES_TD_

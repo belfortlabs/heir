@@ -21,6 +21,9 @@
 // CLIENT-CPP: KeyPair KeyGen(const std::shared_ptr<Context>& [[KCTX:v[0-9]+]], const std::optional<::cyclops::prng::Seed>& [[KSEED:v[0-9]+]]) {
 // CLIENT-CPP: split__keygen([[KCTX]], [[KSEED]], {{v[0-9]+}}.storage);
 // CLIENT-CPP: PrepareRotationKey(GetKeyRequest(
+// The server always includes Cyclops' MaxPool, also when the program has no
+// max pool.
+// SERVER-H: #include "extension/max/MaxPool.h"
 // SERVER-H: namespace heir::generated::split::server
 // SERVER-CPP: #include "split_server.h"
 // SERVER-CPP: Context<word>::Create

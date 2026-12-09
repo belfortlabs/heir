@@ -70,3 +70,13 @@ func.func @secret_seed_without_client_context(%ctx: tensor<!context>, %seed: !ch
   %0 = cheddar.create_user_interface %ctx, %seed, %ui : (tensor<!context>, !cheddar.secret_seed, tensor<!ui>) -> tensor<!ui>
   return %0 : tensor<!ui>
 }
+
+// -----
+
+!pool = tensor<!cheddar.max_pool>
+
+func.func @max_pool_consumes_more_than_its_level(%ctx: !cheddar.boot_context, %dest: !pool) -> !pool {
+  // expected-error@below {{level consumption 3 exceeds the input level 2}}
+  %0 = cheddar.prepare_max_pool %ctx, %dest {num_slots = 64 : i64, input_length = 32 : i64, window_size = 2 : i64, stride = 2 : i64, dilation = 1 : i64, ceil_mode = false, level = 2 : i64, levelConsumption = 3 : i64, value_bound = 0.5 : f64} : (!cheddar.boot_context, !pool) -> !pool
+  return %0 : !pool
+}
