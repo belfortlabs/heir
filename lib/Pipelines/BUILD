@@ -171,6 +171,7 @@ cc_library(
         "@heir//lib/Transforms/LinearKernel:DecomposeMinMaxReductions",
         "@heir//lib/Transforms/LinearKernel:DecomposeProductReductions",
         "@heir//lib/Transforms/LinearKernel:DecomposeSecretMatmul",
+        "@heir//lib/Transforms/LinearKernel:ReluNormalization",
         "@heir//lib/Transforms/LinearKernel:StridedLayoutPropagation",
         "@heir//lib/Transforms/MemrefToArith:MemrefToArithRegistration",
         "@heir//lib/Transforms/OperationBalancer",
