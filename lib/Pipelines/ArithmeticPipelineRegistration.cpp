@@ -75,6 +75,7 @@
 #include "lib/Transforms/LinalgFuseLinearOps/LinalgFuseLinearOps.h"
 #include "lib/Transforms/LinearKernel/DecomposeMaxPool.h"
 #include "lib/Transforms/LinearKernel/DecomposeProductReductions.h"
+#include "lib/Transforms/LinearKernel/DecomposeSecretMatmul.h"
 #include "lib/Transforms/LinearKernel/StridedLayoutPropagation.h"
 #include "lib/Transforms/OperationBalancer/OperationBalancer.h"
 #include "lib/Transforms/OptimizeRelinearization/OptimizeRelinearization.h"
@@ -863,6 +864,10 @@ void linalgPreprocessingBuilder(OpPassManager& manager) {
   // pool directly; the taps and maxima this leaves are linear operations and
   // ReLUs.
   manager.addPass(createDecomposeMaxPool());
+  // Before the product is generalized. A product of two secret matrices is
+  // not linear in either; the broadcasts, the elementwise product and the sum
+  // this leaves are operations that strided layouts handle.
+  manager.addPass(createDecomposeSecretMatmul());
   manager.addPass(createInlineActivations());
   manager.addPass(createActivationCanonicalizations());
   manager.addPass(createLinalgCanonicalizations());

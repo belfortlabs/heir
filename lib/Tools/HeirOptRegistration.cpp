@@ -141,6 +141,7 @@
 #include "lib/Transforms/LinearKernel/CountOps.h"
 #include "lib/Transforms/LinearKernel/DecomposeMaxPool.h"
 #include "lib/Transforms/LinearKernel/DecomposeProductReductions.h"
+#include "lib/Transforms/LinearKernel/DecomposeSecretMatmul.h"
 #include "lib/Transforms/LinearKernel/ReluNormalization.h"
 #include "lib/Transforms/LinearKernel/StridedLayoutPropagation.h"
 #include "lib/Transforms/LowerPolynomialEval/LowerPolynomialEval.h"
@@ -511,6 +512,7 @@ void registerAllHEIRPasses() {
   registerLayoutOptimizationPasses();
   registerDecomposeMaxPoolPasses();
   registerDecomposeProductReductionsPasses();
+  registerDecomposeSecretMatmulPasses();
   registerStridedLayoutPropagationPasses();
   registerCountOpsPasses();
   registerReluNormalizationPasses();
