@@ -10,6 +10,7 @@
 #include "lib/Dialect/Mgmt/IR/MgmtOps.h"
 #include "lib/Utils/LogArithmetic.h"
 #include "lib/Utils/MathUtils.h"
+#include "llvm/include/llvm/ADT/STLExtras.h"               // from @llvm-project
 #include "llvm/include/llvm/ADT/STLFunctionalExtras.h"     // from @llvm-project
 #include "llvm/include/llvm/ADT/TypeSwitch.h"              // from @llvm-project
 #include "llvm/include/llvm/Support/Debug.h"               // from @llvm-project
@@ -325,6 +326,16 @@ LogicalResult RangeAnalysis::visitOperation(
     return getLatticeElement(value)->getValue();
   };
 
+  // No bound follows from an operand without one.
+  if (llvm::any_of(operands, [](const RangeLattice* operand) {
+        return operand->getValue().isUnbounded();
+      })) {
+    for (auto result : op->getResults()) {
+      propagate(result, RangeState::getUnbounded());
+    }
+    return success();
+  }
+
   std::optional<RangeState> resultState =
       llvm::TypeSwitch<Operation*, std::optional<RangeState>>(op)
           .Case<arith::AddFOp, arith::AddIOp, arith::SubFOp, arith::SubIOp,
@@ -367,7 +378,8 @@ std::optional<RangeState::RangeType> getRange(Value value,
   if (!lattice) {
     return std::nullopt;
   }
-  if (!lattice->getValue().isInitialized()) {
+  if (!lattice->getValue().isInitialized() ||
+      lattice->getValue().isUnbounded()) {
     return std::nullopt;
   }
   return lattice->getValue().getRange();
