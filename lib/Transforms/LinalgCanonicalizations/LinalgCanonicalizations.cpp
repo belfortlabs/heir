@@ -1007,6 +1007,12 @@ struct MaterializeBroadcasts : public OpRewritePattern<linalg::GenericOp> {
     auto newGenericOp = linalg::GenericOp::create(
         rewriter, genericOp.getLoc(), genericOp.getResultTypes(), newInputs,
         genericOp.getDpsInits(), newMaps, genericOp.getIteratorTypesArray());
+    // Keep the other attributes, such as the domain of an approximation.
+    for (NamedAttribute attr : genericOp->getAttrs()) {
+      if (!newGenericOp->hasAttr(attr.getName())) {
+        newGenericOp->setAttr(attr.getName(), attr.getValue());
+      }
+    }
 
     rewriter.inlineRegionBefore(genericOp.getRegion(), newGenericOp.getRegion(),
                                 newGenericOp.getRegion().begin());
@@ -1621,29 +1627,44 @@ struct SquareToMul : public OpRewritePattern<math::PowFOp> {
   }
 };
 
-// Moves the attributes that describe the approximation of a maximum or
-// minimum reduction from the linalg.generic to the maximum or minimum in its
-// body. Rewrites that build a new generic, such as dropping unit dimensions,
-// keep the body and its attributes but not the attributes of the generic.
-struct AnnotateReductionCombiner : public OpRewritePattern<linalg::GenericOp> {
+// Moves the attributes that describe an approximation from a linalg.generic
+// to the operation in its body that is approximated: the maximum or minimum
+// of a reduction, or the only operation of the body. Rewrites that build a
+// new generic, such as dropping unit dimensions, keep the body and its
+// attributes but not the attributes of the generic.
+struct AnnotateApproximatedOp : public OpRewritePattern<linalg::GenericOp> {
   using OpRewritePattern::OpRewritePattern;
 
   LogicalResult matchAndRewrite(linalg::GenericOp op,
                                 PatternRewriter& rewriter) const override {
     static constexpr StringRef names[] = {"domain_lower", "domain_upper",
                                           "degree"};
-    if (op.getNumReductionLoops() == 0 ||
-        llvm::none_of(names, [&](StringRef name) { return op->hasAttr(name); }))
+    if (llvm::none_of(names, [&](StringRef name) { return op->hasAttr(name); }))
       return failure();
-    Operation* combiner =
-        op.getBody()->getTerminator()->getOperand(0).getDefiningOp();
-    if (!combiner || combiner->getBlock() != op.getBody() ||
-        !isa<arith::MaximumFOp, arith::MinimumFOp, arith::MaxNumFOp,
-             arith::MinNumFOp>(combiner))
-      return failure();
-    rewriter.modifyOpInPlace(combiner, [&] {
+    Block* body = op.getBody();
+    Operation* target = nullptr;
+    if (op.getNumReductionLoops() > 0) {
+      Operation* combiner =
+          body->getTerminator()->getOperand(0).getDefiningOp();
+      if (combiner && combiner->getBlock() == body &&
+          isa<arith::MaximumFOp, arith::MinimumFOp, arith::MaxNumFOp,
+              arith::MinNumFOp>(combiner)) {
+        target = combiner;
+      }
+    } else {
+      for (Operation& nested : *body) {
+        if (nested.hasTrait<OpTrait::IsTerminator>() ||
+            nested.hasTrait<OpTrait::ConstantLike>()) {
+          continue;
+        }
+        if (target) return failure();
+        target = &nested;
+      }
+    }
+    if (!target) return failure();
+    rewriter.modifyOpInPlace(target, [&] {
       for (StringRef name : names) {
-        if (Attribute attr = op->getAttr(name)) combiner->setAttr(name, attr);
+        if (Attribute attr = op->getAttr(name)) target->setAttr(name, attr);
       }
     });
     rewriter.modifyOpInPlace(op, [&] {
@@ -1663,10 +1684,10 @@ struct LinalgCanonicalizations
 
     RewritePatternSet patterns(context);
     patterns.add<
-        AnnotateReductionCombiner, BroadcastToExpandShape,
-        ConstantGatherToMatmul, DropCfAssertInLinalg, FoldBroadcastExtractSlice,
-        FoldConstantBroadcast, FoldConstantFill, FoldConstantLinalgTranspose,
-        FuseConv2DPooling, LinalgGenericToElementwise, LinalgMapToElementwise,
+        AnnotateApproximatedOp, BroadcastToExpandShape, ConstantGatherToMatmul,
+        DropCfAssertInLinalg, FoldBroadcastExtractSlice, FoldConstantBroadcast,
+        FoldConstantFill, FoldConstantLinalgTranspose, FuseConv2DPooling,
+        LinalgGenericToElementwise, LinalgMapToElementwise,
         MaterializeBroadcasts, RepeatingGatherToBroadcast, RewritePReluAsRelu,
         SplitReductionBody, SquareToMul, RewriteTransposedMatvec,
         RewriteTransposedVecmat, ZeroPadNonNegativeMaxPoolInput>(context);
