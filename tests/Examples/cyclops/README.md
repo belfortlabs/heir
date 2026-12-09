@@ -23,9 +23,10 @@ a HEIR envelope. Keys are serialized one at a time. The client retains its
 secret key.
 
 `Evaluate` takes a `DebugSink` pointer (pass `nullptr` for none). Its checkpoint
-contains borrowed ciphertext pointers valid during the callback. The caller
-handles serialization, transport, and client-side decryption; the GPU evaluator
-needs no secret key.
+contains borrowed ciphertext pointers valid during the callback; an array
+element the program has not written yet is a null pointer. The caller handles
+serialization, transport, and client-side decryption; the GPU evaluator needs no
+secret key.
 
 This standalone coverage test builds the generated client and checks ciphertext
 serialization and decryption without evaluating the model. It needs no CUDA
