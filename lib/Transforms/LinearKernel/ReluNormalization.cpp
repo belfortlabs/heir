@@ -415,19 +415,27 @@ struct ReluNormalization : impl::ReluNormalizationBase<ReluNormalization> {
                << "relu-normalization: " << channels << " channels, shift " << k
                << ", ratio " << ratio << ", " << kRungs[chosen].name << "\n");
 
-    Value inverse = channelConstant(b, loc, type, stats.channelDim, inverses);
-    Value scale = channelConstant(b, loc, type, stats.channelDim, scales);
     Value zero = channelConstant(b, loc, type, -1, ArrayRef<double>(0.0));
-    Value scaled = arith::MulFOp::create(b, loc, shifted, inverse);
+    // One bound for the whole tensor is the domain of the approximation, so
+    // no multiplication is needed.
+    bool uniform = channels == 1;
+    Value scaled = shifted;
+    if (!uniform) {
+      Value inverse = channelConstant(b, loc, type, stats.channelDim, inverses);
+      scaled = arith::MulFOp::create(b, loc, shifted, inverse);
+    }
+    double domain = uniform ? scales[0] : 1.0;
     auto unitRelu = arith::MaximumFOp::create(b, loc, scaled, zero);
-    unitRelu->setAttr("domain_lower", b.getF64FloatAttr(-1.0));
-    unitRelu->setAttr("domain_upper", b.getF64FloatAttr(1.0));
+    unitRelu->setAttr("domain_lower", b.getF64FloatAttr(-domain));
+    unitRelu->setAttr("domain_upper", b.getF64FloatAttr(domain));
     if (kRungs[chosen].degree == 0) {
       unitRelu->setAttr("relu_method", b.getStringAttr("composite"));
     } else {
       unitRelu->setAttr("relu_method", b.getStringAttr("polynomial"));
       unitRelu->setAttr("degree", b.getI32IntegerAttr(kRungs[chosen].degree));
     }
+    if (uniform) return unitRelu.getResult();
+    Value scale = channelConstant(b, loc, type, stats.channelDim, scales);
     return arith::MulFOp::create(b, loc, unitRelu.getResult(), scale);
   }
 

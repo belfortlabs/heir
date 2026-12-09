@@ -867,7 +867,8 @@ void cheddarToEmitCPipelineBuilder(OpPassManager& pm) {
   pm.addPass(createReconcileUnrealizedCastsPass());
 }
 
-void linalgPreprocessingBuilder(OpPassManager& manager) {
+void linalgPreprocessingBuilder(OpPassManager& manager,
+                                const ReluNormalizationOptions& reluOptions) {
   // Before the pooling operation is generalized. No layout handles a max
   // pool directly; the taps and maxima this leaves are linear operations and
   // ReLUs.
@@ -881,7 +882,7 @@ void linalgPreprocessingBuilder(OpPassManager& manager) {
   manager.addPass(createLinalgCanonicalizations());
   // Before the fusion, which folds the scales this leaves around each ReLU
   // into the neighbouring linear operations.
-  manager.addPass(createReluNormalization());
+  manager.addPass(createReluNormalization(reluOptions));
   manager.addPass(createLinalgFuseLinearOpsPass());
   manager.addPass(createDropUnitDims());
   manager.addPass(createFoldConstantTensors());
@@ -914,7 +915,11 @@ void ckksToPolynomialPipelineBuilder(OpPassManager& pm) {
 void torchLinalgToCkksBuilder(OpPassManager& manager,
                               const MlirToRLWEPipelineOptions& options) {
   manager.addPass(debug::createDebugValidateNames());
-  linalgPreprocessingBuilder(manager);
+  ReluNormalizationOptions reluOptions;
+  reluOptions.margin = options.reluMargin;
+  reluOptions.tau = options.reluTolerance;
+  reluOptions.mode = options.reluMode;
+  linalgPreprocessingBuilder(manager, reluOptions);
   MlirToRLWEPipelineOptions suboptions;
 
   suboptions.enableArithmetization = true;
