@@ -1,6 +1,6 @@
-// RUN: heir-opt --relu-normalization %s | FileCheck %s
-// RUN: heir-opt --relu-normalization=mode=per-tensor %s | FileCheck %s --check-prefix=TENSOR
-// RUN: heir-opt --relu-normalization=rung=composite %s | FileCheck %s --check-prefix=COMPOSITE
+// RUN: heir-opt --relu-normalization="mode=per-channel tau=0.1" %s | FileCheck %s
+// RUN: heir-opt --relu-normalization="tau=0.1" %s | FileCheck %s --check-prefix=TENSOR
+// RUN: heir-opt --relu-normalization="mode=per-channel rung=composite" %s | FileCheck %s --check-prefix=COMPOSITE
 
 // The bound of a channel is 1.25 times the largest magnitude of its input.
 // The typical input is mean |x| / bound = 0.08, so the cheapest approximation
@@ -8,16 +8,16 @@
 
 // CHECK: func.func @per_channel
 // CHECK: %[[x:.*]] = arith.addf %{{.*}}, %{{.*}} : tensor<1x2x1x2xf32>
-// CHECK-DAG: %[[inverse:.*]] = arith.constant dense<{{\[\[\[\[}}2.000000e-01, 2.000000e-01]], {{\[\[}}1.000000e-01, 1.000000e-01]]]]>
-// CHECK-DAG: %[[scale:.*]] = arith.constant dense<{{\[\[\[\[}}5.000000e+00, 5.000000e+00]], {{\[\[}}1.000000e+01, 1.000000e+01]]]]>
+// CHECK: %[[inverse:.*]] = arith.constant dense<{{\[\[\[\[}}2.000000e-01, 2.000000e-01]], {{\[\[}}1.000000e-01, 1.000000e-01]]]]>
 // CHECK: %[[scaled:.*]] = arith.mulf %[[x]], %[[inverse]]
 // CHECK: %[[relu:.*]] = arith.maximumf %[[scaled]], %{{.*}} {degree = 31 : i32, domain_lower = -1.000000e+00 : f64, domain_upper = 1.000000e+00 : f64, relu_method = "polynomial"}
+// CHECK: %[[scale:.*]] = arith.constant dense<{{\[\[\[\[}}5.000000e+00, 5.000000e+00]], {{\[\[}}1.000000e+01, 1.000000e+01]]]]>
 // CHECK: %[[result:.*]] = arith.mulf %[[relu]], %[[scale]]
 // CHECK: return %[[result]]
 
 // TENSOR: func.func @per_channel
-// TENSOR-DAG: arith.constant dense<1.000000e-01> : tensor<1x2x1x2xf32>
-// TENSOR-DAG: arith.constant dense<1.000000e+01> : tensor<1x2x1x2xf32>
+// TENSOR-NOT: arith.mulf
+// TENSOR: arith.maximumf {{.*}} domain_lower = -1.000000e+01 : f64, domain_upper = 1.000000e+01 : f64
 
 // COMPOSITE: func.func @per_channel
 // COMPOSITE: arith.maximumf {{.*}} {domain_lower = -1.000000e+00 : f64, domain_upper = 1.000000e+00 : f64, relu_method = "composite"}
@@ -31,9 +31,8 @@ func.func @per_channel(%a: tensor<1x2x1x2xf32>, %b: tensor<1x2x1x2xf32>) -> tens
 // Statistics for the whole tensor.
 
 // CHECK: func.func @whole_tensor
-// CHECK-DAG: arith.constant dense<2.000000e-01> : tensor<4xf32>
-// CHECK-DAG: arith.constant dense<5.000000e+00> : tensor<4xf32>
-// CHECK: arith.maximumf {{.*}} {degree = 5 : i32,
+// CHECK-NOT: arith.mulf
+// CHECK: arith.maximumf {{.*}} {degree = 5 : i32, domain_lower = -5.000000e+00 : f64, domain_upper = 5.000000e+00 : f64,
 func.func @whole_tensor(%a: tensor<4xf32>, %b: tensor<4xf32>) -> tensor<4xf32> {
   %zero = arith.constant dense<0.0> : tensor<4xf32>
   %x = arith.addf %a, %b {calib_out_channel_dim = -1 : i64, calib_out_channel_min = [-4.0], calib_out_channel_max = [3.0], calib_out_abs_mean = [2.0]} : tensor<4xf32>
@@ -48,14 +47,10 @@ func.func @whole_tensor(%a: tensor<4xf32>, %b: tensor<4xf32>) -> tensor<4xf32> {
 // CHECK: func.func @relu6
 // CHECK: %[[sum:.*]] = arith.addf %{{.*}}, %{{.*}} : tensor<4xf32>
 // CHECK: %[[x:.*]] = arith.addf %[[sum]], %{{.*}} : tensor<4xf32>
-// CHECK: %[[scaled:.*]] = arith.mulf %[[x]]
-// CHECK: %[[lower:.*]] = arith.maximumf %[[scaled]]
-// CHECK: %[[lower_scaled:.*]] = arith.mulf %[[lower]]
+// CHECK: %[[lower:.*]] = arith.maximumf %[[x]], %{{.*}} domain_lower = -1.375000e+01 : f64, domain_upper = 1.375000e+01 : f64
 // CHECK: %[[shifted:.*]] = arith.subf %[[x]]
-// CHECK: %[[shifted_scaled:.*]] = arith.mulf %[[shifted]]
-// CHECK: %[[upper:.*]] = arith.maximumf %[[shifted_scaled]]
-// CHECK: %[[upper_scaled:.*]] = arith.mulf %[[upper]]
-// CHECK: %[[result:.*]] = arith.subf %[[lower_scaled]], %[[upper_scaled]]
+// CHECK: %[[upper:.*]] = arith.maximumf %[[shifted]], %{{.*}} domain_lower = -1.375000e+01 : f64, domain_upper = 1.375000e+01 : f64
+// CHECK: %[[result:.*]] = arith.subf %[[lower]], %[[upper]]
 // CHECK: return %[[result]]
 func.func @relu6(%a: tensor<4xf32>, %b: tensor<4xf32>) -> tensor<4xf32> {
   %zero = arith.constant dense<0.0> : tensor<4xf32>
@@ -111,8 +106,7 @@ func.func @no_statistics(%x: tensor<4xf32>) -> tensor<4xf32> {
 
 // CHECK: func.func @input_statistics
 // CHECK-SAME: %[[x:.*]]: tensor<4xf32>
-// CHECK: %[[scaled:.*]] = arith.mulf %[[x]]
-// CHECK: arith.maximumf %[[scaled]], %{{.*}} {degree = 5 : i32,
+// CHECK: arith.maximumf %[[x]], %{{.*}} {degree = 5 : i32, domain_lower = -5.000000e+00
 func.func @input_statistics(%x: tensor<4xf32>) -> tensor<4xf32> {
   %zero = arith.constant dense<0.0> : tensor<4xf32>
   %0 = arith.maximumf %x, %zero {calib_in_channel_dim = -1 : i64, calib_in_channel_min = [-4.0], calib_in_channel_max = [3.0], calib_in_abs_mean = [2.0], degree = 63 : i32, domain_lower = -8.0 : f64, domain_upper = 8.0 : f64} : tensor<4xf32>
@@ -143,11 +137,8 @@ func.func @argument(%x: tensor<2x2xf32> {calib.out_channel_dim = 0 : i64, calib.
 // CHECK: %[[a:.*]] = arith.addf %{{.*}}, %{{.*}} : tensor<4xf32>
 // CHECK: %[[b:.*]] = arith.subf %{{.*}}, %{{.*}} : tensor<4xf32>
 // CHECK: %[[difference:.*]] = arith.subf %[[a]], %[[b]]
-// CHECK: arith.constant dense<3.750000e+00> : tensor<4xf32>
-// CHECK: %[[scaled:.*]] = arith.mulf %[[difference]]
-// CHECK: %[[relu:.*]] = arith.maximumf %[[scaled]]
-// CHECK: %[[relu_scaled:.*]] = arith.mulf %[[relu]]
-// CHECK: %[[result:.*]] = arith.addf %[[b]], %[[relu_scaled]]
+// CHECK: %[[relu:.*]] = arith.maximumf %[[difference]], %{{.*}} domain_lower = -3.750000e+00 : f64, domain_upper = 3.750000e+00 : f64
+// CHECK: %[[result:.*]] = arith.addf %[[b]], %[[relu]]
 // CHECK: return %[[result]]
 func.func @maximum_of_two(%x: tensor<4xf32>, %y: tensor<4xf32>) -> tensor<4xf32> {
   %a = arith.addf %x, %y {calib_out_channel_dim = -1 : i64, calib_out_channel_min = [-4.0], calib_out_channel_max = [4.0], calib_out_abs_mean = [2.0]} : tensor<4xf32>
