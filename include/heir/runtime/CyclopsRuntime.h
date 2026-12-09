@@ -131,7 +131,9 @@ EvaluationKeys<Word> readKeys(const Parameter<Word>& parameter,
 
 // Encrypted intermediate values for debugging. The evaluator passes them to
 // the callback for client-side decryption; it does not need the secret key.
-// Ciphertext pointers are valid only for the duration of the callback.
+// Ciphertext pointers are valid only for the duration of the callback. An
+// element of a ciphertext array that the program has not written yet is
+// reported as a null pointer, so the other elements keep their positions.
 template <typename Word>
 struct Checkpoint {
   const char* name;
@@ -146,8 +148,10 @@ void emitCheckpoint(const DebugSink<Word>* sink, const T& value,
                     const char* name, const char* metadata) {
   if (!sink || !*sink) return;
   Checkpoint<Word> checkpoint{name, metadata, {}};
-  forEachLeaf(value,
-              [&](const auto& ct) { checkpoint.ciphertexts.push_back(&ct); });
+  forEachLeaf(value, [&](const auto& ct) {
+    bool written = ct.GetNP().GetNumTotal() > 0;
+    checkpoint.ciphertexts.push_back(written ? &ct : nullptr);
+  });
   (*sink)(checkpoint);
 }
 template <typename Word>
