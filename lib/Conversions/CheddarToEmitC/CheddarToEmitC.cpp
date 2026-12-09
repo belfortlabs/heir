@@ -1237,6 +1237,16 @@ struct ConvertEvalPoly : public OpConversionPattern<cheddar::EvalPolyOp> {
 // `debug.name`/`debug.metadata` attributes.
 // `__heir_debug(encoder, ui, ct, "name", "metadata")`, the name/metadata
 // taken from the `debug.name`/`debug.metadata` attributes.
+// Look through the materialization cast the driver inserts between an
+// `lvalue<opaque T>` producer and an `opaque T` use.
+static Value unwrapSingleUnrealizedCast(Value v) {
+  if (auto cast = v.getDefiningOp<mlir::UnrealizedConversionCastOp>();
+      cast && cast.getInputs().size() == 1 &&
+      isa<emitc::LValueType>(cast.getInputs()[0].getType()))
+    return cast.getInputs()[0];
+  return v;
+}
+
 struct ConvertDebugCall : public OpConversionPattern<func::CallOp> {
   using OpConversionPattern::OpConversionPattern;
   LogicalResult matchAndRewrite(
@@ -1268,6 +1278,12 @@ struct ConvertDebugCall : public OpConversionPattern<func::CallOp> {
     SmallVector<Attribute> args;
     for (size_t i = 0; i < operands.size(); ++i) {
       args.push_back(rewriter.getIndexAttr(i));
+      // A one-element view of a single payload is passed as that payload.
+      if (Value element = unwrapSingleUnrealizedCast(operands[i]);
+          element != operands[i]) {
+        operands[i] = element;
+        continue;
+      }
       // A payload buffer decays to a pointer; pass its element count along.
       auto buffer = dyn_cast<MemRefType>(op.getOperand(i).getType());
       if (buffer && buffer.getRank() > 0 &&
@@ -1487,16 +1503,6 @@ struct ConvertLoadArray : public OpConversionPattern<mlir::memref::LoadOp> {
     return success();
   }
 };
-
-// Look through the materialization cast the driver inserts between an
-// `lvalue<opaque T>` producer and an `opaque T` use.
-static Value unwrapSingleUnrealizedCast(Value v) {
-  if (auto cast = v.getDefiningOp<mlir::UnrealizedConversionCastOp>();
-      cast && cast.getInputs().size() == 1 &&
-      isa<emitc::LValueType>(cast.getInputs()[0].getType()))
-    return cast.getInputs()[0];
-  return v;
-}
 
 // True for a cheddar element type that is moved, not copied, out of a dead
 // temporary: the payloads, prepared transforms and the owning setup handles.
@@ -1727,6 +1733,29 @@ struct ConvertPayloadCollapseToElement
           emitc::LiteralOp::create(rewriter, op.getLoc(), sizeT, "0"));
     rewriter.replaceOp(op, emitc::SubscriptOp::create(rewriter, op.getLoc(),
                                                       resultTy, base, idx));
+    return success();
+  }
+};
+
+// memref.expand_shape of a rank-0 payload to a one-element array -> the
+// payload itself. EmitC has no array view of an lvalue, so the user sees the
+// lvalue behind a materialization cast; only users that take a single payload
+// (a debug call) accept it.
+struct ConvertPayloadExpandFromElement
+    : public OpConversionPattern<mlir::memref::ExpandShapeOp> {
+  using OpConversionPattern::OpConversionPattern;
+  LogicalResult matchAndRewrite(
+      mlir::memref::ExpandShapeOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    Value element = adaptor.getSrc();
+    auto lvalue = dyn_cast<emitc::LValueType>(element.getType());
+    if (!lvalue || !isa<emitc::OpaqueType>(lvalue.getValueType()))
+      return failure();
+    if (!isPayloadArray(getTypeConverter()->convertType(op.getResultType())) ||
+        numElements(op.getResultType().getShape()) != 1)
+      return rewriter.notifyMatchFailure(
+          op, "payload expand must produce a one-element array");
+    rewriter.replaceOp(op, element);
     return success();
   }
 };
@@ -1970,16 +1999,15 @@ struct CheddarToEmitCDialectInterface : public ConvertToEmitCPatternInterface {
     // Stock MemRefToEmitC patterns at default benefit; ours below win at 2.
     mlir::populateMemRefToEmitCConversionPatterns(patterns, typeConverter);
 
-    patterns.add<ConvertAllocLocal, EraseDealloc, ConvertLoadPointer,
-                 ConvertLoadArray, ConvertStoreArray,
-                 ConvertMemRefCopyPrimitive, ConvertSubViewSubscript,
-                 ConvertSubViewToPointer, ConvertPayloadCollapseToElement,
-                 ConvertPayloadCast, ConvertGlobalDropAlign,
-                 ConvertGetGlobalPointer, ConvertLoadResource,
-                 ConvertReshapePointer<mlir::memref::CollapseShapeOp>,
-                 ConvertReshapePointer<mlir::memref::ExpandShapeOp>>(
-        typeConverter, ctx,
-        /*benefit=*/2);
+    patterns.add<
+        ConvertAllocLocal, EraseDealloc, ConvertLoadPointer, ConvertLoadArray,
+        ConvertStoreArray, ConvertMemRefCopyPrimitive, ConvertSubViewSubscript,
+        ConvertSubViewToPointer, ConvertPayloadCollapseToElement,
+        ConvertPayloadExpandFromElement, ConvertPayloadCast,
+        ConvertGlobalDropAlign, ConvertGetGlobalPointer, ConvertLoadResource,
+        ConvertReshapePointer<mlir::memref::CollapseShapeOp>,
+        ConvertReshapePointer<mlir::memref::ExpandShapeOp>>(typeConverter, ctx,
+                                                            /*benefit=*/2);
     patterns.add<ConvertPayloadCopy>(typeConverter, ctx, /*benefit=*/3);
     patterns.add<MoveCopyFromDeadLocal>(typeConverter, ctx, /*benefit=*/4);
 
