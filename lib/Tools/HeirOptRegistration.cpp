@@ -137,6 +137,7 @@
 #include "lib/Transforms/LinalgFuseLinearOps/LinalgFuseLinearOps.h"
 #include "lib/Transforms/LinearKernel/CountOps.h"
 #include "lib/Transforms/LinearKernel/DecomposeMaxPool.h"
+#include "lib/Transforms/LinearKernel/DecomposeMinMaxReductions.h"
 #include "lib/Transforms/LinearKernel/DecomposeProductReductions.h"
 #include "lib/Transforms/LinearKernel/DecomposeSecretMatmul.h"
 #include "lib/Transforms/LinearKernel/ReluNormalization.h"
@@ -506,6 +507,7 @@ void registerAllHEIRPasses() {
   registerLayoutPropagationPasses();
   registerLayoutOptimizationPasses();
   registerDecomposeMaxPoolPasses();
+  registerDecomposeMinMaxReductionsPasses();
   registerDecomposeProductReductionsPasses();
   registerDecomposeSecretMatmulPasses();
   registerStridedLayoutPropagationPasses();

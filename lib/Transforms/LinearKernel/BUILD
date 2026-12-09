@@ -63,6 +63,23 @@ cc_library(
 )
 
 cc_library(
+    name = "DecomposeMinMaxReductions",
+    srcs = ["DecomposeMinMaxReductions.cpp"],
+    hdrs = ["DecomposeMinMaxReductions.h"],
+    deps = [
+        ":decompose_min_max_reductions_inc_gen",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:ArithDialect",
+        "@llvm-project//mlir:DialectUtils",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:LinalgDialect",
+        "@llvm-project//mlir:Pass",
+        "@llvm-project//mlir:TensorDialect",
+        "@llvm-project//mlir:TransformUtils",
+    ],
+)
+
+cc_library(
     name = "DecomposeProductReductions",
     srcs = ["DecomposeProductReductions.cpp"],
     hdrs = ["DecomposeProductReductions.h"],
@@ -147,6 +164,12 @@ add_heir_transforms(
     generated_target_name = "decompose_max_pool_inc_gen",
     pass_name = "DecomposeMaxPool",
     td_file = "DecomposeMaxPool.td",
+)
+
+add_heir_transforms(
+    generated_target_name = "decompose_min_max_reductions_inc_gen",
+    pass_name = "DecomposeMinMaxReductions",
+    td_file = "DecomposeMinMaxReductions.td",
 )
 
 add_heir_transforms(
