@@ -544,6 +544,9 @@ void mlirToRLWEPipeline(OpPassManager& pm,
       generateParamOptions.cheddarGeneratedChain =
           options.cheddarGeneratedChain;
       pm.addPass(createGenerateParamCKKS(generateParamOptions));
+      // The chain is fixed now, so a ciphertext that a bootstrap returns
+      // higher than its use needs can be dropped to that level.
+      pm.addPass(createLowerLevelsAfterBootstrap());
 
       PopulateScaleCKKSOptions populateScaleCKKSOptions;
       populateScaleCKKSOptions.beforeMulIncludeFirstMul =

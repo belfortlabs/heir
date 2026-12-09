@@ -138,6 +138,33 @@ def AnnotateBootstrapWaterline : Pass<"annotate-bootstrap-waterline", "ModuleOp"
   ];
 }
 
+def LowerLevelsAfterBootstrap : Pass<"lower-levels-after-bootstrap", "ModuleOp"> {
+  let summary = "Drop a ciphertext after its bootstrap to the level its use needs";
+
+  let description = [{
+    A bootstrap returns its ciphertext at the top of the modulus chain. When
+    the computation up to the next bootstrap, or to the end of the program,
+    is shallower than the chain, everything in between runs at higher levels
+    than it needs: every operation costs more, and the plaintexts of a linear
+    transform, which are encoded at the level of their ciphertext, are larger.
+
+    This pass groups the ciphertexts of a `secret.generic` into segments that
+    a bootstrap starts or ends, finds the lowest level each segment reaches,
+    and inserts a `mgmt.level_reduce` by that amount after the bootstraps and
+    arguments the segment starts from, so that the segment ends at level 0.
+    It then annotates the levels again.
+
+    The pass requires `mgmt.mgmt` annotations, and leaves a body with calls
+    or regions unchanged.
+
+    (* example filepath=tests/Transforms/lower_levels_after_bootstrap/doctest.mlir *)
+  }];
+
+  let dependentDialects = [
+    "mlir::heir::mgmt::MgmtDialect"
+  ];
+}
+
 def EarlyBootstrapPlacement : Pass<"early-bootstrap-placement", "ModuleOp"> {
   let summary = "Place bootstraps early on linalg and kernel ops";
   let description = [{
