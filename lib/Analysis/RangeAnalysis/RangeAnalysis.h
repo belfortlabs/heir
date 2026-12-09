@@ -28,17 +28,29 @@ class RangeState {
   explicit RangeState(RangeType range) : range(range) {}
   ~RangeState() = default;
 
+  /// The state of a value that no bound is known for, such as one a loop
+  /// keeps adding to.
+  static RangeState getUnbounded() {
+    RangeState state;
+    state.unbounded = true;
+    return state;
+  }
+
   RangeType getRange() const {
-    assert(isInitialized());
+    assert(isInitialized() && !isUnbounded());
     return range.value();
   }
   RangeType get() const { return getRange(); }
 
-  bool operator==(const RangeState& rhs) const { return range == rhs.range; }
+  bool operator==(const RangeState& rhs) const {
+    return unbounded == rhs.unbounded && range == rhs.range;
+  }
 
-  bool isInitialized() const { return range.has_value(); }
+  bool isInitialized() const { return unbounded || range.has_value(); }
+  bool isUnbounded() const { return unbounded; }
 
   static RangeState join(const RangeState& lhs, const RangeState& rhs) {
+    if (lhs.isUnbounded() || rhs.isUnbounded()) return getUnbounded();
     if (!lhs.isInitialized()) return rhs;
     if (!rhs.isInitialized()) return lhs;
 
@@ -46,7 +58,9 @@ class RangeState {
   }
 
   void print(llvm::raw_ostream& os) const {
-    if (isInitialized()) {
+    if (isUnbounded()) {
+      os << "RangeState(unbounded)";
+    } else if (isInitialized()) {
       os << "RangeState(normal: "
          << doubleToString2Prec(range.value().getValue())
          << ", log2: " << doubleToString2Prec(range.value().getLog2Value())
@@ -64,11 +78,33 @@ class RangeState {
 
  private:
   std::optional<RangeType> range;
+  bool unbounded = false;
 };
 
 class RangeLattice : public dataflow::Lattice<RangeState> {
  public:
   using Lattice::Lattice;
+
+  ChangeResult join(const AbstractSparseLattice& rhs) override {
+    return join(static_cast<const RangeLattice&>(rhs).getValue());
+  }
+
+  /// Joins `rhs` into the value. A bound can grow without end, for example
+  /// that of a tensor a loop accumulates into, so a value whose bound has
+  /// grown kMaxIncreases times is widened to unbounded.
+  ChangeResult join(const RangeState& rhs) {
+    bool hadBound = getValue().isInitialized();
+    ChangeResult result = Lattice::join(rhs);
+    if (result == ChangeResult::Change && hadBound &&
+        ++numIncreases > kMaxIncreases) {
+      getValue() = RangeState::getUnbounded();
+    }
+    return result;
+  }
+
+ private:
+  static constexpr int kMaxIncreases = 32;
+  int numIncreases = 0;
 };
 
 class RangeAnalysis
