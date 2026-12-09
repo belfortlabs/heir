@@ -36,7 +36,8 @@
 #include "mlir/include/mlir/IR/Types.h"                  // from @llvm-project
 #include "mlir/include/mlir/IR/Value.h"                  // from @llvm-project
 #include "mlir/include/mlir/IR/ValueRange.h"             // from @llvm-project
-#include "mlir/include/mlir/Support/LLVM.h"              // from @llvm-project
+#include "mlir/include/mlir/Interfaces/SideEffectInterfaces.h"  // from @llvm-project
+#include "mlir/include/mlir/Support/LLVM.h"  // from @llvm-project
 #include "mlir/include/mlir/Transforms/GreedyPatternRewriteDriver.h"  // from @llvm-project
 
 // IWYU pragma: begin_keep
@@ -1083,6 +1084,146 @@ struct MaterializeBroadcasts : public OpRewritePattern<linalg::GenericOp> {
   }
 };
 
+// The linalg.index dimensions that `value` is computed from, if it is
+// computed inside `body` from indices and constants by pure operations.
+bool collectIndexDims(Value value, Block* body, llvm::DenseSet<int64_t>& dims) {
+  if (matchPattern(value, m_Constant())) return true;
+  Operation* def = value.getDefiningOp();
+  if (!def || def->getBlock() != body) return false;
+  if (auto index = dyn_cast<linalg::IndexOp>(def)) {
+    dims.insert(index.getDim());
+    return true;
+  }
+  if (!isPure(def) || def->getNumResults() != 1 || def->getNumRegions() != 0) {
+    return false;
+  }
+  return llvm::all_of(def->getOperands(), [&](Value operand) {
+    return collectIndexDims(operand, body, dims);
+  });
+}
+
+// The constant `value` folds to when every linalg.index it is computed from
+// is `index`. Null if an operation on the way does not fold.
+Attribute evaluateAtIndex(Value value, int64_t index) {
+  Attribute constant;
+  if (matchPattern(value, m_Constant(&constant))) return constant;
+  Operation* def = value.getDefiningOp();
+  if (isa<linalg::IndexOp>(def)) {
+    return IntegerAttr::get(IndexType::get(value.getContext()), index);
+  }
+  SmallVector<Attribute> operands;
+  for (Value operand : def->getOperands()) {
+    Attribute attr = evaluateAtIndex(operand, index);
+    if (!attr) return nullptr;
+    operands.push_back(attr);
+  }
+  SmallVector<OpFoldResult> results;
+  if (failed(def->fold(operands, results)) || results.size() != 1) {
+    return nullptr;
+  }
+  return dyn_cast_if_present<Attribute>(results.front());
+}
+
+// Rewrites a linalg.generic that fills its result with
+//
+//   out[i0, i1, ...] = source[i0 / s0, i1 / s1, ...]
+//
+// (rounding down, for integer factors `s`) as a linalg.broadcast of `source`
+// to one new axis of extent `s` behind each repeated axis, collapsed into the
+// shape of the result. This is how torch exports a nearest-neighbour
+// upsampling: a generic without inputs whose body computes the indices of a
+// tensor.extract from linalg.index. The index arithmetic is not matched as a
+// pattern; it is folded for every index of the result.
+struct RepeatingGatherToBroadcast : public OpRewritePattern<linalg::GenericOp> {
+ public:
+  RepeatingGatherToBroadcast(MLIRContext* context)
+      : OpRewritePattern<linalg::GenericOp>(context) {}
+
+  LogicalResult matchAndRewrite(linalg::GenericOp op,
+                                PatternRewriter& rewriter) const override {
+    if (op.getNumDpsInputs() != 0 || op.getNumDpsInits() != 1 ||
+        op->getNumResults() != 1 ||
+        op.getNumParallelLoops() != op.getNumLoops() ||
+        !op.getMatchingIndexingMap(op.getDpsInitOperand(0)).isIdentity()) {
+      return failure();
+    }
+    Block* body = op.getBody();
+    if (!body->getArgument(0).use_empty()) return failure();
+    auto extract =
+        body->getTerminator()->getOperand(0).getDefiningOp<tensor::ExtractOp>();
+    if (!extract || extract->getBlock() != body) return failure();
+    Value source = extract.getTensor();
+    if (Operation* def = source.getDefiningOp();
+        def && def->getBlock() == body) {
+      return failure();
+    }
+    // Erasing the body must not drop an effect, such as an assertion.
+    for (Operation& nested : *body) {
+      if (!nested.hasTrait<OpTrait::IsTerminator>() && !isPure(&nested)) {
+        return failure();
+      }
+    }
+
+    auto sourceType = dyn_cast<RankedTensorType>(source.getType());
+    auto resultType = dyn_cast<RankedTensorType>(op->getResult(0).getType());
+    if (!sourceType || !resultType || !sourceType.hasStaticShape() ||
+        !resultType.hasStaticShape() ||
+        sourceType.getRank() != resultType.getRank()) {
+      return failure();
+    }
+
+    // The fine shape: each axis of the source, followed by an axis of extent
+    // `s` if the result repeats it.
+    SmallVector<int64_t> fineShape;
+    SmallVector<int64_t> addedDims;
+    SmallVector<ReassociationIndices> reassociation;
+    for (int64_t axis = 0; axis < sourceType.getRank(); ++axis) {
+      int64_t sourceSize = sourceType.getDimSize(axis);
+      int64_t resultSize = resultType.getDimSize(axis);
+      if (sourceSize == 0 || resultSize % sourceSize != 0) return failure();
+      int64_t factor = resultSize / sourceSize;
+
+      Value index = extract.getIndices()[axis];
+      llvm::DenseSet<int64_t> dims;
+      if (!collectIndexDims(index, body, dims)) return failure();
+      if (dims.empty() ? resultSize != 1
+                       : !(dims.size() == 1 && dims.contains(axis))) {
+        return failure();
+      }
+      for (int64_t i = 0; i < resultSize; ++i) {
+        auto value =
+            dyn_cast_if_present<IntegerAttr>(evaluateAtIndex(index, i));
+        if (!value || value.getValue().getSExtValue() != i / factor) {
+          return failure();
+        }
+      }
+
+      reassociation.emplace_back();
+      reassociation.back().push_back(fineShape.size());
+      fineShape.push_back(sourceSize);
+      if (factor != 1) {
+        reassociation.back().push_back(fineShape.size());
+        addedDims.push_back(fineShape.size());
+        fineShape.push_back(factor);
+      }
+    }
+    if (addedDims.empty()) {
+      rewriter.replaceOp(op, source);
+      return success();
+    }
+
+    Location loc = op.getLoc();
+    Value init = tensor::EmptyOp::create(rewriter, loc, fineShape,
+                                         sourceType.getElementType());
+    Value repeated =
+        linalg::BroadcastOp::create(rewriter, loc, source, init, addedDims)
+            .getResults()[0];
+    rewriter.replaceOpWithNewOp<tensor::CollapseShapeOp>(
+        op, resultType, repeated, reassociation);
+    return success();
+  }
+};
+
 struct DropCfAssertInLinalg : public OpRewritePattern<linalg::GenericOp> {
  public:
   DropCfAssertInLinalg(MLIRContext* context)
@@ -1242,8 +1383,9 @@ struct LinalgCanonicalizations
         BroadcastToExpandShape, DropCfAssertInLinalg, FoldBroadcastExtractSlice,
         FoldConstantBroadcast, FoldConstantFill, FoldConstantLinalgTranspose,
         FuseConv2DPooling, LinalgGenericToElementwise, LinalgMapToElementwise,
-        MaterializeBroadcasts, RewritePReluAsRelu, RewriteTransposedMatvec,
-        RewriteTransposedVecmat, ZeroPadNonNegativeMaxPoolInput>(context);
+        MaterializeBroadcasts, RepeatingGatherToBroadcast, RewritePReluAsRelu,
+        RewriteTransposedMatvec, RewriteTransposedVecmat,
+        ZeroPadNonNegativeMaxPoolInput>(context);
     mlir::linalg::populateDecomposeProjectedPermutationPatterns(patterns);
 
     // TODO (#1221): Investigate whether folding (default: on) can be skipped
