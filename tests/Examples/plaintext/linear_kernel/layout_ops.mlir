@@ -152,3 +152,65 @@ func.func @insert_cleartext(%x: tensor<8x4xf32> {secret.secret}, %c: tensor<2x4x
   %out = tensor.insert_slice %c into %x[3, 0] [2, 4] [1, 1] : tensor<2x4xf32> into tensor<8x4xf32>
   return %out : tensor<8x4xf32>
 }
+
+// A product of two secret matrices: broadcasts, a slotwise product and a sum.
+func.func @secret_matmul(%a: tensor<4x6xf32> {secret.secret}, %b: tensor<6x3xf32> {secret.secret}) -> tensor<4x3xf32> {
+  %zero = arith.constant 0.0 : f32
+  %empty = tensor.empty() : tensor<4x3xf32>
+  %init = linalg.fill ins(%zero : f32) outs(%empty : tensor<4x3xf32>) -> tensor<4x3xf32>
+  %out = linalg.matmul ins(%a, %b : tensor<4x6xf32>, tensor<6x3xf32>) outs(%init : tensor<4x3xf32>) -> tensor<4x3xf32>
+  return %out : tensor<4x3xf32>
+}
+
+// A batch of such products whose tensor over all loops needs two ciphertexts.
+func.func @secret_batch_matmul(%a: tensor<5x8x6xf32> {secret.secret}, %b: tensor<5x6x7xf32> {secret.secret}) -> tensor<5x8x7xf32> {
+  %zero = arith.constant 0.0 : f32
+  %empty = tensor.empty() : tensor<5x8x7xf32>
+  %init = linalg.fill ins(%zero : f32) outs(%empty : tensor<5x8x7xf32>) -> tensor<5x8x7xf32>
+  %out = linalg.batch_matmul ins(%a, %b : tensor<5x8x6xf32>, tensor<5x6x7xf32>) outs(%init : tensor<5x8x7xf32>) -> tensor<5x8x7xf32>
+  return %out : tensor<5x8x7xf32>
+}
+
+// A nearest-neighbour upsampling by two, in the form the torch importer
+// produces, added to a secret tensor of the upsampled shape.
+func.func @upsample_add(%x: tensor<1x3x4x4xf32> {secret.secret}, %y: tensor<1x3x8x8xf32> {secret.secret}) -> tensor<1x3x8x8xf32> {
+  %c0 = arith.constant 0 : index
+  %two = arith.constant 2.000000e+00 : f32
+  %zero = arith.constant 0.000000e+00 : f32
+  %three = arith.constant 3.000000e+00 : f32
+  %init = tensor.empty() : tensor<1x3x8x8xf32>
+  %up = linalg.generic {indexing_maps = [affine_map<(d0, d1, d2, d3) -> (d0, d1, d2, d3)>], iterator_types = ["parallel", "parallel", "parallel", "parallel"]} outs(%init : tensor<1x3x8x8xf32>) {
+  ^bb0(%out: f32):
+    %i1 = linalg.index 1 : index
+    %i2 = linalg.index 2 : index
+    %i3 = linalg.index 3 : index
+    %1 = arith.index_cast %i2 : index to i64
+    %2 = arith.sitofp %1 : i64 to f32
+    %3 = arith.divf %2, %two : f32
+    %4 = math.floor %3 : f32
+    %5 = arith.maximumf %4, %zero : f32
+    %6 = arith.minimumf %5, %three : f32
+    %7 = arith.fptosi %6 : f32 to i64
+    %8 = arith.index_cast %7 : i64 to index
+    %9 = arith.index_cast %i3 : index to i64
+    %10 = arith.sitofp %9 : i64 to f32
+    %11 = arith.divf %10, %two : f32
+    %12 = math.floor %11 : f32
+    %13 = arith.maximumf %12, %zero : f32
+    %14 = arith.minimumf %13, %three : f32
+    %15 = arith.fptosi %14 : f32 to i64
+    %16 = arith.index_cast %15 : i64 to index
+    %extracted = tensor.extract %x[%c0, %i1, %8, %16] : tensor<1x3x4x4xf32>
+    linalg.yield %extracted : f32
+  } -> tensor<1x3x8x8xf32>
+  %sum = arith.addf %up, %y : tensor<1x3x8x8xf32>
+  return %sum : tensor<1x3x8x8xf32>
+}
+
+// The first channels of a tensor that needs three ciphertexts. The slice
+// stays in the slots of its operand and ends in the first ciphertext.
+func.func @leading_channels(%x: tensor<1x40x8x8xf32> {secret.secret}) -> tensor<1x10x8x8xf32> {
+  %s = tensor.extract_slice %x[0, 0, 0, 0] [1, 10, 8, 8] [1, 1, 1, 1] : tensor<1x40x8x8xf32> to tensor<1x10x8x8xf32>
+  %out = arith.mulf %s, %s : tensor<1x10x8x8xf32>
+  return %out : tensor<1x10x8x8xf32>
+}

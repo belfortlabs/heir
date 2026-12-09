@@ -73,6 +73,25 @@ void _mlir_ciface_insert_into_cleartext__decrypt__result0(Tensor<2>* res,
 void _mlir_ciface_insert_cleartext(Ct* res, Ct* x, Tensor<2>* c);
 void _mlir_ciface_insert_cleartext__encrypt__arg0(Ct* res, Tensor<2>* arg);
 void _mlir_ciface_insert_cleartext__decrypt__result0(Tensor<2>* res, Ct* arg);
+void _mlir_ciface_secret_matmul(Ct* res, Ct* a, Ct* b);
+void _mlir_ciface_secret_matmul__encrypt__arg0(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_secret_matmul__encrypt__arg1(Ct* res, Tensor<2>* arg);
+void _mlir_ciface_secret_matmul__decrypt__result0(Tensor<2>* res, Ct* arg);
+
+void _mlir_ciface_secret_batch_matmul(Ct* res, Ct* a, Ct* b);
+void _mlir_ciface_secret_batch_matmul__encrypt__arg0(Ct* res, Tensor<3>* arg);
+void _mlir_ciface_secret_batch_matmul__encrypt__arg1(Ct* res, Tensor<3>* arg);
+void _mlir_ciface_secret_batch_matmul__decrypt__result0(Tensor<3>* res,
+                                                        Ct* arg);
+
+void _mlir_ciface_upsample_add(Ct* res, Ct* x, Ct* y);
+void _mlir_ciface_upsample_add__encrypt__arg0(Ct* res, Tensor<4>* arg);
+void _mlir_ciface_upsample_add__encrypt__arg1(Ct* res, Tensor<4>* arg);
+void _mlir_ciface_upsample_add__decrypt__result0(Tensor<4>* res, Ct* arg);
+
+void _mlir_ciface_leading_channels(Ct* res, Ct* x);
+void _mlir_ciface_leading_channels__encrypt__arg0(Ct* res, Tensor<4>* arg);
+void _mlir_ciface_leading_channels__decrypt__result0(Tensor<4>* res, Ct* arg);
 }
 
 namespace {
@@ -424,6 +443,87 @@ TEST(LinearKernelLayoutTest, InsertCleartext) {
   _mlir_ciface_insert_cleartext__encrypt__arg0(&enc, &xRef);
   _mlir_ciface_insert_cleartext(&res, &enc, &cRef);
   _mlir_ciface_insert_cleartext__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelLayoutTest, SecretMatmul) {
+  std::mt19937 rng(41);
+  std::vector<float> a = randomValues(rng, 4 * 6);
+  std::vector<float> b = randomValues(rng, 6 * 3);
+  std::vector<float> expected(4 * 3, 0.0f);
+  for (int64_t i = 0; i < 4; ++i)
+    for (int64_t k = 0; k < 3; ++k)
+      for (int64_t j = 0; j < 6; ++j)
+        expected[i * 3 + k] += a[i * 6 + j] * b[j * 3 + k];
+
+  Tensor<2> aRef = view<2>(a, {4, 6});
+  Tensor<2> bRef = view<2>(b, {6, 3});
+  Ct encA, encB, res;
+  Tensor<2> out;
+  _mlir_ciface_secret_matmul__encrypt__arg0(&encA, &aRef);
+  _mlir_ciface_secret_matmul__encrypt__arg1(&encB, &bRef);
+  _mlir_ciface_secret_matmul(&res, &encA, &encB);
+  _mlir_ciface_secret_matmul__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelLayoutTest, SecretBatchMatmul) {
+  std::mt19937 rng(42);
+  std::vector<float> a = randomValues(rng, 5 * 8 * 6);
+  std::vector<float> b = randomValues(rng, 5 * 6 * 7);
+  std::vector<float> expected(5 * 8 * 7, 0.0f);
+  for (int64_t n = 0; n < 5; ++n)
+    for (int64_t i = 0; i < 8; ++i)
+      for (int64_t k = 0; k < 7; ++k)
+        for (int64_t j = 0; j < 6; ++j)
+          expected[(n * 8 + i) * 7 + k] +=
+              a[(n * 8 + i) * 6 + j] * b[(n * 6 + j) * 7 + k];
+
+  Tensor<3> aRef = view<3>(a, {5, 8, 6});
+  Tensor<3> bRef = view<3>(b, {5, 6, 7});
+  Ct encA, encB, res;
+  Tensor<3> out;
+  _mlir_ciface_secret_batch_matmul__encrypt__arg0(&encA, &aRef);
+  _mlir_ciface_secret_batch_matmul__encrypt__arg1(&encB, &bRef);
+  _mlir_ciface_secret_batch_matmul(&res, &encA, &encB);
+  _mlir_ciface_secret_batch_matmul__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelLayoutTest, UpsampleAdd) {
+  std::mt19937 rng(43);
+  std::vector<float> x = randomValues(rng, 3 * 4 * 4);
+  std::vector<float> y = randomValues(rng, 3 * 8 * 8);
+  std::vector<float> expected;
+  for (int64_t c = 0; c < 3; ++c)
+    for (int64_t i = 0; i < 8; ++i)
+      for (int64_t j = 0; j < 8; ++j)
+        expected.push_back(x[(c * 4 + i / 2) * 4 + j / 2] +
+                           y[(c * 8 + i) * 8 + j]);
+
+  Tensor<4> xRef = view<4>(x, {1, 3, 4, 4});
+  Tensor<4> yRef = view<4>(y, {1, 3, 8, 8});
+  Ct encX, encY, res;
+  Tensor<4> out;
+  _mlir_ciface_upsample_add__encrypt__arg0(&encX, &xRef);
+  _mlir_ciface_upsample_add__encrypt__arg1(&encY, &yRef);
+  _mlir_ciface_upsample_add(&res, &encX, &encY);
+  _mlir_ciface_upsample_add__decrypt__result0(&out, &res);
+  expectNear(out, expected);
+}
+
+TEST(LinearKernelLayoutTest, LeadingChannels) {
+  std::mt19937 rng(44);
+  std::vector<float> x = randomValues(rng, 40 * 8 * 8);
+  std::vector<float> expected;
+  for (int64_t i = 0; i < 10 * 8 * 8; ++i) expected.push_back(x[i] * x[i]);
+
+  Tensor<4> xRef = view<4>(x, {1, 40, 8, 8});
+  Ct enc, res;
+  Tensor<4> out;
+  _mlir_ciface_leading_channels__encrypt__arg0(&enc, &xRef);
+  _mlir_ciface_leading_channels(&res, &enc);
+  _mlir_ciface_leading_channels__decrypt__result0(&out, &res);
   expectNear(out, expected);
 }
 
