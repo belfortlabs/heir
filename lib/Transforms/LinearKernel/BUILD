@@ -79,6 +79,25 @@ cc_library(
 )
 
 cc_library(
+    name = "DecomposeSecretMatmul",
+    srcs = ["DecomposeSecretMatmul.cpp"],
+    hdrs = ["DecomposeSecretMatmul.h"],
+    deps = [
+        ":decompose_secret_matmul_inc_gen",
+        "@heir//lib/Analysis/SecretnessAnalysis",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:Analysis",
+        "@llvm-project//mlir:ArithDialect",
+        "@llvm-project//mlir:DialectUtils",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:LinalgDialect",
+        "@llvm-project//mlir:Pass",
+        "@llvm-project//mlir:Support",
+        "@llvm-project//mlir:TensorDialect",
+    ],
+)
+
+cc_library(
     name = "CountOps",
     srcs = ["CountOps.cpp"],
     hdrs = ["CountOps.h"],
@@ -134,6 +153,12 @@ add_heir_transforms(
     generated_target_name = "decompose_product_reductions_inc_gen",
     pass_name = "DecomposeProductReductions",
     td_file = "DecomposeProductReductions.td",
+)
+
+add_heir_transforms(
+    generated_target_name = "decompose_secret_matmul_inc_gen",
+    pass_name = "DecomposeSecretMatmul",
+    td_file = "DecomposeSecretMatmul.td",
 )
 
 add_heir_transforms(
