@@ -149,6 +149,10 @@ void insertValidationOps(func::FuncOp op,
     if (walkOp == op.getOperation() || isa<tensor::EmptyOp>(walkOp) ||
         walkOp->hasTrait<OpTrait::IsTerminator>())
       return;
+    // An insertion computes nothing: the inserted value is reported by the
+    // op that produced it. Its result may be a tensor that is only partly
+    // filled, whose remaining elements are undefined.
+    if (isa<tensor::InsertOp, tensor::InsertSliceOp>(walkOp)) return;
     OpBuilder opBuilder(walkOp->getBlock(), ++walkOp->getIterator());
     for (Value result : walkOp->getResults()) {
       insertValidate(result, opBuilder);
