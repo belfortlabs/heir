@@ -661,7 +661,17 @@ struct LinalgGenericToElementwise
           }));
       SmallVector<NamedAttribute> newAttrs = {innerOp.getAttrs().begin(),
                                               innerOp.getAttrs().end()};
+      // Statistics of the generic's result describe the yielded value only,
+      // and statistics of its input the operations that take an input.
+      bool isYielded = llvm::any_of(innerOp.getUsers(), [](Operation* user) {
+        return isa<linalg::YieldOp>(user);
+      });
+      bool takesInput = llvm::any_of(
+          innerOp.getOperands(), [](Value v) { return isa<BlockArgument>(v); });
       for (auto attr : genericOp->getAttrs()) {
+        StringRef name = attr.getName().getValue();
+        if (name.starts_with("calib_out_") && !isYielded) continue;
+        if (name.starts_with("calib_in_") && !takesInput) continue;
         if (attr.getName().getValue() != "iterator_types" &&
             attr.getName().getValue() != "indexing_maps" &&
             attr.getName().getValue() != "operandSegmentSizes") {
