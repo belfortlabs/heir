@@ -1370,6 +1370,38 @@ struct RewritePReluAsRelu : public OpRewritePattern<arith::SelectOp> {
   }
 };
 
+// Moves the attributes that describe the approximation of a maximum or
+// minimum reduction from the linalg.generic to the maximum or minimum in its
+// body. Rewrites that build a new generic, such as dropping unit dimensions,
+// keep the body and its attributes but not the attributes of the generic.
+struct AnnotateReductionCombiner : public OpRewritePattern<linalg::GenericOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(linalg::GenericOp op,
+                                PatternRewriter& rewriter) const override {
+    static constexpr StringRef names[] = {"domain_lower", "domain_upper",
+                                          "degree"};
+    if (op.getNumReductionLoops() == 0 ||
+        llvm::none_of(names, [&](StringRef name) { return op->hasAttr(name); }))
+      return failure();
+    Operation* combiner =
+        op.getBody()->getTerminator()->getOperand(0).getDefiningOp();
+    if (!combiner || combiner->getBlock() != op.getBody() ||
+        !isa<arith::MaximumFOp, arith::MinimumFOp, arith::MaxNumFOp,
+             arith::MinNumFOp>(combiner))
+      return failure();
+    rewriter.modifyOpInPlace(combiner, [&] {
+      for (StringRef name : names) {
+        if (Attribute attr = op->getAttr(name)) combiner->setAttr(name, attr);
+      }
+    });
+    rewriter.modifyOpInPlace(op, [&] {
+      for (StringRef name : names) op->removeAttr(name);
+    });
+    return success();
+  }
+};
+
 struct LinalgCanonicalizations
     : public impl::LinalgCanonicalizationsBase<LinalgCanonicalizations> {
   using LinalgCanonicalizationsBase::LinalgCanonicalizationsBase;
@@ -1379,13 +1411,15 @@ struct LinalgCanonicalizations
     auto* module = getOperation();
 
     RewritePatternSet patterns(context);
-    patterns.add<
-        BroadcastToExpandShape, DropCfAssertInLinalg, FoldBroadcastExtractSlice,
-        FoldConstantBroadcast, FoldConstantFill, FoldConstantLinalgTranspose,
-        FuseConv2DPooling, LinalgGenericToElementwise, LinalgMapToElementwise,
-        MaterializeBroadcasts, RepeatingGatherToBroadcast, RewritePReluAsRelu,
-        RewriteTransposedMatvec, RewriteTransposedVecmat,
-        ZeroPadNonNegativeMaxPoolInput>(context);
+    patterns.add<AnnotateReductionCombiner, BroadcastToExpandShape,
+                 DropCfAssertInLinalg, FoldBroadcastExtractSlice,
+                 FoldConstantBroadcast, FoldConstantFill,
+                 FoldConstantLinalgTranspose, FuseConv2DPooling,
+                 LinalgGenericToElementwise, LinalgMapToElementwise,
+                 MaterializeBroadcasts, RepeatingGatherToBroadcast,
+                 RewritePReluAsRelu, RewriteTransposedMatvec,
+                 RewriteTransposedVecmat, ZeroPadNonNegativeMaxPoolInput>(
+        context);
     mlir::linalg::populateDecomposeProjectedPermutationPatterns(patterns);
 
     // TODO (#1221): Investigate whether folding (default: on) can be skipped

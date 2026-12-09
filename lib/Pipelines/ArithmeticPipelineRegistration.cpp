@@ -74,6 +74,7 @@
 #include "lib/Transforms/LinalgCanonicalizations/LinalgCanonicalizations.h"
 #include "lib/Transforms/LinalgFuseLinearOps/LinalgFuseLinearOps.h"
 #include "lib/Transforms/LinearKernel/DecomposeMaxPool.h"
+#include "lib/Transforms/LinearKernel/DecomposeMinMaxReductions.h"
 #include "lib/Transforms/LinearKernel/DecomposeProductReductions.h"
 #include "lib/Transforms/LinearKernel/DecomposeSecretMatmul.h"
 #include "lib/Transforms/LinearKernel/StridedLayoutPropagation.h"
@@ -884,6 +885,10 @@ void linalgPreprocessingBuilder(OpPassManager& manager) {
   // products this leaves are operations that every layout handles.
   manager.addPass(createDecomposeProductReductions());
   manager.addPass(createSoftmaxCanonicalizations());
+  // After a softmax has been recognised together with the maximum that
+  // stabilises it. A maximum or minimum over a dimension is not linear; the
+  // slices and ReLUs this leaves are operations that every layout handles.
+  manager.addPass(createDecomposeMinMaxReductions());
 }
 
 void ckksToPolynomialPipelineBuilder(OpPassManager& pm) {
