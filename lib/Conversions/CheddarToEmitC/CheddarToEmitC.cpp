@@ -1607,6 +1607,17 @@ struct ConvertPayloadCopy : public OpConversionPattern<mlir::memref::CopyOp> {
           "cannot deep-copy a Cheddar ciphertext without a context "
           "argument");
 
+    // The source is a one-element view of a single ciphertext.
+    if (Value element = unwrapSingleUnrealizedCast(adaptor.getSource());
+        element != adaptor.getSource() &&
+        isPayloadArray(adaptor.getTarget().getType())) {
+      markDestination(
+          VerbatimOp::create(rewriter, op.getLoc(), "{}->Copy({}[0], {});",
+                             ValueRange{context, adaptor.getTarget(), element}),
+          1);
+      rewriter.eraseOp(op);
+      return success();
+    }
     if (sourceType.getRank() == 1) {
       markDestination(
           elementLoop(
