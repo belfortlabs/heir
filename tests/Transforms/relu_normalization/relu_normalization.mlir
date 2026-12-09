@@ -1,6 +1,6 @@
-// RUN: heir-opt --relu-normalization="mode=per-channel tau=0.1" %s | FileCheck %s
-// RUN: heir-opt --relu-normalization="tau=0.1" %s | FileCheck %s --check-prefix=TENSOR
-// RUN: heir-opt --relu-normalization="mode=per-channel rung=composite" %s | FileCheck %s --check-prefix=COMPOSITE
+// RUN: heir-opt --relu-normalization="margin=1.25 mode=per-channel tau=0.1" %s | FileCheck %s
+// RUN: heir-opt --relu-normalization="margin=1.25 tau=0.1" %s | FileCheck %s --check-prefix=TENSOR
+// RUN: heir-opt --relu-normalization="margin=1.25 mode=per-channel rung=composite" %s | FileCheck %s --check-prefix=COMPOSITE
 
 // The bound of a channel is 1.25 times the largest magnitude of its input.
 // The typical input is mean |x| / bound = 0.08, so the cheapest approximation

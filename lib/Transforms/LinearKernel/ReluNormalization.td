@@ -39,8 +39,8 @@ def ReluNormalization : Pass<"relu-normalization", "ModuleOp"> {
   A clamp `min(max(x, lo), hi)` becomes `lo + max(x - lo, 0) - max(x - hi, 0)`
   and the maximum or minimum of two values one of them plus or minus the ReLU
   of their difference, whose range `calib_diff_min` and `calib_diff_max` on
-  the operation narrow. A ReLU whose input kept one sign on the calibration
-  inputs is removed. A unary `math` or `math_ext` operation and a division by
+  the operation narrow. A ReLU whose input range, widened by the margin,
+  keeps one sign is removed. A unary `math` or `math_ext` operation and a division by
   a secret without `domain_lower` get the range of their input, widened by
   the margin. The statistics are removed from the module.
   }];
@@ -48,7 +48,7 @@ def ReluNormalization : Pass<"relu-normalization", "ModuleOp"> {
   let options = [
     Option<"mode", "mode", "std::string", "\"per-tensor\"",
            "per-channel or per-tensor bounds.">,
-    Option<"margin", "margin", "double", "1.25",
+    Option<"margin", "margin", "double", "2.0",
            "Factor applied to the calibrated bound.">,
     Option<"rung", "rung", "std::string", "\"auto\"",
            "auto, deg5, deg15, deg31, deg63 or composite.">,
