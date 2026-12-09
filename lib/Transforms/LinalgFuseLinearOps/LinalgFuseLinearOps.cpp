@@ -24,6 +24,7 @@
 #include "mlir/include/mlir/IR/BuiltinTypes.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/IRMapping.h"     // from @llvm-project
 #include "mlir/include/mlir/IR/Location.h"      // from @llvm-project
+#include "mlir/include/mlir/IR/Matchers.h"      // from @llvm-project
 #include "mlir/include/mlir/IR/Operation.h"     // from @llvm-project
 #include "mlir/include/mlir/IR/PatternMatch.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Value.h"         // from @llvm-project
@@ -318,6 +319,12 @@ LogicalResult fuseScaleOrDivIntoLinearOp(PatternRewriter& rewriter, OpTy op,
             matchDim = 0;
             resultChannelDim = 1;
           })
+      .template Case<linalg::DepthwiseConv2DNchwChwOp>([&](auto op) {
+        weights = op.getOperand(1);
+        weightOperandIdx = 1;
+        matchDim = 0;
+        resultChannelDim = 1;
+      })
       .template Case<linalg::Conv2DNhwcFhwcOp>([&](auto op) {
         weights = op.getOperand(1);
         weightOperandIdx = 1;
@@ -475,6 +482,128 @@ LogicalResult fuseAddOrSubIntoLinearOp(PatternRewriter& rewriter, OpTy op,
   return success();
 }
 
+// Returns the padded value if `value` is a `tensor.pad` with a zero padding
+// value. Scaling a tensor commutes with such a pad.
+Value getZeroPadSource(Value value) {
+  auto pad = value.getDefiningOp<tensor::PadOp>();
+  if (!pad) return nullptr;
+  Value padValue = pad.getConstantPaddingValue();
+  if (!padValue || !matchPattern(padValue, m_AnyZeroFloat())) return nullptr;
+  return pad.getSource();
+}
+
+// Folds a scale of a linear op's input into its weights:
+// `linear(W, c * x) = linear(W * c, x)`, where `c` is a scalar or a vector
+// along the channel dimension of `x`. The scale may sit above a zero pad.
+// The multiplication stays for its other users.
+struct FuseInputScaleIntoLinearOp
+    : public OpInterfaceRewritePattern<linalg::LinalgOp> {
+  FuseInputScaleIntoLinearOp(MLIRContext* context, DataFlowSolver& solver)
+      : OpInterfaceRewritePattern<linalg::LinalgOp>(context), solver(solver) {}
+
+  LogicalResult matchAndRewrite(linalg::LinalgOp linearOp,
+                                PatternRewriter& rewriter) const override {
+    int64_t dataOperandIdx = -1;
+    int64_t weightOperandIdx = -1;
+    // The dimension of the data that indexes its channels, and the dimension
+    // of the weights that does.
+    int64_t dataChannelDim = -1;
+    int64_t weightChannelDim = -1;
+    auto set = [&](int64_t data, int64_t weight, int64_t dataDim,
+                   int64_t weightDim) {
+      dataOperandIdx = data;
+      weightOperandIdx = weight;
+      dataChannelDim = dataDim;
+      weightChannelDim = weightDim;
+    };
+    llvm::TypeSwitch<Operation*>(linearOp.getOperation())
+        .Case<linalg::MatmulOp>([&](auto) { set(0, 1, 1, 0); })
+        .Case<linalg::VecmatOp>([&](auto) { set(0, 1, 0, 0); })
+        .Case<linalg::MatvecOp>([&](auto) { set(1, 0, 0, 1); })
+        .Case<linalg::Conv2DNchwFchwOp, linalg::Conv1DNcwFcwOp>(
+            [&](auto) { set(0, 1, 1, 1); })
+        .Case<linalg::DepthwiseConv2DNchwChwOp>([&](auto) { set(0, 1, 1, 0); })
+        .Case<linalg::Conv2DNhwcFhwcOp>([&](auto) { set(0, 1, 3, 3); })
+        .Case<linalg::Conv2DNhwcHwcfOp>([&](auto) { set(0, 1, 3, 2); })
+        .Case<linalg::Conv1DNwcWcfOp>([&](auto) { set(0, 1, 2, 1); })
+        .Default([](auto) {});
+    if (dataOperandIdx < 0) return failure();
+
+    Value data = linearOp->getOperand(dataOperandIdx);
+    Value weights = linearOp->getOperand(weightOperandIdx);
+    if (isSecret(weights, &solver)) return failure();
+
+    Value padSource = getZeroPadSource(data);
+    auto mul = (padSource ? padSource : data).getDefiningOp<arith::MulFOp>();
+    if (!mul) return failure();
+    Value unscaled;
+    FailureOr<OpFoldResult> maybeScale = failure();
+    for (bool scaleIsRhs : {true, false}) {
+      Value scaleVal = scaleIsRhs ? mul.getRhs() : mul.getLhs();
+      if (isSecret(scaleVal, &solver)) continue;
+      maybeScale = findOriginalScalar(scaleVal, dataChannelDim);
+      if (failed(maybeScale)) continue;
+      unscaled = scaleIsRhs ? mul.getLhs() : mul.getRhs();
+      break;
+    }
+    if (failed(maybeScale)) return failure();
+
+    auto weightsType = cast<RankedTensorType>(weights.getType());
+    Location loc = linearOp->getLoc();
+    rewriter.setInsertionPoint(linearOp);
+    Value weightScale;
+    Value vector;
+    if (auto attr = dyn_cast<Attribute>(*maybeScale)) {
+      auto denseAttr = cast<DenseElementsAttr>(attr);
+      if (denseAttr.isSplat()) {
+        weightScale = arith::ConstantOp::create(
+            rewriter, loc,
+            DenseElementsAttr::get(weightsType,
+                                   denseAttr.getSplatValue<Attribute>()));
+      } else {
+        vector = arith::ConstantOp::create(rewriter, loc, denseAttr);
+      }
+    } else {
+      vector = cast<Value>(*maybeScale);
+      // The vector has to be available at the linear op.
+      Operation* def = vector.getDefiningOp();
+      if (!def || !isa<arith::ConstantOp>(def)) return failure();
+    }
+    if (!weightScale) {
+      auto vectorType = cast<ShapedType>(vector.getType());
+      if (vectorType.getRank() != 1 ||
+          vectorType.getDimSize(0) != weightsType.getDimSize(weightChannelDim))
+        return failure();
+      SmallVector<int64_t> addedDims;
+      for (int64_t i = 0; i < weightsType.getRank(); ++i)
+        if (i != weightChannelDim) addedDims.push_back(i);
+      auto empty = tensor::EmptyOp::create(
+          rewriter, loc, weightsType.getShape(), weightsType.getElementType());
+      weightScale = linalg::BroadcastOp::create(rewriter, loc, vector,
+                                                empty.getResult(), addedDims)
+                        .getResults()[0];
+    }
+    Value scaledWeights =
+        rewriter.createOrFold<arith::MulFOp>(loc, weights, weightScale);
+
+    Value newData = unscaled;
+    if (padSource) {
+      auto pad = data.getDefiningOp<tensor::PadOp>();
+      Operation* newPad = rewriter.clone(*pad);
+      newPad->setOperand(0, unscaled);
+      newData = newPad->getResult(0);
+    }
+    rewriter.modifyOpInPlace(linearOp, [&]() {
+      linearOp->setOperand(dataOperandIdx, newData);
+      linearOp->setOperand(weightOperandIdx, scaledWeights);
+    });
+    return success();
+  }
+
+ private:
+  DataFlowSolver& solver;
+};
+
 struct FuseScaleIntoLinearOp : public OpRewritePattern<arith::MulFOp> {
   FuseScaleIntoLinearOp(MLIRContext* context, DataFlowSolver& solver)
       : OpRewritePattern<arith::MulFOp>(context), solver(solver) {}
@@ -554,8 +683,9 @@ struct LinalgFuseLinearOps
     }
 
     RewritePatternSet patterns(context);
-    patterns.add<FuseScaleIntoLinearOp, FuseDivIntoLinearOp,
-                 FuseAddIntoLinearOp, FuseSubIntoLinearOp>(context, solver);
+    patterns
+        .add<FuseScaleIntoLinearOp, FuseDivIntoLinearOp, FuseAddIntoLinearOp,
+             FuseSubIntoLinearOp, FuseInputScaleIntoLinearOp>(context, solver);
 
     EraseSecretnessListener listener(solver);
     GreedyRewriteConfig config;
