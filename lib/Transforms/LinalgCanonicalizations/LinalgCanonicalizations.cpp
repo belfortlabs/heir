@@ -1370,6 +1370,156 @@ struct RewritePReluAsRelu : public OpRewritePattern<arith::SelectOp> {
   }
 };
 
+// Rewrites a gather along one axis at constant positions, as torch exports
+// index_select with a constant index tensor,
+//
+//   linalg.generic ins(%indices : tensor<Nxi64>)
+//                  outs(%init : tensor<1xNxf32>) {
+//   ^bb0(%in: i64, %out: f32):
+//     %i = arith.index_cast %in : i64 to index
+//     %e = tensor.extract %source[%c0, %i]
+//     linalg.yield %e
+//   }
+//
+// as the product of the gathered row of the source with a constant matrix
+// that has a one at (indices[n], n) for each n. The product is linear in
+// the source, which a read of the source from within the body is not for
+// the passes that assign layouts.
+struct ConstantGatherToMatmul : public OpRewritePattern<linalg::GenericOp> {
+  using OpRewritePattern::OpRewritePattern;
+
+  // The selection matrix has (source extent) x (number of indices) entries.
+  static constexpr int64_t kMaxMatrixSize = 1 << 22;
+
+  LogicalResult matchAndRewrite(linalg::GenericOp op,
+                                PatternRewriter& rewriter) const override {
+    if (op.getNumDpsInputs() != 1 || op.getNumDpsInits() != 1 ||
+        op->getNumResults() != 1 ||
+        op.getNumParallelLoops() != op.getNumLoops() ||
+        !op.getMatchingIndexingMap(op.getDpsInitOperand(0)).isIdentity()) {
+      return failure();
+    }
+    // The indices are a constant vector read along one loop.
+    AffineMap indexMap = op.getMatchingIndexingMap(op.getDpsInputOperand(0));
+    if (indexMap.getNumResults() != 1) return failure();
+    auto loopDim = dyn_cast<AffineDimExpr>(indexMap.getResult(0));
+    if (!loopDim) return failure();
+    Attribute indicesAttr;
+    if (!matchPattern(op.getDpsInputs()[0], m_Constant(&indicesAttr))) {
+      return failure();
+    }
+    if (auto resource = dyn_cast<DenseResourceElementsAttr>(indicesAttr)) {
+      indicesAttr = DenseElementsAttr::getFromRawBuffer(resource.getType(),
+                                                        resource.getData());
+    }
+    auto indices = dyn_cast<DenseIntElementsAttr>(indicesAttr);
+    if (!indices) return failure();
+
+    Block* body = op.getBody();
+    if (!body->getArgument(1).use_empty()) return failure();
+    auto extract =
+        body->getTerminator()->getOperand(0).getDefiningOp<tensor::ExtractOp>();
+    if (!extract || extract->getBlock() != body) return failure();
+    Value source = extract.getTensor();
+    if (Operation* def = source.getDefiningOp();
+        def && def->getBlock() == body) {
+      return failure();
+    }
+    for (Operation& nested : *body) {
+      if (!nested.hasTrait<OpTrait::IsTerminator>() && !isPure(&nested)) {
+        return failure();
+      }
+    }
+
+    auto sourceType = dyn_cast<RankedTensorType>(source.getType());
+    auto resultType = dyn_cast<RankedTensorType>(op->getResult(0).getType());
+    if (!sourceType || !resultType || !sourceType.hasStaticShape() ||
+        !resultType.hasStaticShape() ||
+        !isa<FloatType>(sourceType.getElementType())) {
+      return failure();
+    }
+    // Every other loop has one iteration, so the result is the gathered
+    // vector up to unit dimensions.
+    int64_t numIndices = resultType.getDimSize(loopDim.getPosition());
+    if (resultType.getNumElements() != numIndices) return failure();
+
+    // Each index of the source is a constant, except the gathered one.
+    int64_t rank = sourceType.getRank();
+    int64_t gatheredAxis = -1;
+    SmallVector<OpFoldResult> offsets, sizes;
+    SmallVector<OpFoldResult> strides(rank, rewriter.getIndexAttr(1));
+    for (auto [axis, index] : llvm::enumerate(extract.getIndices())) {
+      APInt constant;
+      if (matchPattern(index, m_ConstantInt(&constant))) {
+        offsets.push_back(rewriter.getIndexAttr(constant.getSExtValue()));
+        sizes.push_back(rewriter.getIndexAttr(1));
+        continue;
+      }
+      auto cast = index.getDefiningOp<arith::IndexCastOp>();
+      if (!cast || cast.getIn() != body->getArgument(0) || gatheredAxis >= 0) {
+        return failure();
+      }
+      gatheredAxis = axis;
+      offsets.push_back(rewriter.getIndexAttr(0));
+      sizes.push_back(rewriter.getIndexAttr(sourceType.getDimSize(axis)));
+    }
+    if (gatheredAxis < 0) return failure();
+    int64_t extent = sourceType.getDimSize(gatheredAxis);
+    if (extent * numIndices > kMaxMatrixSize) {
+      return rewriter.notifyMatchFailure(op, "selection matrix is too large");
+    }
+
+    Type elementType = sourceType.getElementType();
+    const llvm::fltSemantics& semantics =
+        cast<FloatType>(elementType).getFloatSemantics();
+    std::vector<APFloat> selection(extent * numIndices,
+                                   APFloat::getZero(semantics));
+    int64_t column = 0;
+    for (const APInt& index : indices.getValues<APInt>()) {
+      int64_t row = index.getSExtValue();
+      if (row < 0 || row >= extent) return failure();
+      selection[row * numIndices + column++] = APFloat::getOne(semantics);
+    }
+    if (column != numIndices) return failure();
+
+    Location loc = op.getLoc();
+    Value vector = tensor::ExtractSliceOp::create(
+        rewriter, loc, RankedTensorType::get({extent}, elementType), source,
+        offsets, sizes, strides);
+    SmallVector<ReassociationIndices> pair = {{0, 1}};
+    Value row = tensor::ExpandShapeOp::create(
+        rewriter, loc, RankedTensorType::get({1, extent}, elementType), vector,
+        pair);
+    auto matrixType = RankedTensorType::get({extent, numIndices}, elementType);
+    Value matrix = arith::ConstantOp::create(
+        rewriter, loc, DenseElementsAttr::get(matrixType, selection));
+    auto productType = RankedTensorType::get({1, numIndices}, elementType);
+    Value zero = arith::ConstantOp::create(rewriter, loc,
+                                           rewriter.getZeroAttr(elementType));
+    Value empty = tensor::EmptyOp::create(rewriter, loc, productType.getShape(),
+                                          elementType);
+    Value init = linalg::FillOp::create(rewriter, loc, ValueRange{zero},
+                                        ValueRange{empty})
+                     .getResult(0);
+    Value product =
+        linalg::MatmulOp::create(rewriter, loc, ValueRange{row, matrix},
+                                 ValueRange{init})
+            .getResult(0);
+    if (resultType != productType) {
+      product = tensor::CollapseShapeOp::create(rewriter, loc, product, pair);
+      if (resultType.getRank() != 1) {
+        ReassociationIndices all;
+        for (int64_t i = 0; i < resultType.getRank(); ++i) all.push_back(i);
+        product = tensor::ExpandShapeOp::create(
+            rewriter, loc, resultType, product,
+            SmallVector<ReassociationIndices>{all});
+      }
+    }
+    rewriter.replaceOp(op, product);
+    return success();
+  }
+};
+
 // Moves the attributes that describe the approximation of a maximum or
 // minimum reduction from the linalg.generic to the maximum or minimum in its
 // body. Rewrites that build a new generic, such as dropping unit dimensions,
@@ -1411,15 +1561,14 @@ struct LinalgCanonicalizations
     auto* module = getOperation();
 
     RewritePatternSet patterns(context);
-    patterns.add<AnnotateReductionCombiner, BroadcastToExpandShape,
-                 DropCfAssertInLinalg, FoldBroadcastExtractSlice,
-                 FoldConstantBroadcast, FoldConstantFill,
-                 FoldConstantLinalgTranspose, FuseConv2DPooling,
-                 LinalgGenericToElementwise, LinalgMapToElementwise,
-                 MaterializeBroadcasts, RepeatingGatherToBroadcast,
-                 RewritePReluAsRelu, RewriteTransposedMatvec,
-                 RewriteTransposedVecmat, ZeroPadNonNegativeMaxPoolInput>(
-        context);
+    patterns.add<
+        AnnotateReductionCombiner, BroadcastToExpandShape,
+        ConstantGatherToMatmul, DropCfAssertInLinalg, FoldBroadcastExtractSlice,
+        FoldConstantBroadcast, FoldConstantFill, FoldConstantLinalgTranspose,
+        FuseConv2DPooling, LinalgGenericToElementwise, LinalgMapToElementwise,
+        MaterializeBroadcasts, RepeatingGatherToBroadcast, RewritePReluAsRelu,
+        RewriteTransposedMatvec, RewriteTransposedVecmat,
+        ZeroPadNonNegativeMaxPoolInput>(context);
     mlir::linalg::populateDecomposeProjectedPermutationPatterns(patterns);
 
     // TODO (#1221): Investigate whether folding (default: on) can be skipped
