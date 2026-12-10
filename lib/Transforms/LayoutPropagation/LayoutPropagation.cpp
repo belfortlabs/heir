@@ -85,6 +85,7 @@ using linalg::Conv2DOp;
 using linalg::DotOp;
 using linalg::MatmulOp;
 using linalg::MatvecOp;
+using linalg::PoolingNchwMaxOp;
 using linalg::PoolingNcwMaxOp;
 using linalg::ReduceOp;
 using linalg::TransposeOp;
@@ -319,6 +320,7 @@ struct LayoutPropagation : impl::LayoutPropagationBase<LayoutPropagation> {
   LogicalResult visitOperation(MatvecOp op);
   LogicalResult visitOperation(MatmulOp op);
   LogicalResult visitOperation(PoolingNcwMaxOp op);
+  LogicalResult visitOperation(PoolingNchwMaxOp op);
   LogicalResult visitOperation(BatchMatmulOp op);
   LogicalResult visitOperation(DotOp op);
   LogicalResult visitOperation(YieldOp op);
@@ -529,7 +531,7 @@ LogicalResult LayoutPropagation::visitOperation(Operation* op) {
       // linalg ops
       .Case<DotOp, MatvecOp, VecmatOp, ReduceOp, BroadcastOp, TransposeOp,
             MatmulOp, BatchMatmulOp, Conv1DOp, Conv1DNcwFcwOp, Conv2DOp,
-            Conv2DNchwFchwOp, PoolingNcwMaxOp>(
+            Conv2DNchwFchwOp, PoolingNcwMaxOp, PoolingNchwMaxOp>(
           [&](auto op) { return visitOperation(op); })
       // affine ops
       .Case<affine::AffineForOp>([&](auto op) { return visitOperation(op); })
@@ -1316,6 +1318,57 @@ LogicalResult LayoutPropagation::visitOperation(PoolingNcwMaxOp op) {
   assignedLayouts.insert({op.getResult(0), resultLayout});
   debugAssignLayout(op.getResult(0), resultLayout);
   // The compact output is not gapped.
+  setResultLayoutAttr(op,
+                      makeUngappedKernelInfoAttr(ctx, outputType.getShape()));
+  return success();
+}
+
+// A 2-D max pool lowers to one Cyclops MaxPool2d call over the channels in one
+// ciphertext, with the dense layout: channel-major and row-major, which is the
+// row-major layout of the NCHW tensor with N = 1. Cyclops clears the slots that
+// no window reads, so the input can repeat after the data (row major) or hold
+// zeros there (compact). Any other input layout is converted to row major. The
+// output is compact.
+LogicalResult LayoutPropagation::visitOperation(PoolingNchwMaxOp op) {
+  std::string reason;
+  FailureOr<SupportedMaxPool2d> pool = getSupportedMaxPool2d(op, reason);
+  if (failed(pool)) {
+    return op->emitOpError() << "cannot lower to an FHE max pool: " << reason;
+  }
+  FailureOr<CompilationTarget> target =
+      getTargetConfig(op->getParentOfType<ModuleOp>());
+  if (failed(target) || !target->has_kernel_max_pool) {
+    return op->emitOpError(
+        "requires a backend with a max pool kernel (has_kernel_max_pool)");
+  }
+  // One Cyclops call pools one ciphertext.
+  if (failed(requireSlots(op, pool->channels * pool->height * pool->width))) {
+    return failure();
+  }
+
+  MLIRContext* ctx = &getContext();
+  mlir::IRRewriter builder(ctx);
+  Value data = op.getInputs().front();
+  auto dataType = cast<RankedTensorType>(data.getType());
+  LayoutAttr dataLayout = getComposedLayoutAttr(data);
+  IntegerRelation rowMajor = getRowMajorLayoutRelation(dataType, minSlotCount);
+  if (!isRelationEqual(dataLayout.getIntegerRelation(), rowMajor) &&
+      !isRelationEqual(
+          dataLayout.getIntegerRelation(),
+          getCompactRowMajorLayoutRelation(dataType, minSlotCount))) {
+    LLVM_DEBUG(llvm::dbgs() << "2-D max pool input is not row major, "
+                               "inserting layout conversion.\n");
+    auto [toReplace, newDataLayoutAttr] =
+        convertToLayout(ctx, builder, op, data, dataLayout, rowMajor);
+    debugAssignLayout(toReplace, newDataLayoutAttr);
+    assignedLayouts.insert({toReplace, newDataLayoutAttr});
+  }
+
+  auto outputType = cast<RankedTensorType>(op.getResult(0).getType());
+  LayoutAttr resultLayout = LayoutAttr::getFromIntegerRelation(
+      ctx, getCompactRowMajorLayoutRelation(outputType, minSlotCount));
+  assignedLayouts.insert({op.getResult(0), resultLayout});
+  debugAssignLayout(op.getResult(0), resultLayout);
   setResultLayoutAttr(op,
                       makeUngappedKernelInfoAttr(ctx, outputType.getShape()));
   return success();
@@ -2947,6 +3000,15 @@ void LayoutPropagation::runOnOperation() {
   module->setAttr(
       kLayoutSlotCountAttrName,
       IntegerAttr::get(IntegerType::get(&getContext(), 64), minSlotCount));
+
+  // The level model of an op can need its layout and the slot count, for
+  // example the Cyclops plan of a max pool. Report an op that has no level
+  // model here, where an error is possible: the later level queries cannot
+  // report it.
+  if (failed(verifyLevelModels(module))) {
+    signalPassFailure();
+    return;
+  }
 
   RewritePatternSet cleanupPatterns(&getContext());
   cleanupPatterns.add<tensor_ext::FoldConvertLayoutIntoAssignLayoutPattern>(

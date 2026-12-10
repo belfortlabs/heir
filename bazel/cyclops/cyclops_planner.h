@@ -2,8 +2,9 @@
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
 // The functions of Cyclops' planner/include/cyclops_planner.h (at commit
-// 216cd0969ac80da93c8a12e1b2f35e9bf64f2b56), and the constants HEIR uses, for
-// loading the planner at run time.
+// 216cd0969ac80da93c8a12e1b2f35e9bf64f2b56, and the MaxPool2d functions of
+// branch mdgrs/maxpool2d-capi), and the constants HEIR uses, for loading the
+// planner at run time.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
 
@@ -170,6 +171,55 @@ int cyclops_add_max_pool_required_keys(
     const cyclops_max_pool_config* config, int input_level, int num_cts_levels,
     int num_stc_levels, int log_message_ratio, const cyclops_mod1* mod1,
     int variant, int key_mode, char** error);
+
+typedef struct {
+  int total_slots;
+  int channels;
+  int height;
+  int width;
+  int kernel_height;
+  int kernel_width;
+  int stride;
+  int padding;
+  int dilation;
+  int gap;
+  int physical_height;
+  int physical_width;
+  double value_bound;
+  double pad_value;
+  int strategy;
+  int output_level;
+  int max_stage_diagonals;
+  int compact_output;
+  int scaled_input;
+  int scaled_output;
+} cyclops_max_pool_2d_config;
+
+typedef struct {
+  int num_passes;
+  int min_input_level;
+  int output_level;
+  int bootstraps;
+} cyclops_max_pool_2d_levels;
+
+cyclops_max_pool_2d_config cyclops_default_max_pool_2d_config(
+    int total_slots, int channels, int height, int width, int kernel_height,
+    int kernel_width, int stride);
+int cyclops_max_pool_2d_minimum_input_level(
+    const cyclops_max_pool_2d_config* config, int bootstrap_level, int* level,
+    char** error);
+int cyclops_max_pool_2d_minimum_bootstrap_end_level(
+    const cyclops_max_pool_2d_config* config, int* level, char** error);
+int cyclops_max_pool_2d_plan_levels(const cyclops_max_pool_2d_config* config,
+                                    int input_level, int bootstrap_level,
+                                    int* fits,
+                                    cyclops_max_pool_2d_levels* levels,
+                                    char** error);
+int cyclops_add_max_pool_2d_required_keys(
+    cyclops_evk_request* request, const cyclops_params* params,
+    const cyclops_max_pool_2d_config* config, int input_level,
+    int num_cts_levels, int num_stc_levels, int log_message_ratio,
+    const cyclops_mod1* mod1, int variant, int key_mode, char** error);
 
 #ifdef __cplusplus
 }

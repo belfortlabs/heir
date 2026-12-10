@@ -40,12 +40,22 @@ namespace cheddar {
   X(cyclops_max_pool_minimum_bootstrap_end_level) \
   X(cyclops_max_pool_plan_levels) \
   X(cyclops_add_max_pool_required_keys)
+
+// The MaxPool2d functions, which only a planner with MaxPool2d support has.
+// Only a program with a 2-D max pool needs them.
+#define CYCLOPS_PLANNER_MAX_POOL_2D_FUNCTIONS(X) \
+  X(cyclops_default_max_pool_2d_config) \
+  X(cyclops_max_pool_2d_minimum_input_level) \
+  X(cyclops_max_pool_2d_minimum_bootstrap_end_level) \
+  X(cyclops_max_pool_2d_plan_levels) \
+  X(cyclops_add_max_pool_2d_required_keys)
 // clang-format on
 
 struct CyclopsPlanner {
 #define DECLARE_FUNCTION(name) decltype(&::name) name = nullptr;
   CYCLOPS_PLANNER_FUNCTIONS(DECLARE_FUNCTION)
   CYCLOPS_PLANNER_MAX_POOL_FUNCTIONS(DECLARE_FUNCTION)
+  CYCLOPS_PLANNER_MAX_POOL_2D_FUNCTIONS(DECLARE_FUNCTION)
 #undef DECLARE_FUNCTION
   // Why loading failed; empty once every function of
   // CYCLOPS_PLANNER_FUNCTIONS is found.
@@ -53,6 +63,9 @@ struct CyclopsPlanner {
   // Why the MaxPool functions are not available; empty once every function of
   // CYCLOPS_PLANNER_MAX_POOL_FUNCTIONS is found.
   std::string maxPoolError;
+  // Why the MaxPool2d functions are not available; empty once every function
+  // of CYCLOPS_PLANNER_MAX_POOL_2D_FUNCTIONS is found.
+  std::string maxPool2dError;
 };
 
 // The planner, loaded on the first call.

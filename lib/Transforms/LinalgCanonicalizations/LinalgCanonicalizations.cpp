@@ -1462,6 +1462,52 @@ static bool everyPoolWindowReadsSource(linalg::PoolingNcwMaxOp poolOp,
   return true;
 }
 
+// Returns true if, along one spatial dimension of a max pool, each window reads
+// at least one position in [sourceBegin, sourceEnd).
+static bool everyWindowReadsRange(int64_t outputSize, int64_t window,
+                                  int64_t stride, int64_t dilation,
+                                  int64_t sourceBegin, int64_t sourceEnd) {
+  for (int64_t o = 0; o < outputSize; ++o) {
+    bool readsSource = false;
+    for (int64_t j = 0; j < window && !readsSource; ++j) {
+      int64_t position = o * stride + j * dilation;
+      readsSource = position >= sourceBegin && position < sourceEnd;
+    }
+    if (!readsSource) return false;
+  }
+  return true;
+}
+
+// The NCHW version of everyPoolWindowReadsSource. A 2-D window reads the source
+// when one of its rows and one of its columns do, so each spatial dimension
+// can be checked alone.
+static bool everyPoolWindowReadsSource(linalg::PoolingNchwMaxOp poolOp,
+                                       tensor::PadOp padOp) {
+  ArrayRef<int64_t> low = padOp.getStaticLow();
+  ArrayRef<int64_t> high = padOp.getStaticHigh();
+  for (int64_t dim : {0, 1})
+    if (low[dim] != 0 || high[dim] != 0) return false;
+
+  auto windowType = dyn_cast<RankedTensorType>(poolOp.getInputs()[1].getType());
+  auto outputType =
+      dyn_cast<RankedTensorType>(poolOp.getOutputs()[0].getType());
+  if (!windowType || !windowType.hasStaticShape() || !outputType ||
+      !outputType.hasStaticShape())
+    return false;
+  auto strides = poolOp.getStrides().getValues<int64_t>();
+  auto dilations = poolOp.getDilations().getValues<int64_t>();
+  for (int64_t spatial : {0, 1}) {
+    int64_t dim = spatial + 2;
+    int64_t sourceBegin = low[dim];
+    int64_t sourceEnd = sourceBegin + padOp.getSourceType().getDimSize(dim);
+    if (!everyWindowReadsRange(outputType.getDimSize(dim),
+                               windowType.getDimSize(spatial), strides[spatial],
+                               dilations[spatial], sourceBegin, sourceEnd))
+      return false;
+  }
+  return true;
+}
+
 // Replaces the -inf padding of a max pool by the lower bound of its domain.
 //
 // torch-mlir lowers a ceil-mode (or padded) max pool to a pool over a
@@ -1478,20 +1524,22 @@ static bool everyPoolWindowReadsSource(linalg::PoolingNcwMaxOp poolOp,
 // positions. The plaintext addition consumes no level. With a lower bound of
 // zero or more, the zero pad alone is correct, because zero is less than or
 // equal to each real element.
-struct ReplaceMaxPoolNegativeInfinityPad
-    : public OpRewritePattern<linalg::PoolingNcwMaxOp> {
+//
+// The same holds for a 2-D pool (linalg.pooling_nchw_max).
+template <typename PoolOp>
+struct ReplaceMaxPoolNegativeInfinityPad : public OpRewritePattern<PoolOp> {
  public:
-  using OpRewritePattern::OpRewritePattern;
+  using OpRewritePattern<PoolOp>::OpRewritePattern;
 
-  LogicalResult matchAndRewrite(linalg::PoolingNcwMaxOp poolOp,
+  LogicalResult matchAndRewrite(PoolOp poolOp,
                                 PatternRewriter& rewriter) const override {
-    auto lowerAttr = poolOp->getAttrOfType<FloatAttr>("domain_lower");
+    auto lowerAttr = poolOp->template getAttrOfType<FloatAttr>("domain_lower");
     if (!lowerAttr)
       return rewriter.notifyMatchFailure(poolOp, "no float domain_lower");
     if (!isNegativeInfinityTensor(poolOp.getOutputs()[0]))
       return rewriter.notifyMatchFailure(poolOp, "init is not -inf");
 
-    auto padOp = poolOp.getInputs()[0].getDefiningOp<tensor::PadOp>();
+    auto padOp = poolOp.getInputs()[0].template getDefiningOp<tensor::PadOp>();
     if (!padOp || !isNegativeInfinity(padOp.getConstantPaddingValue()))
       return rewriter.notifyMatchFailure(poolOp, "input is not a -inf pad");
     RankedTensorType paddedType = padOp.getResultType();
@@ -1795,7 +1843,9 @@ struct LinalgCanonicalizations
         DropCfAssertInLinalg, FoldBroadcastExtractSlice, FoldConstantBroadcast,
         FoldConstantFill, FoldConstantLinalgTranspose, FoldConstantTruncF,
         FuseConv2DPooling, LinalgGenericToElementwise, LinalgMapToElementwise,
-        MaterializeBroadcasts, ReplaceMaxPoolNegativeInfinityPad,
+        MaterializeBroadcasts,
+        ReplaceMaxPoolNegativeInfinityPad<linalg::PoolingNcwMaxOp>,
+        ReplaceMaxPoolNegativeInfinityPad<linalg::PoolingNchwMaxOp>,
         RewriteAvgPoolAsConv1D, RewriteAvgPoolAsConv2D, RewriteVecmatAsMatvec,
         TrimMaxPoolTail, UndilateConv1DNcwFcw, UndilateConv2DNchwFchw>(context);
     patterns.add<DivFByConstantToMulF>(context);

@@ -90,8 +90,10 @@ def Cheddar_LinearTransformLike :
     TensorOrMemRef<[Cheddar_LinearTransform]>;
 def Cheddar_LinearTransformResult :
     Variadic<RankedTensorOf<[Cheddar_LinearTransform]>>;
-def Cheddar_MaxPoolLike : TensorOrMemRef<[Cheddar_MaxPool]>;
+def Cheddar_MaxPoolLike : TensorOrMemRef<[Cheddar_MaxPool, Cheddar_MaxPool2d]>;
 def Cheddar_MaxPoolResult : Variadic<RankedTensorOf<[Cheddar_MaxPool]>>;
+def Cheddar_MaxPool2dLike : TensorOrMemRef<[Cheddar_MaxPool2d]>;
+def Cheddar_MaxPool2dResult : Variadic<RankedTensorOf<[Cheddar_MaxPool2d]>>;
 
 // Owning setup-handle destinations. The `create_*` setup ops are
 // destination-passing like the payload ops: in tensor form they produce an SSA
@@ -907,12 +909,44 @@ def Cheddar_PrepareMaxPoolOp : Cheddar_DpsOp<"prepare_max_pool"> {
   let hasVerifier = 1;
 }
 
+def Cheddar_PrepareMaxPool2dOp : Cheddar_DpsOp<"prepare_max_pool_2d"> {
+  let summary = "Construct and compile a reusable Cyclops MaxPool2d";
+  let description = [{
+    Constructs Cyclops' `MaxPool2d<word>` (Cyclops runtime only) with a
+    `MaxPool2dConfig` built from the attributes, the dense input layout,
+    compact output, a padding value of `-value_bound` and the output level
+    pinned to `level - levelConsumption`, and compiles it on the boot
+    context, as `cheddar.prepare_max_pool` does for a 1-D pool. See
+    `kernel.max_pool_2d` for the semantics. `cheddar.apply_prepared_max_pool`
+    applies the result.
+  }];
+  let arguments = (ins
+    Cheddar_BootContext:$ctx,
+    Cheddar_MaxPool2dLike:$output,
+    I64Attr:$num_slots,
+    I64Attr:$channels,
+    I64Attr:$height,
+    I64Attr:$width,
+    I64Attr:$kernel_height,
+    I64Attr:$kernel_width,
+    I64Attr:$stride,
+    I64Attr:$padding,
+    I64Attr:$dilation,
+    F64Attr:$value_bound,
+    I64Attr:$level,
+    I64Attr:$levelConsumption
+  );
+  let results = (outs Cheddar_MaxPool2dResult:$result);
+  let hasVerifier = 1;
+}
+
 def Cheddar_ApplyPreparedMaxPoolOp :
     Cheddar_DpsOp<"apply_prepared_max_pool"> {
   let summary = "Max pool a ciphertext with a prepared Cyclops MaxPool";
   let description = [{
-    Calls `MaxPool<word>::EvaluateMax` of a pool prepared by
-    `cheddar.prepare_max_pool`. The pool bootstraps its comparisons, so it
+    Calls `MaxPool<word>::EvaluateMax` or `MaxPool2d<word>::EvaluateMax` of a
+    pool prepared by `cheddar.prepare_max_pool` or
+    `cheddar.prepare_max_pool_2d`. The pool bootstraps its comparisons, so it
     requires a `!cheddar.boot_context`.
   }];
   let arguments = (ins
