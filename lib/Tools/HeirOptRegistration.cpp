@@ -128,6 +128,7 @@
 #include "lib/Transforms/GenerateParam/GenerateParam.h"
 #include "lib/Transforms/Halo/Passes.h"
 #include "lib/Transforms/ILPBootstrapPlacement/ILPBootstrapPlacement.h"
+#include "lib/Transforms/ImportUserAnnotations/ImportUserAnnotations.h"
 #include "lib/Transforms/InlineActivations/InlineActivations.h"
 #include "lib/Transforms/LayoutOptimization/InterfaceImpl.h"
 #include "lib/Transforms/LayoutOptimization/LayoutOptimization.h"
@@ -522,6 +523,7 @@ void registerAllHEIRPasses() {
   registerTensorLinalgToAffineLoops();
   registerShapeInferencePasses();
   registerSoftmaxToCgfSoftmaxPasses();
+  registerImportUserAnnotationsPasses();
   registerInlineActivationsPass();
   registerSplitPreprocessingPass();
 

@@ -68,6 +68,7 @@
 #include "lib/Transforms/GatherZeroEncryptions/GatherZeroEncryptions.h"
 #include "lib/Transforms/GenerateParam/GenerateParam.h"
 #include "lib/Transforms/ILPBootstrapPlacement/ILPBootstrapPlacement.h"
+#include "lib/Transforms/ImportUserAnnotations/ImportUserAnnotations.h"
 #include "lib/Transforms/InlineActivations/InlineActivations.h"
 #include "lib/Transforms/LayoutOptimization/LayoutOptimization.h"
 #include "lib/Transforms/LayoutPropagation/LayoutPropagation.h"
@@ -867,6 +868,8 @@ void cheddarToEmitCPipelineBuilder(OpPassManager& pm) {
 }
 
 void linalgPreprocessingBuilder(OpPassManager& manager) {
+  // Before anything replaces an annotated operation.
+  manager.addPass(createImportUserAnnotations());
   // Before the pooling operation is generalized. No layout handles a max
   // pool directly; the taps and maxima this leaves are linear operations and
   // ReLUs.
