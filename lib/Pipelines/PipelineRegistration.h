@@ -15,7 +15,8 @@ void prepareForBufferize(OpPassManager& manager);
 void oneShotBufferize(OpPassManager& manager, bool includeDeallocation = true);
 
 void mathToPolynomialApproximationBuilder(OpPassManager& pm,
-                                          bool useCompositeRelu = true);
+                                          bool useCompositeRelu = true,
+                                          bool requireDomain = false);
 
 void polynomialToLLVMPipelineBuilder(OpPassManager& manager);
 

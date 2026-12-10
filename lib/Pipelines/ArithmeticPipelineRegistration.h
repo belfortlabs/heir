@@ -107,6 +107,10 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
                      "instead of a single-polynomial max(x,0) fit. More "
                      "accurate for deep nets; needs more depth/bootstrapping."),
       llvm::cl::init(true)};
+  // Whether an approximated op without `domain_lower` and `domain_upper` is
+  // an error. Set by the pipeline that builds on these options, not by the
+  // user.
+  bool requireApproximationDomain = false;
   PassOptions::Option<bool> debug{
       *this, "debug",
       llvm::cl::desc("Insert debug ports after every secret operation."),

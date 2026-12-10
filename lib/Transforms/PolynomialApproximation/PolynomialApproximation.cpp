@@ -110,6 +110,25 @@ LogicalResult checkApproximationFinite(Operation* op,
   return success();
 }
 
+// The options of the pass that the approximating patterns read.
+struct ApproximationSettings {
+  bool requireDomain = false;
+};
+
+// With `requireDomain`, emit an error on `op` and return failure unless the
+// op has both domain attributes: the range of a secret operand is not known
+// to the compiler, and a polynomial fitted to the default domain is far off
+// outside it.
+LogicalResult checkHasDomain(Operation* op,
+                             const ApproximationSettings& settings) {
+  if (!settings.requireDomain ||
+      (op->hasAttr("domain_lower") && op->hasAttr("domain_upper")))
+    return success();
+  return op->emitOpError()
+         << "is approximated by a polynomial, which needs the range of its "
+            "secret operand: set `domain_lower` and `domain_upper`";
+}
+
 inline APFloat absf(const APFloat& x) {
   return APFloat(std::abs(x.convertToDouble()));
 }
@@ -287,12 +306,14 @@ enum class ApproximationMethod {
 template <typename OpTy>
 struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
   ConvertUnaryOp(mlir::MLIRContext* context, DataFlowSolver* solver,
+                 const ApproximationSettings* settings,
                  const std::function<APFloat(APFloat)>& cppFunc,
                  double lower = kDefaultDomainLower,
                  double upper = kDefaultDomainUpper,
                  ApproximationMethod method = ApproximationMethod::NearMinimax)
       : OpRewritePattern<OpTy>(context, /*benefit=*/1),
         solver(solver),
+        settings(settings),
         cppFunc(cppFunc),
         lower(lower),
         upper(upper),
@@ -304,6 +325,7 @@ struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
     if (!mlir::heir::isSecret(op.getOperand(), solver)) {
       return rewriter.notifyMatchFailure(op, "operand is not secret");
     }
+    if (failed(checkHasDomain(op, *settings))) return failure();
     MLIRContext* ctx = op.getContext();
     IntegerAttr degreeAttr = op->hasAttr("degree")
                                  ? cast<IntegerAttr>(op->getAttr("degree"))
@@ -352,6 +374,7 @@ struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
 
  private:
   DataFlowSolver* solver;
+  const ApproximationSettings* settings;
   std::function<APFloat(APFloat)> cppFunc;
   double lower;
   double upper;
@@ -391,11 +414,13 @@ FailureOr<APFloat> getSingleValueOrSplat(Value value) {
 template <typename OpTy>
 struct ConvertBinaryConstOp : public OpRewritePattern<OpTy> {
   ConvertBinaryConstOp(mlir::MLIRContext* context, DataFlowSolver* solver,
+                       const ApproximationSettings* settings,
                        const std::function<APFloat(APFloat, APFloat)>& cppFunc,
                        double lower = kDefaultDomainLower,
                        double upper = kDefaultDomainUpper)
       : OpRewritePattern<OpTy>(context, /*benefit=*/1),
         solver(solver),
+        settings(settings),
         cppFunc(cppFunc),
         lower(lower),
         upper(upper) {}
@@ -428,6 +453,7 @@ struct ConvertBinaryConstOp : public OpRewritePattern<OpTy> {
     if (!mlir::heir::isSecret(nonConstOperand, solver)) {
       return rewriter.notifyMatchFailure(op, "operand is not secret");
     }
+    if (failed(checkHasDomain(op, *settings))) return failure();
 
     // cppFunc is a binary op, so we need to give it the constant value to
     // convert it to a unary op.
@@ -487,6 +513,7 @@ struct ConvertBinaryConstOp : public OpRewritePattern<OpTy> {
 
  private:
   DataFlowSolver* solver;
+  const ApproximationSettings* settings;
   std::function<APFloat(APFloat, APFloat)> cppFunc;
   double lower;
   double upper;
@@ -593,9 +620,11 @@ struct ExpOpTaylorApproximation : public OpRewritePattern<math::ExpOp> {
 // attribute (default 7). Rewrites arith.divf %one, %x where %x is secret.
 struct GoldschmidtApproximation : public OpRewritePattern<arith::DivFOp> {
   GoldschmidtApproximation(MLIRContext* context, DataFlowSolver* solver,
+                           const ApproximationSettings* settings,
                            int64_t defaultK = 7)
       : OpRewritePattern<arith::DivFOp>(context, /*benefit=*/2),
         solver(solver),
+        settings(settings),
         defaultK(defaultK) {}
 
   LogicalResult matchAndRewrite(arith::DivFOp op,
@@ -610,6 +639,7 @@ struct GoldschmidtApproximation : public OpRewritePattern<arith::DivFOp> {
     if (!(matchPattern(op.getLhs(), m_OneFloat()))) {
       return rewriter.notifyMatchFailure(op, "numerator is not constant 1");
     }
+    if (failed(checkHasDomain(op, *settings))) return failure();
     int64_t k = defaultK;
     if (op->hasAttr("levels")) {
       IntegerAttr levelsAttribute =
@@ -689,6 +719,7 @@ struct GoldschmidtApproximation : public OpRewritePattern<arith::DivFOp> {
 
  private:
   DataFlowSolver* solver;
+  const ApproximationSettings* settings;
   int64_t defaultK;
 };
 
@@ -723,9 +754,11 @@ constexpr double kCompositeSignPoly2[] = {
 struct ReluViaCompositeSign : public OpRewritePattern<arith::MaximumFOp> {
   // benefit 2 > the generic ConvertBinaryConstOp benefit (1) so this wins
   // for the ReLU shape when the option is enabled.
-  ReluViaCompositeSign(mlir::MLIRContext* context, DataFlowSolver* solver)
+  ReluViaCompositeSign(mlir::MLIRContext* context, DataFlowSolver* solver,
+                       const ApproximationSettings* settings)
       : OpRewritePattern<arith::MaximumFOp>(context, /*benefit=*/2),
-        solver(solver) {}
+        solver(solver),
+        settings(settings) {}
 
   LogicalResult matchAndRewrite(arith::MaximumFOp op,
                                 PatternRewriter& rewriter) const override {
@@ -753,6 +786,7 @@ struct ReluViaCompositeSign : public OpRewritePattern<arith::MaximumFOp> {
     if (!isa<FloatType>(elemType)) {
       return rewriter.notifyMatchFailure(op, "non-float ReLU operand");
     }
+    if (failed(checkHasDomain(op, *settings))) return failure();
 
     // Input bound B from the domain attrs; fall back to the default domain.
     double lower = kDefaultDomainLower;
@@ -790,6 +824,7 @@ struct ReluViaCompositeSign : public OpRewritePattern<arith::MaximumFOp> {
 
  private:
   DataFlowSolver* solver;
+  const ApproximationSettings* settings;
 };
 
 // Use a square and multiply algorithm for x^n where n is a constant.
@@ -1024,6 +1059,8 @@ struct PolynomialApproximation
       return signalPassFailure();
     }
 
+    ApproximationSettings settings;
+    settings.requireDomain = requireDomain;
     RewritePatternSet patterns(context);
 
     // High priority patterns
@@ -1031,62 +1068,81 @@ struct PolynomialApproximation
     if (mathExpMethod == MathExpMethod::Taylor) {
       patterns.add<ExpOpTaylorApproximation>(context, &solver, /*k=*/7);
     }
-    patterns.add<GoldschmidtApproximation>(context, &solver);
+    patterns.add<GoldschmidtApproximation>(context, &solver, &settings);
     patterns.add<SquareAndMultiplyForPowOp>(context);
     if (useCompositeRelu) {
-      patterns.add<ReluViaCompositeSign>(context, &solver);
+      patterns.add<ReluViaCompositeSign>(context, &solver, &settings);
     }
 
     // Math unary ops
-    patterns.add<ConvertUnaryOp<math::AbsFOp>>(context, &solver, absf);
-    patterns.add<ConvertUnaryOp<math::AcosOp>>(context, &solver, acos);
-    patterns.add<ConvertUnaryOp<math::AcoshOp>>(context, &solver, acosh);
-    patterns.add<ConvertUnaryOp<math::AsinOp>>(context, &solver, asin);
-    patterns.add<ConvertUnaryOp<math::AsinhOp>>(context, &solver, asinh);
-    patterns.add<ConvertUnaryOp<math::AtanOp>>(context, &solver, atan);
-    patterns.add<ConvertUnaryOp<math::AtanhOp>>(context, &solver, atanh);
-    patterns.add<ConvertUnaryOp<math::CbrtOp>>(context, &solver, cbrt);
-    patterns.add<ConvertUnaryOp<math::CeilOp>>(context, &solver, ceil);
-    patterns.add<ConvertUnaryOp<math::CosOp>>(context, &solver, cos);
-    patterns.add<ConvertUnaryOp<math::CoshOp>>(context, &solver, cosh);
-    patterns.add<ConvertUnaryOp<math::ErfOp>>(context, &solver, erf);
-    patterns.add<ConvertUnaryOp<math::ErfcOp>>(context, &solver, erfc);
-    patterns.add<ConvertUnaryOp<math::ExpOp>>(context, &solver, exp);
-    patterns.add<ConvertUnaryOp<math::Exp2Op>>(context, &solver, exp2);
-    patterns.add<ConvertUnaryOp<math::ExpM1Op>>(context, &solver, expm1);
-    patterns.add<ConvertUnaryOp<math::FloorOp>>(context, &solver, floor);
-    patterns.add<ConvertUnaryOp<math::LogOp>>(context, &solver, log,
+    patterns.add<ConvertUnaryOp<math::AbsFOp>>(context, &solver, &settings,
+                                               absf);
+    patterns.add<ConvertUnaryOp<math::AcosOp>>(context, &solver, &settings,
+                                               acos);
+    patterns.add<ConvertUnaryOp<math::AcoshOp>>(context, &solver, &settings,
+                                                acosh);
+    patterns.add<ConvertUnaryOp<math::AsinOp>>(context, &solver, &settings,
+                                               asin);
+    patterns.add<ConvertUnaryOp<math::AsinhOp>>(context, &solver, &settings,
+                                                asinh);
+    patterns.add<ConvertUnaryOp<math::AtanOp>>(context, &solver, &settings,
+                                               atan);
+    patterns.add<ConvertUnaryOp<math::AtanhOp>>(context, &solver, &settings,
+                                                atanh);
+    patterns.add<ConvertUnaryOp<math::CbrtOp>>(context, &solver, &settings,
+                                               cbrt);
+    patterns.add<ConvertUnaryOp<math::CeilOp>>(context, &solver, &settings,
+                                               ceil);
+    patterns.add<ConvertUnaryOp<math::CosOp>>(context, &solver, &settings, cos);
+    patterns.add<ConvertUnaryOp<math::CoshOp>>(context, &solver, &settings,
+                                               cosh);
+    patterns.add<ConvertUnaryOp<math::ErfOp>>(context, &solver, &settings, erf);
+    patterns.add<ConvertUnaryOp<math::ErfcOp>>(context, &solver, &settings,
+                                               erfc);
+    patterns.add<ConvertUnaryOp<math::ExpOp>>(context, &solver, &settings, exp);
+    patterns.add<ConvertUnaryOp<math::Exp2Op>>(context, &solver, &settings,
+                                               exp2);
+    patterns.add<ConvertUnaryOp<math::ExpM1Op>>(context, &solver, &settings,
+                                                expm1);
+    patterns.add<ConvertUnaryOp<math::FloorOp>>(context, &solver, &settings,
+                                                floor);
+    patterns.add<ConvertUnaryOp<math::LogOp>>(context, &solver, &settings, log,
                                               kDefaultPositiveRangeLower,
                                               kDefaultPositiveRangeUpper);
-    patterns.add<ConvertUnaryOp<math::Log10Op>>(context, &solver, log10,
-                                                kDefaultPositiveRangeLower,
-                                                kDefaultPositiveRangeUpper);
-    patterns.add<ConvertUnaryOp<math::Log1pOp>>(context, &solver, log1p);
-    patterns.add<ConvertUnaryOp<math::Log2Op>>(context, &solver, log2,
-                                               kDefaultPositiveRangeLower,
+    patterns.add<ConvertUnaryOp<math::Log10Op>>(
+        context, &solver, &settings, log10, kDefaultPositiveRangeLower,
+        kDefaultPositiveRangeUpper);
+    patterns.add<ConvertUnaryOp<math::Log1pOp>>(context, &solver, &settings,
+                                                log1p);
+    patterns.add<ConvertUnaryOp<math::Log2Op>>(context, &solver, &settings,
+                                               log2, kDefaultPositiveRangeLower,
                                                kDefaultPositiveRangeUpper);
-    patterns.add<ConvertUnaryOp<math::RoundOp>>(context, &solver, round);
-    patterns.add<ConvertUnaryOp<math::RsqrtOp>>(context, &solver, rsqrt,
-                                                kDefaultPositiveRangeLower,
-                                                kDefaultPositiveRangeUpper);
-    patterns.add<ConvertUnaryOp<math::SinOp>>(context, &solver, sin);
-    patterns.add<ConvertUnaryOp<math::SinhOp>>(context, &solver, sinh);
-    patterns.add<ConvertUnaryOp<math::SqrtOp>>(context, &solver, sqrt,
-                                               kDefaultNonNegativeRangeLower,
-                                               kDefaultNonNegativeRangeUpper);
-    patterns.add<ConvertUnaryOp<math::TanOp>>(context, &solver, tan);
-    patterns.add<ConvertUnaryOp<math::TanhOp>>(context, &solver, tanh);
-    patterns.add<ConvertUnaryOp<math::TruncOp>>(context, &solver, trunc);
+    patterns.add<ConvertUnaryOp<math::RoundOp>>(context, &solver, &settings,
+                                                round);
+    patterns.add<ConvertUnaryOp<math::RsqrtOp>>(
+        context, &solver, &settings, rsqrt, kDefaultPositiveRangeLower,
+        kDefaultPositiveRangeUpper);
+    patterns.add<ConvertUnaryOp<math::SinOp>>(context, &solver, &settings, sin);
+    patterns.add<ConvertUnaryOp<math::SinhOp>>(context, &solver, &settings,
+                                               sinh);
+    patterns.add<ConvertUnaryOp<math::SqrtOp>>(
+        context, &solver, &settings, sqrt, kDefaultNonNegativeRangeLower,
+        kDefaultNonNegativeRangeUpper);
+    patterns.add<ConvertUnaryOp<math::TanOp>>(context, &solver, &settings, tan);
+    patterns.add<ConvertUnaryOp<math::TanhOp>>(context, &solver, &settings,
+                                               tanh);
+    patterns.add<ConvertUnaryOp<math::TruncOp>>(context, &solver, &settings,
+                                                trunc);
     // The sign has a jump at zero, see ApproximationMethod.
     patterns.add<ConvertUnaryOp<math_ext::SignOp>>(
-        context, &solver, sign, kDefaultDomainLower, kDefaultDomainUpper,
-        ApproximationMethod::ChebyshevInterpolation);
+        context, &solver, &settings, sign, kDefaultDomainLower,
+        kDefaultDomainUpper, ApproximationMethod::ChebyshevInterpolation);
     patterns.add<ConvertUnaryOp<math_ext::SigmoidOp>>(context, &solver,
-                                                      sigmoid);
+                                                      &settings, sigmoid);
 
     // TODO(#1514): Restore with alternative roundeven
     // patterns.add<ConvertUnaryOp<math::RoundEvenOp>>(context, &solver,
-    // _roundeven);
+    // &settings, _roundeven);
 
     // Unsupported math dialect unary ops:
     // math::AbsIOp
@@ -1100,21 +1156,25 @@ struct PolynomialApproximation
 
     // Math binary ops (when one argument is statically constant)
     patterns.add<ConvertBinaryConstOp<arith::MaxNumFOp>>(context, &solver,
-                                                         maxnumf);
+                                                         &settings, maxnumf);
     patterns.add<ConvertBinaryConstOp<arith::MaximumFOp>>(context, &solver,
-                                                          maxf);
+                                                          &settings, maxf);
     patterns.add<ConvertBinaryConstOp<arith::MinNumFOp>>(context, &solver,
-                                                         minf);
+                                                         &settings, minf);
     patterns.add<ConvertBinaryConstOp<arith::MinimumFOp>>(context, &solver,
-                                                          minnumf);
-    patterns.add<ConvertBinaryConstOp<math::Atan2Op>>(context, &solver, atan2);
+                                                          &settings, minnumf);
+    patterns.add<ConvertBinaryConstOp<math::Atan2Op>>(context, &solver,
+                                                      &settings, atan2);
     patterns.add<ConvertBinaryConstOp<math::CopySignOp>>(context, &solver,
-                                                         copysign);
-    patterns.add<ConvertBinaryConstOp<math::FPowIOp>>(context, &solver, fpowi);
-    patterns.add<ConvertBinaryConstOp<math::PowFOp>>(context, &solver, powf);
+                                                         &settings, copysign);
+    patterns.add<ConvertBinaryConstOp<math::FPowIOp>>(context, &solver,
+                                                      &settings, fpowi);
+    patterns.add<ConvertBinaryConstOp<math::PowFOp>>(context, &solver,
+                                                     &settings, powf);
 
     // Math ternary ops
-    // patterns.add<ConvertUnaryOp<math::FmaOp>>(context, &solver, fma);
+    // patterns.add<ConvertUnaryOp<math::FmaOp>>(context, &solver, &settings,
+    // fma);
 
     // TODO (#1221): Investigate whether folding (default: on) can be skipped
     // here.

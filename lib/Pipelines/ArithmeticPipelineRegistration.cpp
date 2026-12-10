@@ -235,7 +235,8 @@ void mlirToSecretArithmeticPipelineBuilder(
   // Vectorize and optimize rotations
   // TODO(#2320): figure out where this fits in the new pipeline
   hecoSIMDVectorizerPipelineBuilder(pm, !options.unrollFheKernelLoops);
-  mathToPolynomialApproximationBuilder(pm, options.useCompositeRelu);
+  mathToPolynomialApproximationBuilder(pm, options.useCompositeRelu,
+                                       options.requireApproximationDomain);
 
   // Layout assignment and optimization. Programs made of operations that are
   // linear in one secret tensor and of elementwise operations get strided
@@ -920,6 +921,9 @@ void torchLinalgToCkksBuilder(OpPassManager& manager,
   suboptions.minSlotCount = options.minSlotCount;
   suboptions.greedyBootstrapWaterline = options.greedyBootstrapWaterline;
   suboptions.useCompositeRelu = options.useCompositeRelu;
+  // The values of a model are far from the default domain of an
+  // approximation, so each approximated op has to come with its range.
+  suboptions.requireApproximationDomain = true;
   suboptions.scalingModBits = options.scalingModBits;
   suboptions.firstModBits = options.firstModBits;
   suboptions.enableSplitPreprocessing = options.enableSplitPreprocessing;
