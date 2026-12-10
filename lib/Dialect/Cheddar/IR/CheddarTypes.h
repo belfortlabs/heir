@@ -56,6 +56,11 @@ constexpr ::llvm::StringLiteral kMaxPoolKeysAttrName = "cheddar.max_pool_keys";
 constexpr ::llvm::StringLiteral kEvaluationKeysAttrName =
     "cheddar.evaluation_keys";
 
+// The log2 degrees of the output rings cheddar.ring_switch moves results to;
+// the Cyclops client prepares a ring-switch key into each.
+constexpr ::llvm::StringLiteral kOutputRingLogDegreesAttrName =
+    "cheddar.output_ring_log_degrees";
+
 }  // namespace cheddar
 }  // namespace heir
 }  // namespace mlir
