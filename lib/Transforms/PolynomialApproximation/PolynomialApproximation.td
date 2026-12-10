@@ -86,6 +86,14 @@ def PolynomialApproximation : Pass<"polynomial-approximation"> {
            "Reject an approximated op that has no `domain_lower` and "
            "`domain_upper` attributes instead of fitting its polynomial to "
            "the default domain.">,
+    Option<"approximationError", "approximation-error", "double", "0.0",
+           "When positive, a smooth op without a `degree` attribute gets a "
+           "Chebyshev interpolant of the lowest degree found whose error on "
+           "the op's domain, relative to the larger of 1 and the largest "
+           "value of the function there, is at most this. Otherwise such an "
+           "op gets a polynomial of degree 5. Functions with a jump or a "
+           "kink (sign, rounding, absolute value, minimum, maximum) keep "
+           "their degree.">,
     Option<"mathExpMethod", "math-exp-method", "mlir::heir::MathExpMethod",
            /*default=*/"mlir::heir::MathExpMethod::Auto",
            "The method used to approximate math.exp",

@@ -180,6 +180,42 @@ TEST(ChebyshevTest, InterpolationOfSignIsAccurateAwayFromTheJump) {
   EXPECT_LT(error, 0.05);
 }
 
+TEST(ChebyshevTest, ApproximationErrorOfInterpolant) {
+  auto tanh = [](const APFloat& x) {
+    return APFloat(std::tanh(x.convertToDouble()));
+  };
+  // A degree-5 polynomial cannot follow tanh on a wide interval.
+  auto wide = chebyshevInterpolation(tanh, 5, -16.0, 16.0);
+  EXPECT_GT(approximationError(tanh, wide, -16.0, 16.0), 0.3);
+  auto narrow = chebyshevInterpolation(tanh, 15, -1.0, 1.0);
+  EXPECT_LT(approximationError(tanh, narrow, -1.0, 1.0), 1e-6);
+}
+
+TEST(ChebyshevTest, InterpolationWithinErrorFindsSmallDegree) {
+  auto tanh = [](const APFloat& x) {
+    return APFloat(std::tanh(x.convertToDouble()));
+  };
+  InterpolantWithError result =
+      chebyshevInterpolationWithinError(tanh, 1e-3, 511, -16.0, 16.0);
+  EXPECT_LE(result.error, 1e-3);
+  int64_t degree = result.interpolant.getTerms().size() - 1;
+  EXPECT_GT(degree, 40);
+  EXPECT_LT(degree, 120);
+  // One degree less misses the error.
+  auto lower = chebyshevInterpolation(tanh, degree - 1, -16.0, 16.0);
+  EXPECT_GT(approximationError(tanh, lower, -16.0, 16.0), 1e-3);
+}
+
+TEST(ChebyshevTest, InterpolationWithinErrorReportsUnreachableError) {
+  auto step = [](const APFloat& x) {
+    return APFloat(x.isNegative() ? 0.0 : 1.0);
+  };
+  InterpolantWithError result =
+      chebyshevInterpolationWithinError(step, 1e-3, 63, -1.0, 1.0);
+  EXPECT_GT(result.error, 1e-3);
+  EXPECT_EQ(result.interpolant.getTerms().size(), 64u);
+}
+
 }  // namespace
 }  // namespace approximation
 }  // namespace heir

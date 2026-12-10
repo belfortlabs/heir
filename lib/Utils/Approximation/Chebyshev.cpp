@@ -1,10 +1,13 @@
 
+#include "lib/Utils/Approximation/Chebyshev.h"
+
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <vector>
 
 #include "lib/Utils/Polynomial/Polynomial.h"
@@ -327,6 +330,74 @@ polynomial::ChebyshevPolynomial chebyshevInterpolation(
         func(APFloat(midPoint + halfLength * point.convertToDouble())));
   interpolateChebyshev(values, coefficients);
   return polynomial::ChebyshevPolynomial(coefficients);
+}
+
+double approximationError(const std::function<APFloat(APFloat)>& func,
+                          const polynomial::ChebyshevPolynomial& approximant,
+                          double lower, double upper) {
+  double midPoint = (lower + upper) / 2;
+  double halfLength = (upper - lower) / 2;
+  SmallVector<double> coefficients;
+  for (const APFloat& term : approximant.getTerms())
+    coefficients.push_back(term.convertToDouble());
+  // Points between the interpolation nodes, where the error is largest.
+  int64_t numSamples = 16 * (static_cast<int64_t>(coefficients.size()) + 1);
+  double maxDifference = 0.0;
+  double maxValue = 1.0;
+  for (int64_t i = 0; i < numSamples; ++i) {
+    double point = std::cos(M_PI * (i + 0.5) / numSamples);
+    // The Clenshaw recurrence.
+    double b1 = 0.0, b2 = 0.0;
+    for (size_t k = coefficients.size(); k-- > 1;) {
+      double b0 = coefficients[k] + 2 * point * b1 - b2;
+      b2 = b1;
+      b1 = b0;
+    }
+    double approximation =
+        (coefficients.empty() ? 0.0 : coefficients[0]) + point * b1 - b2;
+    double value =
+        func(APFloat(midPoint + halfLength * point)).convertToDouble();
+    // A NaN or infinite value or difference makes the error infinite.
+    if (!std::isfinite(value) || !std::isfinite(approximation))
+      return std::numeric_limits<double>::infinity();
+    maxDifference = std::max(maxDifference, std::abs(approximation - value));
+    maxValue = std::max(maxValue, std::abs(value));
+  }
+  return maxDifference / maxValue;
+}
+
+InterpolantWithError chebyshevInterpolationWithinError(
+    const std::function<APFloat(APFloat)>& func, double maxError,
+    int64_t maxDegree, double lower, double upper) {
+  auto interpolate = [&](int64_t degree) {
+    polynomial::ChebyshevPolynomial interpolant =
+        chebyshevInterpolation(func, degree, lower, upper);
+    double error = approximationError(func, interpolant, lower, upper);
+    return InterpolantWithError{interpolant, error};
+  };
+
+  // The first degree in 1, 3, 7, ... that meets the error.
+  int64_t tooLow = 0;
+  int64_t degree = 1;
+  InterpolantWithError best = interpolate(degree);
+  while (best.error > maxError) {
+    if (degree == maxDegree) return best;
+    tooLow = degree;
+    degree = std::min(2 * degree + 1, maxDegree);
+    best = interpolate(degree);
+  }
+  // Degree `tooLow` misses the error and `degree` meets it.
+  while (degree - tooLow > 1) {
+    int64_t middle = tooLow + (degree - tooLow) / 2;
+    InterpolantWithError candidate = interpolate(middle);
+    if (candidate.error > maxError) {
+      tooLow = middle;
+    } else {
+      degree = middle;
+      best = candidate;
+    }
+  }
+  return best;
 }
 
 }  // namespace approximation

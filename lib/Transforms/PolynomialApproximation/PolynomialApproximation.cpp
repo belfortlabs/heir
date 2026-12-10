@@ -113,7 +113,34 @@ LogicalResult checkApproximationFinite(Operation* op,
 // The options of the pass that the approximating patterns read.
 struct ApproximationSettings {
   bool requireDomain = false;
+  // When positive, the largest error a smooth op without a `degree` attribute
+  // may have, see approximation::approximationError.
+  double maxError = 0.0;
 };
+
+// The largest degree the search for a degree that meets an error goes to.
+constexpr int64_t kMaxSelectedDegree = 511;
+
+// Returns the interpolant of `func` on the domain that the search for
+// `maxError` finds, or emits an error on `op` when no degree meets it.
+FailureOr<polynomial::ChebyshevPolynomial> approximateWithinError(
+    Operation* op, const std::function<APFloat(APFloat)>& func, double maxError,
+    double domainLower, double domainUpper) {
+  approximation::InterpolantWithError result =
+      approximation::chebyshevInterpolationWithinError(
+          func, maxError, kMaxSelectedDegree, domainLower, domainUpper);
+  if (result.error > maxError) {
+    op->emitOpError() << "has no polynomial approximation of degree up to "
+                      << kMaxSelectedDegree << " on [" << domainLower << ", "
+                      << domainUpper << "] with an error of at most "
+                      << maxError << "; degree " << kMaxSelectedDegree
+                      << " reaches " << result.error
+                      << ". Narrow `domain_lower`/`domain_upper`, allow a "
+                         "larger error, or set `degree`.";
+    return failure();
+  }
+  return result.interpolant;
+}
 
 // With `requireDomain`, emit an error on `op` and return failure unless the
 // op has both domain attributes: the range of a secret operand is not known
@@ -310,14 +337,16 @@ struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
                  const std::function<APFloat(APFloat)>& cppFunc,
                  double lower = kDefaultDomainLower,
                  double upper = kDefaultDomainUpper,
-                 ApproximationMethod method = ApproximationMethod::NearMinimax)
+                 ApproximationMethod method = ApproximationMethod::NearMinimax,
+                 bool smooth = true)
       : OpRewritePattern<OpTy>(context, /*benefit=*/1),
         solver(solver),
         settings(settings),
         cppFunc(cppFunc),
         lower(lower),
         upper(upper),
-        method(method) {}
+        method(method),
+        smooth(smooth) {}
 
  public:
   LogicalResult matchAndRewrite(OpTy op,
@@ -349,12 +378,19 @@ struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
     if (!(domainLower < domainUpper))
       return op.emitOpError(
           "domain_lower must be strictly less than domain_upper");
-    polynomial::ChebyshevPolynomial poly =
-        method == ApproximationMethod::ChebyshevInterpolation
-            ? approximation::chebyshevInterpolation(
-                  cppFunc, degreeAttr.getInt(), domainLower, domainUpper)
-            : approximation::caratheodoryFejerApproximation(
-                  cppFunc, degreeAttr.getInt(), domainLower, domainUpper);
+    polynomial::ChebyshevPolynomial poly = ChebyshevPolynomial::zero();
+    if (smooth && settings->maxError > 0 && !op->hasAttr("degree")) {
+      auto selected = approximateWithinError(op, cppFunc, settings->maxError,
+                                             domainLower, domainUpper);
+      if (failed(selected)) return failure();
+      poly = *selected;
+    } else {
+      poly = method == ApproximationMethod::ChebyshevInterpolation
+                 ? approximation::chebyshevInterpolation(
+                       cppFunc, degreeAttr.getInt(), domainLower, domainUpper)
+                 : approximation::caratheodoryFejerApproximation(
+                       cppFunc, degreeAttr.getInt(), domainLower, domainUpper);
+    }
     if (failed(checkApproximationFinite(op, poly, op->getResult(0).getType())))
       return failure();
     PolynomialType polyType =
@@ -379,6 +415,11 @@ struct ConvertUnaryOp : public OpRewritePattern<OpTy> {
   double lower;
   double upper;
   ApproximationMethod method;
+  // Whether a polynomial approximates the function to any error, so that a
+  // degree can be chosen for a given error. Not so for a function with a jump
+  // or a kink: the error at a jump stays, and at a kink it only decreases
+  // with the inverse of the degree.
+  bool smooth;
 };
 
 // Return a single value defining a constant (either a splatted tensor or a
@@ -416,12 +457,13 @@ struct ConvertBinaryConstOp : public OpRewritePattern<OpTy> {
   ConvertBinaryConstOp(mlir::MLIRContext* context, DataFlowSolver* solver,
                        const ApproximationSettings* settings,
                        const std::function<APFloat(APFloat, APFloat)>& cppFunc,
-                       double lower = kDefaultDomainLower,
+                       bool smooth = false, double lower = kDefaultDomainLower,
                        double upper = kDefaultDomainUpper)
       : OpRewritePattern<OpTy>(context, /*benefit=*/1),
         solver(solver),
         settings(settings),
         cppFunc(cppFunc),
+        smooth(smooth),
         lower(lower),
         upper(upper) {}
 
@@ -492,8 +534,16 @@ struct ConvertBinaryConstOp : public OpRewritePattern<OpTy> {
     if (!(domainLower < domainUpper))
       return op.emitOpError(
           "domain_lower must be strictly less than domain_upper");
-    ChebyshevPolynomial poly = approximation::caratheodoryFejerApproximation(
-        unaryFunc, degreeAttr.getInt(), domainLower, domainUpper);
+    ChebyshevPolynomial poly = ChebyshevPolynomial::zero();
+    if (smooth && settings->maxError > 0 && !op->hasAttr("degree")) {
+      auto selected = approximateWithinError(op, unaryFunc, settings->maxError,
+                                             domainLower, domainUpper);
+      if (failed(selected)) return failure();
+      poly = *selected;
+    } else {
+      poly = approximation::caratheodoryFejerApproximation(
+          unaryFunc, degreeAttr.getInt(), domainLower, domainUpper);
+    }
     if (failed(checkApproximationFinite(op, poly, op->getResult(0).getType())))
       return failure();
     PolynomialType polyType =
@@ -515,6 +565,8 @@ struct ConvertBinaryConstOp : public OpRewritePattern<OpTy> {
   DataFlowSolver* solver;
   const ApproximationSettings* settings;
   std::function<APFloat(APFloat, APFloat)> cppFunc;
+  // See ConvertUnaryOp.
+  bool smooth;
   double lower;
   double upper;
 };
@@ -1061,6 +1113,7 @@ struct PolynomialApproximation
 
     ApproximationSettings settings;
     settings.requireDomain = requireDomain;
+    settings.maxError = approximationError;
     RewritePatternSet patterns(context);
 
     // High priority patterns
@@ -1075,8 +1128,10 @@ struct PolynomialApproximation
     }
 
     // Math unary ops
-    patterns.add<ConvertUnaryOp<math::AbsFOp>>(context, &solver, &settings,
-                                               absf);
+    patterns.add<ConvertUnaryOp<math::AbsFOp>>(
+        context, &solver, &settings, absf, kDefaultDomainLower,
+        kDefaultDomainUpper, ApproximationMethod::NearMinimax,
+        /*smooth=*/false);
     patterns.add<ConvertUnaryOp<math::AcosOp>>(context, &solver, &settings,
                                                acos);
     patterns.add<ConvertUnaryOp<math::AcoshOp>>(context, &solver, &settings,
@@ -1091,8 +1146,10 @@ struct PolynomialApproximation
                                                 atanh);
     patterns.add<ConvertUnaryOp<math::CbrtOp>>(context, &solver, &settings,
                                                cbrt);
-    patterns.add<ConvertUnaryOp<math::CeilOp>>(context, &solver, &settings,
-                                               ceil);
+    patterns.add<ConvertUnaryOp<math::CeilOp>>(
+        context, &solver, &settings, ceil, kDefaultDomainLower,
+        kDefaultDomainUpper, ApproximationMethod::NearMinimax,
+        /*smooth=*/false);
     patterns.add<ConvertUnaryOp<math::CosOp>>(context, &solver, &settings, cos);
     patterns.add<ConvertUnaryOp<math::CoshOp>>(context, &solver, &settings,
                                                cosh);
@@ -1104,8 +1161,10 @@ struct PolynomialApproximation
                                                exp2);
     patterns.add<ConvertUnaryOp<math::ExpM1Op>>(context, &solver, &settings,
                                                 expm1);
-    patterns.add<ConvertUnaryOp<math::FloorOp>>(context, &solver, &settings,
-                                                floor);
+    patterns.add<ConvertUnaryOp<math::FloorOp>>(
+        context, &solver, &settings, floor, kDefaultDomainLower,
+        kDefaultDomainUpper, ApproximationMethod::NearMinimax,
+        /*smooth=*/false);
     patterns.add<ConvertUnaryOp<math::LogOp>>(context, &solver, &settings, log,
                                               kDefaultPositiveRangeLower,
                                               kDefaultPositiveRangeUpper);
@@ -1117,8 +1176,10 @@ struct PolynomialApproximation
     patterns.add<ConvertUnaryOp<math::Log2Op>>(context, &solver, &settings,
                                                log2, kDefaultPositiveRangeLower,
                                                kDefaultPositiveRangeUpper);
-    patterns.add<ConvertUnaryOp<math::RoundOp>>(context, &solver, &settings,
-                                                round);
+    patterns.add<ConvertUnaryOp<math::RoundOp>>(
+        context, &solver, &settings, round, kDefaultDomainLower,
+        kDefaultDomainUpper, ApproximationMethod::NearMinimax,
+        /*smooth=*/false);
     patterns.add<ConvertUnaryOp<math::RsqrtOp>>(
         context, &solver, &settings, rsqrt, kDefaultPositiveRangeLower,
         kDefaultPositiveRangeUpper);
@@ -1131,12 +1192,15 @@ struct PolynomialApproximation
     patterns.add<ConvertUnaryOp<math::TanOp>>(context, &solver, &settings, tan);
     patterns.add<ConvertUnaryOp<math::TanhOp>>(context, &solver, &settings,
                                                tanh);
-    patterns.add<ConvertUnaryOp<math::TruncOp>>(context, &solver, &settings,
-                                                trunc);
+    patterns.add<ConvertUnaryOp<math::TruncOp>>(
+        context, &solver, &settings, trunc, kDefaultDomainLower,
+        kDefaultDomainUpper, ApproximationMethod::NearMinimax,
+        /*smooth=*/false);
     // The sign has a jump at zero, see ApproximationMethod.
     patterns.add<ConvertUnaryOp<math_ext::SignOp>>(
         context, &solver, &settings, sign, kDefaultDomainLower,
-        kDefaultDomainUpper, ApproximationMethod::ChebyshevInterpolation);
+        kDefaultDomainUpper, ApproximationMethod::ChebyshevInterpolation,
+        /*smooth=*/false);
     patterns.add<ConvertUnaryOp<math_ext::SigmoidOp>>(context, &solver,
                                                       &settings, sigmoid);
 
@@ -1163,14 +1227,14 @@ struct PolynomialApproximation
                                                          &settings, minf);
     patterns.add<ConvertBinaryConstOp<arith::MinimumFOp>>(context, &solver,
                                                           &settings, minnumf);
-    patterns.add<ConvertBinaryConstOp<math::Atan2Op>>(context, &solver,
-                                                      &settings, atan2);
+    patterns.add<ConvertBinaryConstOp<math::Atan2Op>>(
+        context, &solver, &settings, atan2, /*smooth=*/true);
     patterns.add<ConvertBinaryConstOp<math::CopySignOp>>(context, &solver,
                                                          &settings, copysign);
-    patterns.add<ConvertBinaryConstOp<math::FPowIOp>>(context, &solver,
-                                                      &settings, fpowi);
-    patterns.add<ConvertBinaryConstOp<math::PowFOp>>(context, &solver,
-                                                     &settings, powf);
+    patterns.add<ConvertBinaryConstOp<math::FPowIOp>>(
+        context, &solver, &settings, fpowi, /*smooth=*/true);
+    patterns.add<ConvertBinaryConstOp<math::PowFOp>>(
+        context, &solver, &settings, powf, /*smooth=*/true);
 
     // Math ternary ops
     // patterns.add<ConvertUnaryOp<math::FmaOp>>(context, &solver, &settings,

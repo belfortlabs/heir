@@ -68,6 +68,34 @@ polynomial::ChebyshevPolynomial chebyshevInterpolation(
     const std::function<::llvm::APFloat(::llvm::APFloat)>& func, int64_t degree,
     double lower = -1.0, double upper = 1.0);
 
+/// The largest error of `approximant` as an approximation of the given
+/// function on [lower, upper], relative to the larger of 1 and the largest
+/// absolute value of the function there. The polynomial is in the Chebyshev
+/// basis on [-1, 1], as chebyshevInterpolation returns it. The error is
+/// measured on a grid much finer than the degree of the polynomial resolves.
+double approximationError(
+    const std::function<::llvm::APFloat(::llvm::APFloat)>& func,
+    const polynomial::ChebyshevPolynomial& approximant, double lower = -1.0,
+    double upper = 1.0);
+
+/// A Chebyshev interpolant together with its approximationError.
+struct InterpolantWithError {
+  polynomial::ChebyshevPolynomial interpolant;
+  double error;
+};
+
+/// Searches for a Chebyshev interpolant of the given function on
+/// [lower, upper] of low degree whose approximationError is at most
+/// `maxError`. The search doubles the degree until the error is met and then
+/// bisects, so the result has the smallest such degree when the error
+/// decreases with the degree. When no degree up to `maxDegree` meets the
+/// error, the result is the interpolant of degree `maxDegree` and its error
+/// is above `maxError`.
+InterpolantWithError chebyshevInterpolationWithinError(
+    const std::function<::llvm::APFloat(::llvm::APFloat)>& func,
+    double maxError, int64_t maxDegree, double lower = -1.0,
+    double upper = 1.0);
+
 }  // namespace approximation
 }  // namespace heir
 }  // namespace mlir
