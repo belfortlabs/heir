@@ -56,6 +56,58 @@ struct SupportedMaxPool {
   }
 };
 
+// The shape of a kernel.max_pool_2d: a 2-D max pool with PyTorch MaxPool2d
+// semantics over `channels` channels of `height` x `width` values in one
+// ciphertext of `numSlots` slots, with the fields of Cyclops' MaxPool2dConfig
+// (cyclops/include/extension/max/MaxPool2dPlanner.h). The input is dense and
+// channel-major: value (c, h, w) is in slot (c * height + h) * width + w. The
+// output is compact in the same order, and the padding value is -valueBound.
+struct MaxPool2dShape {
+  int64_t numSlots;
+  int64_t channels;
+  int64_t height;
+  int64_t width;
+  int64_t kernelHeight;
+  int64_t kernelWidth;
+  int64_t stride;
+  int64_t padding;
+  int64_t dilation;
+  // Every input value v satisfies |v| <= valueBound.
+  double valueBound;
+
+  // PyTorch's floor-mode output size, as in MaxPool2dConfig.
+  int64_t getOutputHeight() const {
+    return (height + 2 * padding - dilation * (kernelHeight - 1) - 1) / stride +
+           1;
+  }
+  int64_t getOutputWidth() const {
+    return (width + 2 * padding - dilation * (kernelWidth - 1) - 1) / stride +
+           1;
+  }
+};
+
+// The shape of a linalg.pooling_nchw_max that lowers to one kernel.max_pool_2d.
+struct SupportedMaxPool2d {
+  int64_t channels;
+  int64_t height;
+  int64_t width;
+  int64_t kernelHeight;
+  int64_t kernelWidth;
+  int64_t stride;
+  int64_t dilation;
+  // max(|domain_lower|, |domain_upper|), as for SupportedMaxPool.
+  double valueBound;
+
+  // The kernel.max_pool_2d over the channels in one ciphertext of `numSlots`
+  // slots. A padded pool reads the tensor.pad that linalg-canonicalizations
+  // makes, so the kernel itself does not pad.
+  MaxPool2dShape getKernelShape(int64_t numSlots) const {
+    return MaxPool2dShape{numSlots,     channels,    height, width,
+                          kernelHeight, kernelWidth, stride, /*padding=*/0,
+                          dilation,     valueBound};
+  }
+};
+
 // Checks that `op` has the form that lowers to one kernel.max_pool: N = 1,
 // stride equal to the window size, dilation 1, an input length that the
 // windows tile exactly, a -inf init, and a float domain_lower/domain_upper
@@ -63,6 +115,13 @@ struct SupportedMaxPool {
 // `reason` says what does not match.
 FailureOr<SupportedMaxPool> getSupportedMaxPool(linalg::PoolingNcwMaxOp op,
                                                 std::string& reason);
+
+// Checks that `op` has the form that lowers to one kernel.max_pool_2d: N = 1,
+// the same stride and the same dilation in both spatial dimensions, an output
+// of the floor-mode size, a -inf init, and a float domain_lower/domain_upper
+// that bounds the input. On failure, `reason` says what does not match.
+FailureOr<SupportedMaxPool2d> getSupportedMaxPool2d(linalg::PoolingNchwMaxOp op,
+                                                    std::string& reason);
 
 }  // namespace heir
 }  // namespace mlir
