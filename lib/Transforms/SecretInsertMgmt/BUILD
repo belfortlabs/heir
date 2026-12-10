@@ -39,6 +39,7 @@ cc_library(
         "@heir//lib/Target/CompilationTarget",
         "@heir//lib/Utils",
         "@heir//lib/Utils:AttributeUtils",
+        "@heir//lib/Utils:RotationUtils",
         "@llvm-project//llvm:Support",
         "@llvm-project//mlir:AffineDialect",
         "@llvm-project//mlir:Analysis",
