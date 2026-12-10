@@ -90,10 +90,14 @@ def Cheddar_LinearTransformLike :
     TensorOrMemRef<[Cheddar_LinearTransform]>;
 def Cheddar_LinearTransformResult :
     Variadic<RankedTensorOf<[Cheddar_LinearTransform]>>;
-def Cheddar_MaxPoolLike : TensorOrMemRef<[Cheddar_MaxPool, Cheddar_MaxPool2d]>;
+def Cheddar_MaxPoolLike : TensorOrMemRef<[Cheddar_MaxPool]>;
 def Cheddar_MaxPoolResult : Variadic<RankedTensorOf<[Cheddar_MaxPool]>>;
 def Cheddar_MaxPool2dLike : TensorOrMemRef<[Cheddar_MaxPool2d]>;
 def Cheddar_MaxPool2dResult : Variadic<RankedTensorOf<[Cheddar_MaxPool2d]>>;
+// A prepared 1-D or 2-D pool, for the apply op only. Each prepare op keeps its
+// own type, so that its destination matches the pool that it constructs.
+def Cheddar_AnyMaxPoolLike :
+    TensorOrMemRef<[Cheddar_MaxPool, Cheddar_MaxPool2d]>;
 
 // Owning setup-handle destinations. The `create_*` setup ops are
 // destination-passing like the payload ops: in tensor form they produce an SSA
@@ -953,7 +957,7 @@ def Cheddar_ApplyPreparedMaxPoolOp :
     Cheddar_BootContext:$ctx,
     Cheddar_CtLike:$input,
     Cheddar_EvkMap:$evkMap,
-    Cheddar_MaxPoolLike:$pool,
+    Cheddar_AnyMaxPoolLike:$pool,
     Cheddar_CtLike:$output
   );
   let results = (outs Cheddar_CtResult:$result);
