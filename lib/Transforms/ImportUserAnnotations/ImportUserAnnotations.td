@@ -19,6 +19,11 @@ def ImportUserAnnotations : Pass<"import-user-annotations", "ModuleOp"> {
     gets the smallest range that contains all of them, and one that already
     has a domain keeps it. All `mlir.user` attributes are removed.
 
+    torch-mlir exports a clamp as a maximum with a constant followed by a
+    minimum with a constant, and only the input of the first is a value the
+    user can annotate. The result of a maximum or minimum of an annotated
+    value and a constant therefore gets the clamped range of that value.
+
     The pass has to run before any pass that replaces the annotated
     operations.
 
