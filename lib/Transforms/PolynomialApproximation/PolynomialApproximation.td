@@ -76,7 +76,7 @@ def PolynomialApproximation : Pass<"polynomial-approximation"> {
     "mlir::scf::SCFDialect"
   ];
   let options = [
-    Option<"useCompositeRelu", "use-composite-relu", "bool", "false",
+    Option<"useCompositeRelu", "use-composite-relu", "bool", "true",
            "Approximate ReLU (max(x,0)) with the composite-sign method "
            "(3 chained minimax Chebyshev polynomials computing x*step(x/B), "
            "B from domain_lower/upper attrs) instead of a single-polynomial "

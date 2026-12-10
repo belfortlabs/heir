@@ -1,4 +1,4 @@
-// RUN: heir-opt --polynomial-approximation %s | FileCheck %s
+// RUN: heir-opt --polynomial-approximation=use-composite-relu=false %s | FileCheck %s
 
 // min(x, 0) on a secret is rewritten to x - max(x, 0) before approximation.
 // When both max(x, 0) and min(x, 0) appear (as in torch's LeakyReLU and ELU),
