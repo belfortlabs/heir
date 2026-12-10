@@ -181,7 +181,11 @@ TransformPlan planTransform(const LinearSpec& spec, bool unitCoefficients,
 /// in the positions left free between those strides, and then in new planes
 /// above them. If keeping an axis in place would leave the result less than
 /// half full, it is placed in free positions instead. A result with no axis on
-/// the input's grid that fits one ciphertext is row-major and periodic.
+/// the input's grid that fits one ciphertext is row-major and periodic. Any
+/// other result of a transform that sums over elements of its input, and that
+/// ends below half of one ciphertext, is periodic with the smallest power of
+/// two that holds it, so that this transform and those that read the result
+/// reduce their shifts modulo that period.
 StridedLayout inducedOutputLayout(const LinearSpec& spec,
                                   const StridedLayout& in);
 

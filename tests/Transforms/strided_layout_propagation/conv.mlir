@@ -4,11 +4,12 @@
 // convolution: it and the reshape around it keep the layout of the unpadded
 // tensor. The result stays on the input's grid.
 
-// CHECK: #[[in:.*]] = #tensor_ext.strided_layout<shape = [1, 4, 4, 4], slots = 1024, digits = [(1, 1, 0, 16), (2, 1, 0, 4), (3, 1, 0, 1)]>
-// CHECK: #[[collapsed:.*]] = #tensor_ext.strided_layout<shape = [4, 4, 4], slots = 1024, digits = [(0, 1, 0, 16), (1, 1, 0, 4), (2, 1, 0, 1)]>
+// CHECK-DAG: #[[out:.*]] = #tensor_ext.strided_layout<shape = [1, 4, 4, 4], slots = 1024, digits = [(1, 1, 0, 16), (2, 1, 0, 4), (3, 1, 0, 1)], period = 64>
+// CHECK-DAG: #[[in:.*]] = #tensor_ext.strided_layout<shape = [1, 4, 4, 4], slots = 1024, digits = [(1, 1, 0, 16), (2, 1, 0, 4), (3, 1, 0, 1)]>{{$}}
+// CHECK-DAG: #[[collapsed:.*]] = #tensor_ext.strided_layout<shape = [4, 4, 4], slots = 1024, digits = [(0, 1, 0, 16), (1, 1, 0, 4), (2, 1, 0, 1)]>
 // CHECK: func.func @conv
 // CHECK-SAME: tensor_ext.layout = #[[in]]
-// CHECK-SAME: tensor_ext.layout = #[[in]]
+// CHECK-SAME: tensor_ext.layout = #[[out]]
 // CHECK: tensor.collapse_shape
 // CHECK-SAME: tensor_ext.layout = #[[collapsed]]
 // CHECK: tensor.pad
@@ -16,9 +17,9 @@
 // CHECK: tensor.expand_shape
 // CHECK-SAME: tensor_ext.layout = #[[collapsed]]
 // CHECK: tensor_ext.assign_layout
-// CHECK-SAME: layout = #[[in]]
+// CHECK-SAME: layout = #[[out]]
 // CHECK: linalg.conv_2d_nchw_fchw
-// CHECK-SAME: tensor_ext.layout = #[[in]]
+// CHECK-SAME: tensor_ext.layout = #[[out]]
 func.func @conv(%arg0: !secret.secret<tensor<1x4x4x4xf32>>, %filter: tensor<4x4x3x3xf32>, %bias: tensor<1x4x4x4xf32>) -> !secret.secret<tensor<1x4x4x4xf32>> {
   %zero = arith.constant 0.000000e+00 : f32
   %0 = secret.generic(%arg0: !secret.secret<tensor<1x4x4x4xf32>>) {
