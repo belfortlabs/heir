@@ -794,6 +794,28 @@ constexpr double kCompositeSignPoly2[] = {
     3.4315e-08,     6.462984e-06,   -5.904e-09,     -7.67161e-07,
     7.38e-10,       5.9265e-08,     -6e-11,         -2.236e-09};
 
+// Emits the composite-sign approximation of the step function of `x`, which
+// is 0 for negative and 1 for positive x, for |x| <= bound: three chained
+// Chebyshev polynomials applied to x / bound.
+Value compositeStep(PatternRewriter& rewriter, Location loc, Value x,
+                    double bound) {
+  MLIRContext* ctx = rewriter.getContext();
+  PolynomialType polyType =
+      PolynomialType::get(ctx, RingAttr::get(Float64Type::get(ctx)));
+  auto makeEval = [&](Value in, ArrayRef<double> coeffs) -> Value {
+    ChebyshevPolynomial poly(coeffs);
+    auto polyAttr = TypedChebyshevPolynomialAttr::get(polyType, poly);
+    auto eval = EvalOp::create(rewriter, loc, polyAttr, in);
+    eval->setAttr("domain_lower", rewriter.getF64FloatAttr(-1.0));
+    eval->setAttr("domain_upper", rewriter.getF64FloatAttr(1.0));
+    return eval.getResult();
+  };
+  Value xPrescaled = rescaleToUnitInterval(rewriter, loc, x, -bound, bound);
+  Value s0 = makeEval(xPrescaled, kCompositeSignPoly0);
+  Value s1 = makeEval(s0, kCompositeSignPoly1);
+  return makeEval(s1, kCompositeSignPoly2);
+}
+
 // Approximates ReLU as `x * step(x / B)` where `step` is the composite-sign
 // approximation (3 chained Chebyshev polys) and `B` is the input bound taken
 // from the op's `domain_lower`/`domain_upper` attrs. This matches orion's
@@ -850,27 +872,65 @@ struct ReluViaCompositeSign : public OpRewritePattern<arith::MaximumFOp> {
     double bound = std::max(std::abs(lower), std::abs(upper));
     if (bound == 0.0) bound = 1.0;
 
-    MLIRContext* ctx = op.getContext();
     Location loc = op.getLoc();
-    PolynomialType polyType =
-        PolynomialType::get(ctx, RingAttr::get(Float64Type::get(ctx)));
-
-    auto makeEval = [&](Value in, ArrayRef<double> coeffs, double domainLo,
-                        double domainHi) -> Value {
-      ChebyshevPolynomial poly(coeffs);
-      auto polyAttr = TypedChebyshevPolynomialAttr::get(polyType, poly);
-      auto eval = EvalOp::create(rewriter, loc, polyAttr, in);
-      eval->setAttr("domain_lower", rewriter.getF64FloatAttr(domainLo));
-      eval->setAttr("domain_upper", rewriter.getF64FloatAttr(domainHi));
-      return eval.getResult();
-    };
-
-    Value xPrescaled = rescaleToUnitInterval(rewriter, loc, x, -bound, bound);
-    Value s0 = makeEval(xPrescaled, kCompositeSignPoly0, -1.0, 1.0);
-    Value s1 = makeEval(s0, kCompositeSignPoly1, -1.0, 1.0);
-    Value step = makeEval(s1, kCompositeSignPoly2, -1.0, 1.0);
+    Value step = compositeStep(rewriter, loc, x, bound);
     // ReLU(x) = x * step(x/B)  (step in [0,1]; B>0 so sign unchanged by scale)
     rewriter.replaceOpWithNewOp<arith::MulFOp>(op, x, step);
+    return success();
+  }
+
+ private:
+  DataFlowSolver* solver;
+  const ApproximationSettings* settings;
+};
+
+// Approximates sign(x) as 2 * step(x / B) - 1 with the composite-sign step of
+// ReluViaCompositeSign, B being the input bound from the op's domain. A
+// comparison becomes such a sign, and a single polynomial of low degree is
+// far from the sign in a wide band around zero. Under the same option as
+// ReluViaCompositeSign; a sign with a `degree` attribute keeps its single
+// polynomial of that degree.
+struct SignViaCompositeSign : public OpRewritePattern<math_ext::SignOp> {
+  SignViaCompositeSign(mlir::MLIRContext* context, DataFlowSolver* solver,
+                       const ApproximationSettings* settings)
+      : OpRewritePattern<math_ext::SignOp>(context, /*benefit=*/2),
+        solver(solver),
+        settings(settings) {}
+
+  LogicalResult matchAndRewrite(math_ext::SignOp op,
+                                PatternRewriter& rewriter) const override {
+    Value x = op.getOperand();
+    if (!mlir::heir::isSecret(x, solver))
+      return rewriter.notifyMatchFailure(op, "operand is not secret");
+    if (op->hasAttr("degree"))
+      return rewriter.notifyMatchFailure(op, "has a degree");
+    Type type = op.getType();
+    if (!isa<FloatType>(getElementTypeOrSelf(type)))
+      return rewriter.notifyMatchFailure(op, "non-float operand");
+    if (failed(checkHasDomain(op, *settings))) return failure();
+
+    double lower = kDefaultDomainLower;
+    double upper = kDefaultDomainUpper;
+    if (auto a = dyn_cast_or_null<FloatAttr>(op->getAttr("domain_lower")))
+      lower = a.getValue().convertToDouble();
+    if (auto a = dyn_cast_or_null<FloatAttr>(op->getAttr("domain_upper")))
+      upper = a.getValue().convertToDouble();
+    double bound = std::max(std::abs(lower), std::abs(upper));
+    if (bound == 0.0) bound = 1.0;
+
+    Location loc = op.getLoc();
+    Value step = compositeStep(rewriter, loc, x, bound);
+    auto constant = [&](double value) -> Value {
+      FloatAttr element =
+          rewriter.getFloatAttr(getElementTypeOrSelf(type), value);
+      auto shapedType = dyn_cast<ShapedType>(type);
+      if (!shapedType) return arith::ConstantOp::create(rewriter, loc, element);
+      return arith::ConstantOp::create(
+          rewriter, loc,
+          DenseElementsAttr::get(shapedType, ArrayRef<Attribute>(element)));
+    };
+    Value doubled = arith::MulFOp::create(rewriter, loc, step, constant(2.0));
+    rewriter.replaceOpWithNewOp<arith::SubFOp>(op, doubled, constant(1.0));
     return success();
   }
 
@@ -1125,6 +1185,7 @@ struct PolynomialApproximation
     patterns.add<SquareAndMultiplyForPowOp>(context);
     if (useCompositeRelu) {
       patterns.add<ReluViaCompositeSign>(context, &solver, &settings);
+      patterns.add<SignViaCompositeSign>(context, &solver, &settings);
     }
 
     // Math unary ops

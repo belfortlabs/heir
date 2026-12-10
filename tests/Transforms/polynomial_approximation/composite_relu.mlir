@@ -37,3 +37,20 @@ func.func @test_composite_relu_unit_domain(%x: tensor<4xf32> {secret.secret}) ->
   %r = arith.maximumf %x, %c0 {domain_lower = -1.0 : f64, domain_upper = 1.0 : f64} : tensor<4xf32>
   return %r : tensor<4xf32>
 }
+
+// -----
+
+// A sign without a degree takes the same three stages: sign(x) is
+// 2 * step(x / B) - 1.
+// CHECK: @test_composite_sign
+func.func @test_composite_sign(%x: tensor<4xf32> {secret.secret}) -> tensor<4xf32> {
+  // CHECK-DAG: %[[TWO:.*]] = arith.constant dense<2.000000e+00>
+  // CHECK-DAG: %[[ONE:.*]] = arith.constant dense<1.000000e+00>
+  // CHECK: %[[S0:.*]] = polynomial.eval
+  // CHECK: %[[S1:.*]] = polynomial.eval {{.*}}%[[S0]]
+  // CHECK: %[[STEP:.*]] = polynomial.eval {{.*}}%[[S1]]
+  // CHECK: %[[DOUBLED:.*]] = arith.mulf %[[STEP]], %[[TWO]]
+  // CHECK: arith.subf %[[DOUBLED]], %[[ONE]]
+  %r = math_ext.sign %x {domain_lower = -324.0 : f64, domain_upper = 227.0 : f64} : tensor<4xf32>
+  return %r : tensor<4xf32>
+}
