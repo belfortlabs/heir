@@ -7,6 +7,7 @@
 // CHECK-SAME: (%[[x:.*]]: tensor<4xf32> {secret.secret})
 // CHECK-NOT: mlir.user
 // CHECK: linalg.generic
+// CHECK: arith.select
 // CHECK-SAME: domain_lower = -5.625200e+00 : f64
 // CHECK-SAME: domain_upper = 6.500000e+00 : f64
 // CHECK-NOT: mlir.user

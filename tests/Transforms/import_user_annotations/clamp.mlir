@@ -6,9 +6,11 @@
 
 // CHECK: func.func @relu6
 // CHECK: linalg.generic
+// CHECK: arith.select
 // CHECK-SAME: domain_lower = -2.387600e+00 : f64
 // CHECK-SAME: domain_upper = 7.500000e+00 : f64
 // CHECK: linalg.generic
+// CHECK: arith.select
 // CHECK-SAME: domain_lower = 0.000000e+00 : f64
 // CHECK-SAME: domain_upper = 7.500000e+00 : f64
 // CHECK-NOT: mlir.user
@@ -31,16 +33,18 @@ func.func @relu6(%x: tensor<4xf32> {mlir.user = {domain_lower = -2.3876 : f64, d
   return %upper : tensor<4xf32>
 }
 
-// An operation that is not a clamp passes no range on: the second ReLU has
-// no domain.
+// The square of a value in [-2, 2] is in [0, 4], which is the domain of the
+// ReLU that reads it.
 
-// CHECK: func.func @not_a_clamp
+// CHECK: func.func @square
 // CHECK: linalg.generic
 // CHECK-SAME: domain_lower = -2.000000e+00 : f64
 // CHECK: linalg.generic
-// CHECK-NOT: domain_lower
+// CHECK: arith.select
+// CHECK-SAME: domain_lower = 0.000000e+00 : f64
+// CHECK-SAME: domain_upper = 4.000000e+00 : f64
 // CHECK: return
-func.func @not_a_clamp(%x: tensor<4xf32> {mlir.user = {domain_lower = -2.0 : f64, domain_upper = 2.0 : f64, secret.secret}}) -> tensor<4xf32> {
+func.func @square(%x: tensor<4xf32> {mlir.user = {domain_lower = -2.0 : f64, domain_upper = 2.0 : f64, secret.secret}}) -> tensor<4xf32> {
   %zero = arith.constant 0.0 : f32
   %empty = tensor.empty() : tensor<4xf32>
   %square = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} ins(%x : tensor<4xf32>) outs(%empty : tensor<4xf32>) {
