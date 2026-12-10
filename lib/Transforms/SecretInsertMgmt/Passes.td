@@ -154,6 +154,13 @@ def LowerLevelsAfterBootstrap : Pass<"lower-levels-after-bootstrap", "ModuleOp">
     arguments the segment starts from, so that the segment ends at level 0.
     It then annotates the levels again.
 
+    When the module's `cheddar.parameter_set` asks for level-specific key
+    switching, a rotation key is prepared per level, and two linear transforms
+    with the same diagonals share their keys only at the same level. A segment
+    then drops by less than it could if that puts its linear transforms on a
+    level where others with the same diagonals run and the keys saved outweigh
+    the larger plaintext diagonals.
+
     The pass requires `mgmt.mgmt` annotations, and leaves a body with calls
     or regions unchanged.
 
