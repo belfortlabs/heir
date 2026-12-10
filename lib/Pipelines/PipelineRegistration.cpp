@@ -67,9 +67,11 @@ void oneShotBufferize(OpPassManager& manager, bool includeDeallocation) {
 }
 
 void mathToPolynomialApproximationBuilder(OpPassManager& pm,
-                                          bool useCompositeRelu) {
+                                          bool useCompositeRelu,
+                                          bool requireDomain) {
   PolynomialApproximationOptions polyApproxOptions;
   polyApproxOptions.useCompositeRelu = useCompositeRelu;
+  polyApproxOptions.requireDomain = requireDomain;
   pm.addPass(createPolynomialApproximation(polyApproxOptions));
   pm.addPass(createLowerPolynomialEval());
   pm.addPass(createCanonicalizerPass());

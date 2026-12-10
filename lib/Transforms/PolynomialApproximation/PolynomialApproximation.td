@@ -82,6 +82,10 @@ def PolynomialApproximation : Pass<"polynomial-approximation"> {
            "B from domain_lower/upper attrs) instead of a single-polynomial "
            "fit of max(x,0). Much more accurate for deep networks but needs "
            "more multiplicative depth / bootstrapping.">,
+    Option<"requireDomain", "require-domain", "bool", "false",
+           "Reject an approximated op that has no `domain_lower` and "
+           "`domain_upper` attributes instead of fitting its polynomial to "
+           "the default domain.">,
     Option<"mathExpMethod", "math-exp-method", "mlir::heir::MathExpMethod",
            /*default=*/"mlir::heir::MathExpMethod::Auto",
            "The method used to approximate math.exp",
