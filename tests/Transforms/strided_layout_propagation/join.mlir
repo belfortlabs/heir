@@ -5,8 +5,8 @@
 // second secret argument is row-major, so it is converted to that layout
 // before the sum, and the cleartext constant is packed into it.
 
-// CHECK-DAG: #[[row_major:.*]] = #tensor_ext.strided_layout<shape = [1, 4, 4, 4], slots = 1024, digits = [(1, 1, 0, 16), (2, 1, 0, 4), (3, 1, 0, 1)]>
-// CHECK-DAG: #[[gapped:.*]] = #tensor_ext.strided_layout<shape = [1, 4, 4, 4], slots = 1024, digits = [(1, 1, 2, 1), (1, 2, 0, 8), (2, 1, 0, 16), (3, 1, 0, 2)]>
+// CHECK-DAG: #[[row_major:.*]] = #tensor_ext.strided_layout<shape = [1, 4, 4, 4], slots = 1024, digits = [(1, 1, 0, 16), (2, 1, 0, 4), (3, 1, 0, 1)]>{{$}}
+// CHECK-DAG: #[[gapped:.*]] = #tensor_ext.strided_layout<shape = [1, 4, 4, 4], slots = 1024, digits = [(1, 1, 2, 1), (1, 2, 0, 8), (2, 1, 0, 16), (3, 1, 0, 2)], period = 64>
 // CHECK: func.func @join
 // CHECK: linalg.conv_2d_nchw_fchw
 // CHECK-SAME: tensor_ext.layout = #[[gapped]]

@@ -307,7 +307,6 @@ std::vector<DiagonalKey> computeDiagonalKeys(const LinearSpec& spec,
 
 std::optional<BoxSumFactor> factorBoxSum(const LinearSpec& spec,
                                          const StridedLayout& in) {
-  if (in.period != 0) return std::nullopt;
   size_t numLoops = spec.loops.size();
   BoxSumFactor factor;
   factor.rest = spec;
@@ -620,20 +619,46 @@ StridedLayout inducedOutputLayoutImpl(const LinearSpec& spec,
 
 }  // namespace
 
+// A result that ends below half of its ciphertext is replicated with the
+// smallest power-of-two period that holds it. Shifts of a transform that
+// reads or writes it are then reduced modulo that period, so that diagonals
+// one period apart are one diagonal. A transform that only selects or moves
+// elements has one term per element either way, and its result is left as it
+// is: making it periodic would only add the rotations that fill the copies.
+static StridedLayout replicated(const LinearSpec& spec, StridedLayout layout) {
+  if (layout.period != 0 || layout.numCiphertexts() != 1) return layout;
+  bool sums = false;
+  for (size_t loop = 0; loop < spec.loops.size(); ++loop) {
+    if (spec.loops[loop] <= 1) continue;
+    bool inOutput = false;
+    for (const std::vector<int64_t>& row : spec.outMap) {
+      inOutput |= row[loop] != 0;
+    }
+    sums |= !inOutput;
+  }
+  if (!sums) return layout;
+  int64_t period = 1;
+  while (period <= layout.maxPosition()) period *= 2;
+  if (period < layout.numSlots && layout.numSlots % period == 0) {
+    layout.period = period;
+  }
+  return layout;
+}
+
 StridedLayout inducedOutputLayout(const LinearSpec& spec,
                                   const StridedLayout& in) {
   StridedLayout inPlace = inducedOutputLayoutImpl(spec, in, true);
   if (inPlace.period != 0 ||
       inPlace.numElements() >= (inPlace.maxPosition() + 1) / 2) {
-    return inPlace;
+    return replicated(spec, inPlace);
   }
   // Keeping axes in place leaves the result sparse: let them fill the gaps.
   StridedLayout compact = inducedOutputLayoutImpl(spec, in, false);
   if (compact.numCiphertexts() < inPlace.numCiphertexts() ||
       inPlace.numCiphertexts() == 1) {
-    return compact;
+    return replicated(spec, compact);
   }
-  return inPlace;
+  return replicated(spec, inPlace);
 }
 
 }  // namespace heir

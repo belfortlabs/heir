@@ -379,7 +379,7 @@ TEST(LinearSpecTest, ConvChainOnOneCiphertext) {
   EXPECT_EQ(t.lastKeyCount, 72u);
   StridedLayout l2 =
       t.check("conv 8->16 k3 s2 p1", t.conv2d(16, 8, 3, 8, 8, 2, 1), l1);
-  EXPECT_EQ(t.lastKeyCount, 128u);
+  EXPECT_EQ(t.lastKeyCount, 64u);
   StridedLayout shortcut =
       t.check("conv 8->16 k1 s2", t.conv2d(16, 8, 1, 8, 8, 2, 0), l1);
   // Both operands of the residual addition get the same layout.
