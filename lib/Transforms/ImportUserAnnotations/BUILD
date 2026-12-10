@@ -12,12 +12,15 @@ cc_library(
     hdrs = ["ImportUserAnnotations.h"],
     deps = [
         ":pass_inc_gen",
+        "@heir//lib/Dialect/MathExt/IR:Dialect",
         "@llvm-project//llvm:Support",
         "@llvm-project//mlir:ArithDialect",
         "@llvm-project//mlir:FuncDialect",
         "@llvm-project//mlir:IR",
         "@llvm-project//mlir:LinalgDialect",
+        "@llvm-project//mlir:MathDialect",
         "@llvm-project//mlir:Pass",
+        "@llvm-project//mlir:TensorDialect",
     ],
 )
 

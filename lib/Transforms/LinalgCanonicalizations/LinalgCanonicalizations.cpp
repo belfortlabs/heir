@@ -1631,7 +1631,8 @@ struct SquareToMul : public OpRewritePattern<math::PowFOp> {
 // to the operation in its body that is approximated: the maximum or minimum
 // of a reduction, or the only operation of the body. Rewrites that build a
 // new generic, such as dropping unit dimensions, keep the body and its
-// attributes but not the attributes of the generic.
+// attributes but not the attributes of the generic. An attribute the
+// operation already has is the more specific one and stays.
 struct AnnotateApproximatedOp : public OpRewritePattern<linalg::GenericOp> {
   using OpRewritePattern::OpRewritePattern;
 
@@ -1664,7 +1665,8 @@ struct AnnotateApproximatedOp : public OpRewritePattern<linalg::GenericOp> {
     if (!target) return failure();
     rewriter.modifyOpInPlace(target, [&] {
       for (StringRef name : names) {
-        if (Attribute attr = op->getAttr(name)) target->setAttr(name, attr);
+        Attribute attr = op->getAttr(name);
+        if (attr && !target->hasAttr(name)) target->setAttr(name, attr);
       }
     });
     rewriter.modifyOpInPlace(op, [&] {
