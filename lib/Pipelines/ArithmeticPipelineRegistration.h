@@ -107,6 +107,15 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
                      "instead of a single-polynomial max(x,0) fit. More "
                      "accurate for deep nets; needs more depth/bootstrapping."),
       llvm::cl::init(true)};
+  PassOptions::Option<double> approximationError{
+      *this, "approximation-error",
+      llvm::cl::desc(
+          "The largest error of the polynomial that replaces a smooth "
+          "function such as tanh or a sigmoid, relative to the larger of 1 "
+          "and the largest value of the function on the op's domain. The "
+          "degree of the polynomial follows from it. 0 gives every such "
+          "polynomial degree 5."),
+      llvm::cl::init(1e-3)};
   // Whether an approximated op without `domain_lower` and `domain_upper` is
   // an error. Set by the pipeline that builds on these options, not by the
   // user.
