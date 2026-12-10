@@ -292,9 +292,18 @@ struct PlanEvaluationKeysPass
         api.cyclops_evk_request_keys(request.get(), nullptr, 0));
     api.cyclops_evk_request_keys(request.get(), keys.data(), keys.size());
     SmallVector<int64_t> flattened;
-    for (const cyclops_key& key : keys)
+    for (const cyclops_key& key : keys) {
+      // The generated key request cannot ask for these variants, and none of
+      // the planner calls above requests them.
+      if (key.conjugate || key.rotated_operand) {
+        return setup.emitOpError()
+               << "the Cyclops planner requested a "
+               << (key.conjugate ? "conjugate rotation" : "rotated-operand")
+               << " key, which HEIR cannot emit";
+      }
       flattened.append({key.family, key.rotation, key.level, key.key_mode,
                         key.required_num_aux});
+    }
 
     OpBuilder builder(setup.getContext());
     setup->setAttr(kEvaluationKeysAttrName,
