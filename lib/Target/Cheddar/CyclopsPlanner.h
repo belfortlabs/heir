@@ -33,13 +33,15 @@ namespace cheddar {
   X(cyclops_mod1_depth)
 
 // The MaxPool functions, which only a planner with MaxPool support has. Only a
-// program with a max pool needs them.
+// program with a max pool needs them. The key function takes the bootstrap
+// circuit since Cyclops branch mdgrs/maxpool2d-capi; an older planner has
+// cyclops_add_max_pool_required_keys instead, and HEIR does not load it.
 #define CYCLOPS_PLANNER_MAX_POOL_FUNCTIONS(X) \
   X(cyclops_default_max_pool_config) \
   X(cyclops_max_pool_minimum_input_level) \
   X(cyclops_max_pool_minimum_bootstrap_end_level) \
   X(cyclops_max_pool_plan_levels) \
-  X(cyclops_add_max_pool_required_keys)
+  X(cyclops_add_max_pool_circuit_required_keys)
 
 // The MaxPool2d functions, which only a planner with MaxPool2d support has.
 // Only a program with a 2-D max pool needs them.
@@ -48,7 +50,7 @@ namespace cheddar {
   X(cyclops_max_pool_2d_minimum_input_level) \
   X(cyclops_max_pool_2d_minimum_bootstrap_end_level) \
   X(cyclops_max_pool_2d_plan_levels) \
-  X(cyclops_add_max_pool_2d_required_keys)
+  X(cyclops_add_max_pool_2d_circuit_required_keys)
 // clang-format on
 
 struct CyclopsPlanner {

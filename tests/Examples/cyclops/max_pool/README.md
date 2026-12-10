@@ -49,15 +49,16 @@ the same as for the 1-D models.
 ## Requirements
 
 - A CUDA GPU for the server. The client needs no GPU.
-- A checkout of Cyclops f8b6b7b8 or later, which has the MaxPool functions of
-  the planner's C API, and clears the pool input slots that no window reads. The
-  2-D models also need the MaxPool2d functions of the C API (Cyclops branch
-  mdgrs/maxpool2d-capi). `MAX_POOL_MODELS` selects the models to run, for
-  example `MAX_POOL_MODELS="max_pool aligned_max_pool"` without them. HEIR can
-  give the pool a row-major input, which repeats the data in those slots.
-  heir-opt does not link the planner: it loads `libcyclops_planner` from the
-  library path. The script builds the planner from the checkout and gives it to
-  heir-opt.
+- A checkout of Cyclops branch mdgrs/maxpool2d-capi, which adds the MaxPool2d
+  functions of the planner's C API, and the `*_circuit_required_keys` key
+  functions that HEIR calls for each pool, to Cyclops main fa442b37. A checkout
+  of Cyclops main without this branch has no pool that HEIR can plan keys for.
+  `MAX_POOL_MODELS` selects the models to run, for example
+  `MAX_POOL_MODELS="max_pool aligned_max_pool"`. Cyclops clears the pool input
+  slots that no window reads. HEIR can give the pool a row-major input, which
+  repeats the data in those slots. heir-opt does not link the planner: it loads
+  `libcyclops_planner` from the library path. The script builds the planner from
+  the checkout and gives it to heir-opt.
 - CMake 3.30 or later, Ninja, Clang with a C++20 standard library, and
   libtommath.
 

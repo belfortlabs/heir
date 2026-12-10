@@ -1,10 +1,10 @@
 #ifndef BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
-// The functions of Cyclops' planner/include/cyclops_planner.h (at commit
-// 216cd0969ac80da93c8a12e1b2f35e9bf64f2b56, and the MaxPool2d functions of
-// branch mdgrs/maxpool2d-capi), and the constants HEIR uses, for loading the
-// planner at run time.
+// The functions of Cyclops' planner/include/cyclops_planner.h (on branch
+// mdgrs/maxpool2d-capi, which adds the MaxPool2d functions to Cyclops main
+// fa442b37), and the constants HEIR uses, for loading the planner at run time.
+// Pin a Cyclops main commit when the branch is merged.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
 
@@ -18,6 +18,7 @@ extern "C" {
 enum { CYCLOPS_KEY_MODE_INHERIT = 0, CYCLOPS_KEY_MODE_DEFAULT = 1 };
 enum { CYCLOPS_BOOT_VARIANT_IMAGINARY_REMOVING = 1 };
 enum { CYCLOPS_RING_STANDARD = 0 };
+enum { CYCLOPS_BOOT_CIRCUIT_C2S_FIRST = 0 };
 enum {
   CYCLOPS_MOD1_COS_HK = 0,
   CYCLOPS_MOD1_COS_HK_EVEN = 1,
@@ -91,6 +92,9 @@ int cyclops_evk_request_request_multiplication_key(cyclops_evk_request* request,
 int cyclops_evk_request_request_rotated_multiplication_key(
     cyclops_evk_request* request, int rot_idx, int level, int key_mode,
     int required_num_aux, char** error);
+int cyclops_evk_request_request_raised_rotation_key(
+    cyclops_evk_request* request, int rot_idx, int level, int required_num_aux,
+    char** error);
 size_t cyclops_evk_request_keys(const cyclops_evk_request* request,
                                 cyclops_key* keys, size_t capacity);
 void cyclops_evk_request_free(cyclops_evk_request* request);
@@ -166,11 +170,12 @@ int cyclops_max_pool_plan_levels(const cyclops_max_pool_config* config,
                                  int input_level, int bootstrap_level,
                                  int* fits, cyclops_max_pool_levels* levels,
                                  char** error);
-int cyclops_add_max_pool_required_keys(
+int cyclops_add_max_pool_circuit_required_keys(
     cyclops_evk_request* request, const cyclops_params* params,
     const cyclops_max_pool_config* config, int input_level, int num_cts_levels,
     int num_stc_levels, int log_message_ratio, const cyclops_mod1* mod1,
-    int variant, int key_mode, char** error);
+    int circuit, const int32_t* bypass, size_t num_bypass_phases, int variant,
+    int key_mode, char** error);
 
 typedef struct {
   int total_slots;
@@ -215,11 +220,12 @@ int cyclops_max_pool_2d_plan_levels(const cyclops_max_pool_2d_config* config,
                                     int* fits,
                                     cyclops_max_pool_2d_levels* levels,
                                     char** error);
-int cyclops_add_max_pool_2d_required_keys(
+int cyclops_add_max_pool_2d_circuit_required_keys(
     cyclops_evk_request* request, const cyclops_params* params,
     const cyclops_max_pool_2d_config* config, int input_level,
     int num_cts_levels, int num_stc_levels, int log_message_ratio,
-    const cyclops_mod1* mod1, int variant, int key_mode, char** error);
+    const cyclops_mod1* mod1, int circuit, const int32_t* bypass,
+    size_t num_bypass_phases, int variant, int key_mode, char** error);
 
 #ifdef __cplusplus
 }

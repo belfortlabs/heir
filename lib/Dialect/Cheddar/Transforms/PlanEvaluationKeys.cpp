@@ -132,12 +132,14 @@ struct PlanEvaluationKeysPass
     int levelConsumption = field("level_consumption").getInt();
     config->output_level = level - levelConsumption;
     char* error = nullptr;
-    // The emitter hard-codes the imaginary-removing variant.
-    if (api.cyclops_add_max_pool_2d_required_keys(
+    // The emitter hard-codes the imaginary-removing variant, and its
+    // BootParameter has the default circuit and no EvalRound+ bypass.
+    if (api.cyclops_add_max_pool_2d_circuit_required_keys(
             request, params, &*config, level, bootstrapConfig.getNumCtsLevels(),
             bootstrapConfig.getNumStcLevels(), ratio, mod1 ? &*mod1 : nullptr,
-            CYCLOPS_BOOT_VARIANT_IMAGINARY_REMOVING, CYCLOPS_KEY_MODE_INHERIT,
-            &error) != 0) {
+            CYCLOPS_BOOT_CIRCUIT_C2S_FIRST, /*bypass=*/nullptr,
+            /*num_bypass_phases=*/0, CYCLOPS_BOOT_VARIANT_IMAGINARY_REMOVING,
+            CYCLOPS_KEY_MODE_INHERIT, &error) != 0) {
       setup.emitOpError() << "cannot plan the evaluation keys of max pool "
                           << index << " from input level " << level
                           << " to output level " << level - levelConsumption
@@ -351,12 +353,14 @@ struct PlanEvaluationKeysPass
         int level = field("level").getInt();
         int levelConsumption = field("level_consumption").getInt();
         config->output_level = level - levelConsumption;
-        // The emitter hard-codes the imaginary-removing variant.
-        if (api.cyclops_add_max_pool_required_keys(
+        // The emitter hard-codes the imaginary-removing variant, and its
+        // BootParameter has the default circuit and no EvalRound+ bypass.
+        if (api.cyclops_add_max_pool_circuit_required_keys(
                 request.get(), params.get(), &*config, level,
                 bootstrapConfig.getNumCtsLevels(),
                 bootstrapConfig.getNumStcLevels(), ratio,
-                mod1 ? &*mod1 : nullptr,
+                mod1 ? &*mod1 : nullptr, CYCLOPS_BOOT_CIRCUIT_C2S_FIRST,
+                /*bypass=*/nullptr, /*num_bypass_phases=*/0,
                 CYCLOPS_BOOT_VARIANT_IMAGINARY_REMOVING,
                 CYCLOPS_KEY_MODE_INHERIT, &error) != 0) {
           setup.emitOpError() << "cannot plan the evaluation keys of max pool "
