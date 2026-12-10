@@ -4,11 +4,13 @@
 #include <optional>
 
 #include "llvm/include/llvm/ADT/DenseMap.h"              // from @llvm-project
+#include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Attributes.h"             // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"      // from @llvm-project
+#include "mlir/include/mlir/IR/Matchers.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/Value.h"                  // from @llvm-project
 
 namespace mlir {
@@ -34,6 +36,99 @@ std::optional<Range> rangeOf(DictionaryAttr annotation) {
   auto upper = annotation.getAs<FloatAttr>(kDomainUpper);
   if (!lower || !upper) return std::nullopt;
   return Range{lower.getValueAsDouble(), upper.getValueAsDouble()};
+}
+
+// The value a scalar of a generic's body has in every iteration, if it is a
+// constant: a constant outside the generic, or the element of a constant
+// splat input.
+std::optional<double> constantOf(linalg::GenericOp generic, Value scalar) {
+  Attribute constant;
+  if (auto arg = dyn_cast<BlockArgument>(scalar)) {
+    if (arg.getOwner() != generic.getBody() ||
+        arg.getArgNumber() >= generic.getNumDpsInputs())
+      return std::nullopt;
+    if (!matchPattern(generic.getDpsInputOperand(arg.getArgNumber())->get(),
+                      m_Constant(&constant)))
+      return std::nullopt;
+  } else if (!matchPattern(scalar, m_Constant(&constant))) {
+    return std::nullopt;
+  }
+  if (auto value = dyn_cast<FloatAttr>(constant))
+    return value.getValueAsDouble();
+  auto elements = dyn_cast<DenseFPElementsAttr>(constant);
+  if (!elements || !elements.isSplat()) return std::nullopt;
+  return elements.getSplatValue<APFloat>().convertToDouble();
+}
+
+// The range of the result of a generic that computes the maximum or minimum
+// of an input and a constant, as torch-mlir exports each side of a clamp:
+// a comparison of the two and a select between them. An activation such as
+// ReLU6 is exported as two of these, and only the input of the first is a
+// value the user could annotate.
+std::optional<Range> clampedRange(linalg::GenericOp generic,
+                                  const llvm::DenseMap<Value, Range>& ranges) {
+  if (generic.getNumDpsInits() != 1 || generic.getNumReductionLoops() != 0)
+    return std::nullopt;
+  Block* body = generic.getBody();
+  auto select =
+      body->getTerminator()->getOperand(0).getDefiningOp<arith::SelectOp>();
+  if (!select || select->getBlock() != body) return std::nullopt;
+  auto cmp = select.getCondition().getDefiningOp<arith::CmpFOp>();
+  if (!cmp || cmp->getBlock() != body) return std::nullopt;
+
+  bool keepsLhsIfGreater;
+  switch (cmp.getPredicate()) {
+    case arith::CmpFPredicate::UGT:
+    case arith::CmpFPredicate::UGE:
+    case arith::CmpFPredicate::OGT:
+    case arith::CmpFPredicate::OGE:
+      keepsLhsIfGreater = true;
+      break;
+    case arith::CmpFPredicate::ULT:
+    case arith::CmpFPredicate::ULE:
+    case arith::CmpFPredicate::OLT:
+    case arith::CmpFPredicate::OLE:
+      keepsLhsIfGreater = false;
+      break;
+    default:
+      return std::nullopt;
+  }
+  bool isMax;
+  if (select.getTrueValue() == cmp.getLhs() &&
+      select.getFalseValue() == cmp.getRhs()) {
+    isMax = keepsLhsIfGreater;
+  } else if (select.getTrueValue() == cmp.getRhs() &&
+             select.getFalseValue() == cmp.getLhs()) {
+    isMax = !keepsLhsIfGreater;
+  } else {
+    return std::nullopt;
+  }
+
+  // One side is a constant and the other an input with a known range.
+  for (auto [variable, bound] :
+       {std::pair<Value, Value>{cmp.getLhs(), cmp.getRhs()},
+        std::pair<Value, Value>{cmp.getRhs(), cmp.getLhs()}}) {
+    std::optional<double> constant = constantOf(generic, bound);
+    auto arg = dyn_cast<BlockArgument>(variable);
+    if (!constant || !arg || arg.getOwner() != body ||
+        arg.getArgNumber() >= generic.getNumDpsInputs())
+      continue;
+    auto it =
+        ranges.find(generic.getDpsInputOperand(arg.getArgNumber())->get());
+    if (it == ranges.end()) continue;
+    Range range = it->second;
+    if (isMax) {
+      range.lower = std::max(range.lower, *constant);
+      range.upper = std::max(range.upper, *constant);
+    } else {
+      range.lower = std::min(range.lower, *constant);
+      range.upper = std::min(range.upper, *constant);
+    }
+    // A range of one point is no domain to approximate a function on.
+    if (range.lower < range.upper) return range;
+    return std::nullopt;
+  }
+  return std::nullopt;
 }
 
 struct ImportUserAnnotations
@@ -77,7 +172,13 @@ struct ImportUserAnnotations
       // The operation reads its operands before it defines its results.
       setDomain(op, ranges, builder);
       Attribute attr = op->getAttr(kUserAttr);
-      if (!attr) return;
+      if (!attr) {
+        if (auto generic = dyn_cast<linalg::GenericOp>(op)) {
+          if (std::optional<Range> range = clampedRange(generic, ranges))
+            ranges.insert({generic->getResult(0), *range});
+        }
+        return;
+      }
       auto annotations = dyn_cast<ArrayAttr>(attr);
       if (!annotations || annotations.size() > op->getNumResults() ||
           !llvm::all_of(annotations, [](Attribute annotation) {
