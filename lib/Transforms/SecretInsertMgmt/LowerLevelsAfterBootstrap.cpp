@@ -49,17 +49,15 @@ struct TransformGroup {
 };
 
 // The size of a plaintext diagonal and of a rotation key at each level, in
-// limbs. A plaintext is counted with the limbs of its level and the auxiliary
-// limbs, and a key as two such polynomials per key-switching digit.
+// limbs. A plaintext has the limbs of its level, and a key has those and the
+// auxiliary limbs. This matches the GPU memory Cyclops reports for ResNet20
+// with its transforms at two different sets of levels.
 struct LevelSizes {
   SmallVector<int64_t> limbs;
   int64_t aux = 1;
 
-  int64_t plaintext(int64_t level) const { return limbsAt(level) + aux; }
-  int64_t key(int64_t level) const {
-    int64_t digits = (limbsAt(level) + aux - 1) / aux;
-    return 2 * digits * (limbsAt(level) + aux);
-  }
+  int64_t plaintext(int64_t level) const { return limbsAt(level); }
+  int64_t key(int64_t level) const { return limbsAt(level) + aux; }
 
  private:
   int64_t limbsAt(int64_t level) const {
