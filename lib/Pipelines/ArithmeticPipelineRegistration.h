@@ -106,7 +106,7 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
                      "(x*step(x/B), 3 chained minimax Chebyshev polys) "
                      "instead of a single-polynomial max(x,0) fit. More "
                      "accurate for deep nets; needs more depth/bootstrapping."),
-      llvm::cl::init(false)};
+      llvm::cl::init(true)};
   PassOptions::Option<bool> debug{
       *this, "debug",
       llvm::cl::desc("Insert debug ports after every secret operation."),

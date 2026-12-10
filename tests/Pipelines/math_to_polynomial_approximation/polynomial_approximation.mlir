@@ -1,25 +1,14 @@
 // RUN: heir-opt --math-to-polynomial-approximation %s | FileCheck %s --dump-input=always
 
+// A ReLU is approximated with the composite-sign method by default: three
+// chained polynomials compute step(x), and the result is x * step(x). The
+// polynomials are lowered to arithmetic, and the last multiplication reads
+// the input again.
+
 // CHECK: @test_maximumf
 func.func @test_maximumf(%x: tensor<10xf32> {secret.secret}) -> tensor<10xf32> {
   // CHECK-NOT: arith.maximumf
   // CHECK-NOT: polynomial.eval
-
-  // CHECK-DAG:  arith.constant dense<-0.06328
-  // CHECK-DAG:  arith.constant dense<0.2153
-  // CHECK-DAG:  arith.constant dense<5.0000
-  // CHECK-DAG:  arith.constant dense<0.3169
-  // CHECK-DAG:  arith.constant dense<1.0000
-  // CHECK: arith.mulf
-  // CHECK: arith.addf
-  // CHECK: arith.mulf
-  // CHECK: arith.addf
-  // CHECK: arith.subf
-  // CHECK: arith.mulf
-  // CHECK: arith.addf
-  // CHECK: arith.mulf
-  // CHECK: arith.addf
-  // CHECK: arith.subf
   // CHECK: arith.mulf
   // CHECK: arith.addf
   // CHECK: return

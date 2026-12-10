@@ -1,4 +1,4 @@
-// RUN: heir-opt --split-input-file --polynomial-approximation %s | FileCheck %s
+// RUN: heir-opt --split-input-file --polynomial-approximation=use-composite-relu=false %s | FileCheck %s
 
 // CHECK: @test_exp
 func.func @test_exp(%x: f32 {secret.secret}) -> f32 {

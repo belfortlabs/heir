@@ -1,4 +1,4 @@
-// RUN: heir-opt --polynomial-approximation %s | FileCheck %s
+// RUN: heir-opt --polynomial-approximation=use-composite-relu=false %s | FileCheck %s
 
 // max(a, b) and min(a, b) of two secrets become a +- max(., 0), whose ReLU
 // shape is approximated.

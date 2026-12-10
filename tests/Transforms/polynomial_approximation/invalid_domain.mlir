@@ -1,8 +1,8 @@
 // Note: math-exp-method=taylor registers both ExpOpTaylorApproximation and
 // ConvertUnaryOp<math::ExpOp>, emitting each math.exp domain error twice,
 // whereas the default mode emits it once. Strip @times(2) for the default run.
-// RUN: sed 's/ @times(2)//' %s | heir-opt --split-input-file --verify-diagnostics --polynomial-approximation
-// RUN: heir-opt --split-input-file --verify-diagnostics --polynomial-approximation=math-exp-method=taylor %s
+// RUN: sed 's/ @times(2)//' %s | heir-opt --split-input-file --verify-diagnostics --polynomial-approximation=use-composite-relu=false
+// RUN: heir-opt --split-input-file --verify-diagnostics --polynomial-approximation="math-exp-method=taylor use-composite-relu=false" %s
 
 // A degenerate domain makes the Chebyshev fit meaningless and is the
 // precondition rescaleToUnitInterval asserts on, so reject it up front rather
