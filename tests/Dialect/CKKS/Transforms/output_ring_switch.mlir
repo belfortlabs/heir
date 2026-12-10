@@ -171,3 +171,95 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
     return %0 : tensor<2x1024xf32>
   }
 }
+
+// -----
+
+// With the parameter file's ring profiles, a ring gets its degree's secret:
+// the 2^13 profile allows 100 bits, below the 110 of the level-0 switch key,
+// so the result leaves in the 2^14 ring, whose profile allows 417.
+
+#layout = #tensor_ext.layout<"{ [i0, i1] -> [ct, slot] : i0 = 0 and ct = 0 and (-i1 + slot) mod 16 = 0 and 0 <= i1 <= 9 and 0 <= slot <= 1023 }">
+#original_type = #tensor_ext.original_type<originalType = tensor<1x10xf32>, layout = #layout>
+module attributes {cheddar.ring_profiles = [#cheddar.ring_profile<logN = 13, hammingWeight = 128, maxLogPq = 1.000000e+02 : f64>, #cheddar.ring_profile<logN = 14, hammingWeight = 256, maxLogPq = 4.170000e+02 : f64>], ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [36028797019488257, 35184372744193, 35184373006337, 35184373989377, 35184376545281, 35184377331713, 35184378511361, 35184378707969], P = [36028797020209153], logDefaultScale = 45>, scheme.ckks, scheme.requested_slot_count = 1024 : i64} {
+  // CHECK: module attributes {{.*}}scheme.output_rings = {logits = array<i64: 14>}
+  // CHECK: func.func public @logits(
+  // CHECK-SAME: -> (tensor<1x!lwe.lwe_ciphertext<{{.*}}1 + x**16384{{.*}}current = 0>>
+  // CHECK: %[[EXTRACTED:.*]] = tensor.extract
+  // CHECK: %[[REDUCED:.*]] = ckks.level_reduce %[[EXTRACTED]] {levelToDrop = 7 : i64}
+  // CHECK: %[[SWITCHED:.*]] = ckks.ring_switch %[[REDUCED]]
+  // CHECK: %[[RESULT:.*]] = tensor.from_elements %[[SWITCHED]]
+  // CHECK: return %[[RESULT]]
+  func.func public @logits(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) {
+    return %arg0 : !secret.secret<tensor<1x1024xf32>>
+  }
+  // CHECK: func.func @logits__decrypt__result0
+  // CHECK-SAME: %{{.*}}: tensor<1x!lwe.lwe_ciphertext<{{.*}}1 + x**16384{{.*}}current = 0>>
+  // CHECK: lwe.rlwe_decrypt
+  // CHECK-SAME: 1 + x**16384
+  // CHECK: lwe.rlwe_decode
+  func.func @logits__decrypt__result0(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>}) -> tensor<1x10xf32> attributes {heir.interface = {func_name = "logits", index = 0 : i64, roles = ["client.decrypt"]}} {
+    %c1024 = arith.constant 1024 : index
+    %c16 = arith.constant 16 : index
+    %c6 = arith.constant 6 : index
+    %c1 = arith.constant 1 : index
+    %c0 = arith.constant 0 : index
+    %cst = arith.constant dense<0.000000e+00> : tensor<1x10xf32>
+    %0 = secret.reveal %arg0 : !secret.secret<tensor<1x1024xf32>> -> tensor<1x1024xf32>
+    %1 = scf.for %arg1 = %c0 to %c1024 step %c1 iter_args(%arg2 = %cst) -> (tensor<1x10xf32>) {
+      %2 = arith.addi %arg1, %c6 : index
+      %3 = arith.remsi %2, %c16 : index
+      %4 = arith.cmpi sge, %3, %c6 : index
+      %5 = scf.if %4 -> (tensor<1x10xf32>) {
+        %6 = arith.remsi %arg1, %c16 : index
+        %extracted = tensor.extract %0[%c0, %arg1] : tensor<1x1024xf32>
+        %inserted = tensor.insert %extracted into %arg2[%c0, %6] : tensor<1x10xf32>
+        scf.yield %inserted : tensor<1x10xf32>
+      } else {
+        scf.yield %arg2 : tensor<1x10xf32>
+      }
+      scf.yield %5 : tensor<1x10xf32>
+    }
+    return %1 : tensor<1x10xf32>
+  }
+}
+
+// -----
+
+// A degree without a profile is not a candidate: with only the 2^15 ring in
+// the profiles, the result stays in the scheme's ring.
+
+#layout = #tensor_ext.layout<"{ [i0, i1] -> [ct, slot] : i0 = 0 and ct = 0 and (-i1 + slot) mod 16 = 0 and 0 <= i1 <= 9 and 0 <= slot <= 1023 }">
+#original_type = #tensor_ext.original_type<originalType = tensor<1x10xf32>, layout = #layout>
+module attributes {cheddar.ring_profiles = [#cheddar.ring_profile<logN = 15, hammingWeight = 512, maxLogPq = 8.650000e+02 : f64>], ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [36028797019488257, 35184372744193, 35184373006337, 35184373989377, 35184376545281, 35184377331713, 35184378511361, 35184378707969], P = [36028797020209153], logDefaultScale = 45>, scheme.ckks, scheme.requested_slot_count = 1024 : i64} {
+  // CHECK-NOT: scheme.output_rings
+  // CHECK: func.func public @logits(
+  // CHECK-NOT: ckks.ring_switch
+  // CHECK: return
+  func.func public @logits(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) {
+    return %arg0 : !secret.secret<tensor<1x1024xf32>>
+  }
+  func.func @logits__decrypt__result0(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>}) -> tensor<1x10xf32> attributes {heir.interface = {func_name = "logits", index = 0 : i64, roles = ["client.decrypt"]}} {
+    %c1024 = arith.constant 1024 : index
+    %c16 = arith.constant 16 : index
+    %c6 = arith.constant 6 : index
+    %c1 = arith.constant 1 : index
+    %c0 = arith.constant 0 : index
+    %cst = arith.constant dense<0.000000e+00> : tensor<1x10xf32>
+    %0 = secret.reveal %arg0 : !secret.secret<tensor<1x1024xf32>> -> tensor<1x1024xf32>
+    %1 = scf.for %arg1 = %c0 to %c1024 step %c1 iter_args(%arg2 = %cst) -> (tensor<1x10xf32>) {
+      %2 = arith.addi %arg1, %c6 : index
+      %3 = arith.remsi %2, %c16 : index
+      %4 = arith.cmpi sge, %3, %c6 : index
+      %5 = scf.if %4 -> (tensor<1x10xf32>) {
+        %6 = arith.remsi %arg1, %c16 : index
+        %extracted = tensor.extract %0[%c0, %arg1] : tensor<1x1024xf32>
+        %inserted = tensor.insert %extracted into %arg2[%c0, %6] : tensor<1x10xf32>
+        scf.yield %inserted : tensor<1x10xf32>
+      } else {
+        scf.yield %arg2 : tensor<1x10xf32>
+      }
+      scf.yield %5 : tensor<1x10xf32>
+    }
+    return %1 : tensor<1x10xf32>
+  }
+}

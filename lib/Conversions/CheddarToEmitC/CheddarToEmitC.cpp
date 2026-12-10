@@ -859,14 +859,17 @@ struct ConvertOutputRingEncoder
     IntegerAttr logDegree = op.getRingLogDegreeAttr();
     if (!logDegree)
       return rewriter.notifyMatchFailure(op, "the scheme's own encoder");
+    FailureOr<std::string> ring =
+        outputRingLiteral(op, logDegree.getInt(), /*escapeBraces=*/false);
+    if (failed(ring)) return failure();
     ensureInclude(op, rewriter, "heir/runtime/CyclopsRuntime.h");
     auto* ctx = rewriter.getContext();
     rewriter.replaceOpWithNewOp<CallOpaqueOp>(
         op, TypeRange{getTypeConverter()->convertType(op.getType())},
         "heir::cyclops::outputRingEncoder<ClientContext<word>>",
         adaptor.getOperands(),
-        rewriter.getArrayAttr({rewriter.getIndexAttr(0),
-                               emitc::OpaqueAttr::get(ctx, intLit(logDegree))}),
+        rewriter.getArrayAttr(
+            {rewriter.getIndexAttr(0), emitc::OpaqueAttr::get(ctx, *ring)}),
         /*template_args=*/ArrayAttr{});
     return success();
   }
@@ -879,12 +882,15 @@ struct ConvertRingSwitch : public OpConversionPattern<cheddar::RingSwitchOp> {
   LogicalResult matchAndRewrite(
       cheddar::RingSwitchOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
+    FailureOr<std::string> ring = outputRingLiteral(
+        op, op.getRingLogDegreeAttr().getInt(), /*escapeBraces=*/true);
+    if (failed(ring)) return failure();
     ensureInclude(op, rewriter, "heir/runtime/CyclopsRuntime.h");
     markDestination(
         VerbatimOp::create(
             rewriter, op.getLoc(),
             "heir::cyclops::ringSwitch<Context<word>>(*{}, {}, {}, {}, " +
-                intLit(op.getRingLogDegreeAttr()) + ");",
+                *ring + ");",
             ValueRange{adaptor.getCtx(), adaptor.getOutput(),
                        adaptor.getInput(), adaptor.getEvkMap()}),
         1);
@@ -901,13 +907,16 @@ struct ConvertOutputRingDecrypt
   LogicalResult matchAndRewrite(
       cheddar::OutputRingDecryptOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
+    FailureOr<std::string> ring = outputRingLiteral(
+        op, op.getRingLogDegreeAttr().getInt(), /*escapeBraces=*/true);
+    if (failed(ring)) return failure();
     ensureInclude(op, rewriter, "heir/runtime/CyclopsRuntime.h");
     markDestination(
         VerbatimOp::create(
             rewriter, op.getLoc(),
             "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, "
             "*{}, " +
-                intLit(op.getRingLogDegreeAttr()) +
+                *ring +
                 ", true, ::cyclops::prng::Backend::kShake128, false)"
                 ".Decrypt({}, {});",
             ValueRange{adaptor.getCtx(), adaptor.getUi(), adaptor.getOutput(),
@@ -2376,6 +2385,22 @@ struct CheddarEmitCBoundary
 };
 
 }  // namespace
+
+FailureOr<std::string> outputRingLiteral(Operation* op, int64_t logDegree,
+                                         bool escapeBraces) {
+  std::string fields = std::to_string(logDegree);
+  if (op->getParentOfType<ModuleOp>()->hasAttr(
+          cheddar::kRingProfilesAttrName)) {
+    cheddar::RingProfileAttr profile = cheddar::getRingProfile(op, logDegree);
+    if (!profile)
+      return op->emitOpError()
+             << "the module's ring profiles have none for logN " << logDegree;
+    fields += ", " + std::to_string(profile.getHammingWeight()) + ", " +
+              floatLit(profile.getMaxLogPq());
+  }
+  return std::string("::heir::cyclops::OutputRing{") +
+         (escapeBraces ? "{" : "") + fields + "}";
+}
 
 void registerCheddarConvertToEmitCInterface(DialectRegistry& registry) {
   registry.addExtension(

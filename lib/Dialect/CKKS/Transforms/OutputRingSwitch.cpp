@@ -298,6 +298,8 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
 
   // The smallest log2 degree from `minLog` up whose level-0 ring-switch key
   // Cyclops accepts, as the planner computes it from the module's parameters.
+  // With cheddar.ring_profiles, only the file's rings, with their secrets,
+  // are candidates.
   FailureOr<int64_t> secureLogDegree(ModuleOp module,
                                      SchemeParamAttr schemeParam,
                                      cheddar::CyclopsParams& params,
@@ -317,10 +319,20 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
           api, parameterSetOf(module, schemeParam), report);
       if (!params) return failure();
     }
+    SmallVector<cyclops_ring_profile> profiles;
+    auto recorded =
+        module->getAttrOfType<ArrayAttr>(cheddar::kRingProfilesAttrName);
+    if (recorded)
+      for (auto ring : recorded.getAsRange<cheddar::RingProfileAttr>())
+        profiles.push_back({static_cast<int>(ring.getLogN()),
+                            static_cast<int>(ring.getHammingWeight()),
+                            ring.getMaxLogPq().getValueAsDouble()});
     int logDegree = 0;
     char* error = nullptr;
     if (api.cyclops_min_ring_switch_log_degree(
-            params.get(), /*level=*/0, minLog, &logDegree, &error) != 0) {
+            params.get(), /*level=*/0, minLog,
+            recorded ? profiles.data() : nullptr, profiles.size(), &logDegree,
+            &error) != 0) {
       report(error ? error : "out of memory");
       api.cyclops_free_error(error);
       return failure();

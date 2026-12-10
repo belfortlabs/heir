@@ -242,7 +242,7 @@ func.func @dec_chain_slots(%enc: !encoder, %ui: !user_interface, %ct: tensor<!ci
 
 // A ring switch moves the result to the output ring through the runtime.
 // CHECK: func.func @ring_switch
-// CHECK: emitc.verbatim "heir::cyclops::ringSwitch<Context<word>>(*{}, {}, {}, {}, 13);"
+// CHECK: emitc.verbatim "heir::cyclops::ringSwitch<Context<word>>(*{}, {}, {}, {}, ::heir::cyclops::OutputRing{{[{][{]}}13});"
 func.func @ring_switch(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
   %r = cheddar.ring_switch %ctx, %ct, %evk, %d0 {ringLogDegree = 13 : i64} : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
@@ -253,8 +253,8 @@ func.func @ring_switch(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>)
 // rebuilt from the secret seed, and decodes it with that ring's encoder,
 // repeating its slots to fill the message.
 // CHECK: func.func @dec_chain_output_ring
-// CHECK: emitc.verbatim "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, *{}, 13, true, ::cyclops::prng::Backend::kShake128, false).Decrypt({}, {});"
-// CHECK: emitc.call_opaque "heir::cyclops::outputRingEncoder<ClientContext<word>>"(%arg0) <args = [0 : index, #emitc.opaque<"13">]>
+// CHECK: emitc.verbatim "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, *{}, ::heir::cyclops::OutputRing{{[{][{]}}13}, true, ::cyclops::prng::Backend::kShake128, false).Decrypt({}, {});"
+// CHECK: emitc.call_opaque "heir::cyclops::outputRingEncoder<ClientContext<word>>"(%arg0) <args = [0 : index, #emitc.opaque<"::heir::cyclops::OutputRing{13}">]>
 // CHECK: emitc.verbatim "{}.DecodeSlots({}, {});"
 // CHECK: emitc.verbatim "for (size_t _i = 0; _i < 4; ++_i) {}[_i] = {}.at(_i % {}.size());"
 func.func @dec_chain_output_ring(%ctx: !client_context, %ui: !user_interface, %ct: tensor<!ciphertext>, %dst: tensor<1x4xf32>) -> tensor<1x4xf32> {

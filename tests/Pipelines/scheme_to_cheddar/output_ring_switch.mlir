@@ -12,18 +12,18 @@
 // within 128-bit security), and the client prepares the ring-switch key and
 // decrypts and decodes in that ring.
 
-// CLIENT: heir::cyclops::outputRingClient<ClientContext<word>>({{v[0-9]+}}->param_, *{{v[0-9]+}}, [[LOGN:[0-9]+]], true, ::cyclops::prng::Backend::kShake128, false).Decrypt(
-// CLIENT: heir::cyclops::outputRingEncoder<ClientContext<word>>({{v[0-9]+}}, [[LOGN]])
+// CLIENT: heir::cyclops::outputRingClient<ClientContext<word>>({{v[0-9]+}}->param_, *{{v[0-9]+}}, ::heir::cyclops::OutputRing{[[LOGN:[0-9]+]]}, true, ::cyclops::prng::Backend::kShake128, false).Decrypt(
+// CLIENT: heir::cyclops::outputRingEncoder<ClientContext<word>>({{v[0-9]+}}, ::heir::cyclops::OutputRing{[[LOGN]]})
 // CLIENT: .at(_i % {{v[0-9]+}}.size())
 // CLIENT: KeyPair KeyGen(
 // CLIENT: PrepareRotationKey(GetKeyRequest(
-// CLIENT-NEXT: {{v[0-9]+}}.storage->PrepareRingSwitchKeys(heir::cyclops::outputRingClient<ClientContext<word>>({{v[0-9]+}}->param_, *{{v[0-9]+}}.storage, [[LOGN]], true, ::cyclops::prng::Backend::kShake128, false), std::vector<int>{0});
+// CLIENT-NEXT: {{v[0-9]+}}.storage->PrepareRingSwitchKeys(heir::cyclops::outputRingClient<ClientContext<word>>({{v[0-9]+}}->param_, *{{v[0-9]+}}.storage, ::heir::cyclops::OutputRing{[[LOGN]]}, true, ::cyclops::prng::Backend::kShake128, false), std::vector<int>{0});
 
 // The server switches each result ciphertext on its own, and builds the
 // output ring's context in Setup.
-// SERVER: heir::cyclops::ringSwitch<Context<word>>(*{{v[0-9]+}}, {{v[0-9]+}}[0], {{v[0-9]+}}, {{v[0-9]+}}, 13);
+// SERVER: heir::cyclops::ringSwitch<Context<word>>(*{{v[0-9]+}}, {{v[0-9]+}}[0], {{v[0-9]+}}, {{v[0-9]+}}, ::heir::cyclops::OutputRing{13});
 // SERVER: std::shared_ptr<Context> Setup(
-// SERVER: heir::cyclops::outputRingContext<Context>({{v[0-9]+}}->param_, 13);
+// SERVER: heir::cyclops::outputRingContext<Context>({{v[0-9]+}}->param_, ::heir::cyclops::OutputRing{13});
 
 // Debug checkpoints stop before the switch: the client decrypts them with the
 // key of the scheme's ring.
@@ -33,10 +33,10 @@
 // DEBUG: return
 
 // Both sides serialize the result with the parameter of that ring.
-// HEADER: inline const Parameter<word>& OutputParameter(const Context& context, std::size_t output) { static constexpr int kLogDegrees[] = {13};
+// HEADER: inline const Parameter<word>& OutputParameter(const Context& context, std::size_t output) { static constexpr ::heir::cyclops::OutputRing kOutputRings[] = {::heir::cyclops::OutputRing{13}};
 
 // Without the option, the result stays in the scheme's ring.
-// OFF: static constexpr int kLogDegrees[] = {0};
+// OFF: static constexpr ::heir::cyclops::OutputRing kOutputRings[] = {::heir::cyclops::OutputRing{}};
 
 func.func @logits(%input: tensor<4xf32> {secret.secret}) -> tensor<4xf32> {
   %result = arith.mulf %input, %input : tensor<4xf32>

@@ -493,12 +493,16 @@ LogicalResult addSetupDefinition(OpBuilder& builder, Location loc,
         for (int64_t degree : degrees.asArrayRef())
           if (degree != 0 && !llvm::is_contained(distinct, degree))
             distinct.push_back(degree);
-        for (int64_t degree : distinct)
+        for (int64_t degree : distinct) {
+          FailureOr<std::string> ring =
+              outputRingLiteral(functions.setup, degree, /*escapeBraces=*/true);
+          if (failed(ring)) return failure();
           VerbatimOp::create(
               builder, loc,
-              "heir::cyclops::outputRingContext<Context>({}->param_, " +
-                  std::to_string(degree) + ");",
+              "heir::cyclops::outputRingContext<Context>({}->param_, " + *ring +
+                  ");",
               ValueRange{context});
+        }
       }
   Value result = moveValue(builder, loc, context, "std::shared_ptr<Context>");
   ReturnOp::create(builder, loc, result);
@@ -539,16 +543,20 @@ LogicalResult addKeygenDefinition(OpBuilder& builder, Location loc,
   // operands.
   if (auto rings = functions.setup->getAttrOfType<DenseI64ArrayAttr>(
           cheddar::kOutputRingLogDegreesAttrName)) {
-    for (int64_t logDegree : rings.asArrayRef())
+    for (int64_t logDegree : rings.asArrayRef()) {
+      FailureOr<std::string> ring =
+          outputRingLiteral(functions.setup, logDegree, /*escapeBraces=*/true);
+      if (failed(ring)) return failure();
       VerbatimOp::create(
           builder, loc,
           "{}.storage->PrepareRingSwitchKeys("
           "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, "
           "*{}.storage, " +
-              std::to_string(logDegree) +
+              *ring +
               ", true, ::cyclops::prng::Backend::kShake128, false), "
               "std::vector<int>{{0});",
           ValueRange{keyPair, function.getArgument(0), keyPair});
+    }
   }
   for (StringRef field : {"secret_key", "public_key"}) {
     if (split && field == "public_key") continue;
@@ -1089,19 +1097,26 @@ LogicalResult buildInterface(ModuleOp module, EntryFunctions functions,
       if (auto degrees = rings.getAs<DenseI64ArrayAttr>(functions.entryName))
         for (auto [index, degree] : llvm::enumerate(degrees.asArrayRef()))
           if (index < outputRings.size()) outputRings[index] = degree;
-    std::string ringList;
-    llvm::raw_string_ostream ringStream(ringList);
-    llvm::interleaveComma(outputRings, ringStream);
-    emitVerbatim(
-        builder, loc,
-        "inline const Parameter<word>& OutputParameter(const Context& "
-        "context, std::size_t output) { static constexpr int kLogDegrees[] = "
-        "{" +
-            ringList +
-            "}; return output < std::size(kLogDegrees) && "
-            "kLogDegrees[output] != 0 ? "
-            "::heir::cyclops::outputRingParameter(context.param_, "
-            "kLogDegrees[output]) : context.param_; }");
+    SmallVector<std::string> ringLiterals;
+    for (int64_t degree : outputRings) {
+      if (degree == 0) {
+        ringLiterals.push_back("::heir::cyclops::OutputRing{}");
+        continue;
+      }
+      FailureOr<std::string> ring =
+          outputRingLiteral(functions.setup, degree, /*escapeBraces=*/false);
+      if (failed(ring)) return failure();
+      ringLiterals.push_back(*ring);
+    }
+    emitVerbatim(builder, loc,
+                 "inline const Parameter<word>& OutputParameter(const Context& "
+                 "context, std::size_t output) { static constexpr "
+                 "::heir::cyclops::OutputRing kOutputRings[] = {" +
+                     llvm::join(ringLiterals, ", ") +
+                     "}; return output < std::size(kOutputRings) && "
+                     "kOutputRings[output].logDegree != 0 ? "
+                     "::heir::cyclops::outputRingParameter(context.param_, "
+                     "kOutputRings[output]) : context.param_; }");
     emitVerbatim(builder, loc,
                  "using EvaluationKeyRequest = ::cyclops::EvkRequest;");
     emitVerbatim(builder, loc,
@@ -1281,6 +1296,8 @@ struct CheddarEmitCEntryInterfacePass
       if (failed(buildInterface(module, *functions, runtime, wordType,
                                 extensionIncludes, side)))
         return signalPassFailure();
+    // The ring profiles are now in the emitted OutputRing literals.
+    module->removeAttr(cheddar::kRingProfilesAttrName);
     // Only the files remain; whatever no public function reaches is dropped.
     for (Operation& op :
          llvm::make_early_inc_range(module.getBody()->getOperations()))

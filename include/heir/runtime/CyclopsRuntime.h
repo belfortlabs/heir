@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <ostream>
 #include <span>
 #include <stdexcept>
@@ -173,19 +174,36 @@ EvaluationKeys<Word> readKeys(const Parameter<Word>& parameter,
   return result;
 }
 
+// A ring ckks.ring_switch moves results to: its degree and the secret of the
+// parameter file's ring_chain profile for that degree. A hammingWeight of 0
+// stands for Parameter::LowerRing's default dense secret.
+struct OutputRing {
+  int logDegree = 0;
+  int hammingWeight = 0;
+  double maxLogPq = 0.0;
+
+  std::optional<::cyclops::SecretProfile> secret() const {
+    if (hammingWeight == 0) return std::nullopt;
+    return ::cyclops::SecretProfile{hammingWeight, maxLogPq};
+  }
+};
+
 // Everything Parameter::LowerRing reads from `upper` for level 0, and the
-// degree.
+// output ring.
 template <typename Word>
 using OutputRingKey =
-    std::tuple<int, int, double, std::pair<int, int>, std::vector<Word>,
-               std::vector<Word>, std::vector<Word>, std::pair<int, int>, int,
-               bool, int>;
+    std::tuple<int, int, double, int, double, std::pair<int, int>,
+               std::vector<Word>, std::vector<Word>, std::vector<Word>,
+               std::pair<int, int>, int, bool, int>;
 
 template <typename Word>
-OutputRingKey<Word> outputRingKey(const Parameter<Word>& upper, int logDegree) {
-  return {logDegree,
+OutputRingKey<Word> outputRingKey(const Parameter<Word>& upper,
+                                  const OutputRing& ring) {
+  return {ring.logDegree,
           upper.log_degree_,
           upper.base_scale_,
+          ring.hammingWeight,
+          ring.maxLogPq,
           upper.level_config_.front(),
           upper.main_primes_,
           upper.aux_primes_,
@@ -196,26 +214,27 @@ OutputRingKey<Word> outputRingKey(const Parameter<Word>& upper, int logDegree) {
           upper.GetMaxKeySwitchAux()};
 }
 
-// The parameter of the output ring of degree 2^logDegree below `upper`, built
+// The parameter of the output ring `ring` below `upper`, built
 // once per parameter set and degree and never destroyed, so contexts may
 // reference it. Serialize an output in that ring with this parameter.
 template <typename Word>
 const Parameter<Word>& outputRingParameter(const Parameter<Word>& upper,
-                                           int logDegree) {
+                                           const OutputRing& ring) {
   static auto* mutex = new std::mutex;
   static auto* rings =
       new std::map<OutputRingKey<Word>, std::unique_ptr<Parameter<Word>>>;
   std::lock_guard lock(*mutex);
-  auto key = outputRingKey(upper, logDegree);
+  auto key = outputRingKey(upper, ring);
   auto it = rings->find(key);
   if (it == rings->end())
-    it = rings
-             ->emplace(std::move(key),
-                       // The ring ckks.ring_switch moves results to: level 0 of
-                       // `upper` in the smaller degree.
-                       std::make_unique<Parameter<Word>>(
-                           upper.LowerRing(logDegree, /*max_level=*/0)))
-             .first;
+    it =
+        rings
+            ->emplace(std::move(key),
+                      // The ring ckks.ring_switch moves results to: level 0 of
+                      // `upper` in the smaller degree, with that ring's secret.
+                      std::make_unique<Parameter<Word>>(upper.LowerRing(
+                          ring.logDegree, /*max_level=*/0, ring.secret())))
+            .first;
   return *it->second;
 }
 
@@ -225,13 +244,13 @@ const Parameter<Word>& outputRingParameter(const Parameter<Word>& upper,
 // that static destruction may already have torn down.
 template <typename ContextT, typename Word>
 const std::shared_ptr<ContextT>& outputRingContext(const Parameter<Word>& upper,
-                                                   int logDegree) {
+                                                   const OutputRing& ring) {
   static auto* mutex = new std::mutex;
   static auto* rings =
       new std::map<OutputRingKey<Word>, std::shared_ptr<ContextT>>;
-  const Parameter<Word>& parameter = outputRingParameter(upper, logDegree);
+  const Parameter<Word>& parameter = outputRingParameter(upper, ring);
   std::lock_guard lock(*mutex);
-  auto key = outputRingKey(upper, logDegree);
+  auto key = outputRingKey(upper, ring);
   auto it = rings->find(key);
   if (it == rings->end())
     it = rings->emplace(std::move(key), ContextT::Create(parameter)).first;
@@ -240,11 +259,12 @@ const std::shared_ptr<ContextT>& outputRingContext(const Parameter<Word>& upper,
 
 // The encoder of that output ring.
 template <typename ContextT, typename UpperContext>
-decltype(auto) outputRingEncoder(const UpperContext* upper, int logDegree) {
-  return (outputRingContext<ContextT>(upper->param_, logDegree)->encoder_);
+decltype(auto) outputRingEncoder(const UpperContext* upper,
+                                 const OutputRing& ring) {
+  return (outputRingContext<ContextT>(upper->param_, ring)->encoder_);
 }
 
-// The client of the output ring of degree 2^logDegree below `upperParameter`,
+// The client of the output ring `ring` below `upperParameter`,
 // with the secret `upper` derives for that ring from its seed. `options` are
 // the UserInterface arguments between the context and the seed. Each thread
 // keeps the last client per ring, so decrypting several outputs derives the
@@ -252,31 +272,31 @@ decltype(auto) outputRingEncoder(const UpperContext* upper, int logDegree) {
 template <typename ContextT, typename UserInterfaceT, typename Word,
           typename... Options>
 UserInterfaceT& outputRingClient(const Parameter<Word>& upperParameter,
-                                 const UserInterfaceT& upper, int logDegree,
-                                 Options... options) {
+                                 const UserInterfaceT& upper,
+                                 const OutputRing& ring, Options... options) {
   struct Client {
     std::remove_cvref_t<decltype(upper.GetSecretSeed())> seed;
     std::unique_ptr<UserInterfaceT> client;
   };
   thread_local std::map<OutputRingKey<Word>, Client> clients;
   const auto& seed = upper.GetSecretSeed();
-  Client& entry = clients[outputRingKey(upperParameter, logDegree)];
+  Client& entry = clients[outputRingKey(upperParameter, ring)];
   if (!entry.client || entry.seed.bytes != seed.bytes)
     entry = {seed, std::make_unique<UserInterfaceT>(
-                       outputRingContext<ContextT>(upperParameter, logDegree),
+                       outputRingContext<ContextT>(upperParameter, ring),
                        options..., seed)};
   return *entry.client;
 }
 
-// Moves `input`, at level 0, to the output ring of degree 2^logDegree with
+// Moves `input`, at level 0, to the output ring `ring` with
 // one key switch: coset 0 of SplitToLowerRing, whose slot j averages the
-// input's slots j + k * 2^(logDegree - 1).
+// input's slots j + k * 2^(ring.logDegree - 1).
 template <typename ContextT, typename Word>
 void ringSwitch(const ContextT& upper, Ciphertext<Word>& result,
                 const Ciphertext<Word>& input, const EvaluationKeys<Word>& keys,
-                int logDegree) {
-  const auto& lower = outputRingContext<ContextT>(upper.param_, logDegree);
-  int ratio = 1 << (upper.param_.log_degree_ - logDegree);
+                const OutputRing& ring) {
+  const auto& lower = outputRingContext<ContextT>(upper.param_, ring);
+  int ratio = 1 << (upper.param_.log_degree_ - ring.logDegree);
   std::vector<Ciphertext<Word>> otherCosets(ratio - 1);
   std::vector<Ciphertext<Word>*> cosets{&result};
   for (auto& coset : otherCosets) cosets.push_back(&coset);
