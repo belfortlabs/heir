@@ -6,7 +6,6 @@
 #include <string>
 
 #include "lib/Transforms/ConvertToCiphertextSemantics/AssignLayout.h"
-#include "lib/Transforms/LinearKernel/ReluNormalization.h"
 #include "llvm/include/llvm/Support/CommandLine.h"  // from @llvm-project
 #include "mlir/include/mlir/Pass/PassManager.h"     // from @llvm-project
 #include "mlir/include/mlir/Pass/PassOptions.h"     // from @llvm-project
@@ -101,22 +100,6 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
       *this, "bfv-mod-bits",
       llvm::cl::desc("The number of bits for all moduli for B/FV"),
       llvm::cl::init(60)};
-  PassOptions::Option<double> reluMargin{
-      *this, "relu-margin",
-      llvm::cl::desc("Factor applied to the calibrated bound of a ReLU input "
-                     "that carries calibration statistics."),
-      llvm::cl::init(2.0)};
-  PassOptions::Option<double> reluTolerance{
-      *this, "relu-tolerance",
-      llvm::cl::desc("Largest error of a ReLU approximation relative to the "
-                     "typical size of its input, for ReLUs that carry "
-                     "calibration statistics."),
-      llvm::cl::init(0.03)};
-  PassOptions::Option<std::string> reluMode{
-      *this, "relu-mode",
-      llvm::cl::desc("Scale the input of a ReLU that carries calibration "
-                     "statistics per-channel or per-tensor."),
-      llvm::cl::init("per-tensor")};
   PassOptions::Option<bool> useCompositeRelu{
       *this, "use-composite-relu",
       llvm::cl::desc("Approximate ReLU with the composite-sign method "
@@ -332,8 +315,7 @@ void cheddarToEmitCPipelineBuilder(OpPassManager& pm);
 
 // A subpipeline that preprocesses linalg ops to make them more suitable for
 // FHE.
-void linalgPreprocessingBuilder(
-    OpPassManager& manager, const ReluNormalizationOptions& reluOptions = {});
+void linalgPreprocessingBuilder(OpPassManager& manager);
 
 // Lowers CKKS to the polynomial arithmetic
 void ckksToPolynomialPipelineBuilder(OpPassManager& pm);

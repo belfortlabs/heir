@@ -140,7 +140,6 @@
 #include "lib/Transforms/LinearKernel/DecomposeMinMaxReductions.h"
 #include "lib/Transforms/LinearKernel/DecomposeProductReductions.h"
 #include "lib/Transforms/LinearKernel/DecomposeSecretMatmul.h"
-#include "lib/Transforms/LinearKernel/ReluNormalization.h"
 #include "lib/Transforms/LinearKernel/StridedLayoutPropagation.h"
 #include "lib/Transforms/LowerPolynomialEval/LowerPolynomialEval.h"
 #include "lib/Transforms/LowerUnpack/LowerUnpack.h"
@@ -512,7 +511,6 @@ void registerAllHEIRPasses() {
   registerDecomposeSecretMatmulPasses();
   registerStridedLayoutPropagationPasses();
   registerCountOpsPasses();
-  registerReluNormalizationPasses();
   registerLinalgCanonicalizationsPasses();
   registerLinalgFuseLinearOpsPasses();
   registerReductionCanonicalizationsPasses();
