@@ -4,9 +4,9 @@
 // shape is approximated.
 
 // CHECK: @max_of_secrets
-// CHECK: %[[diff:.*]] = arith.subf %[[b:.*]], %[[a:.*]] : tensor<4xf32>
+// CHECK: %[[diff:.*]] = arith.subf %[[a:.*]], %[[b:.*]] : tensor<4xf32>
 // CHECK: %[[relu:.*]] = polynomial.eval {{.*}}%[[diff]]
-// CHECK: arith.addf %[[a]], %[[relu]] : tensor<4xf32>
+// CHECK: arith.addf %[[b]], %[[relu]] : tensor<4xf32>
 func.func @max_of_secrets(%a: tensor<4xf32> {secret.secret}, %b: tensor<4xf32> {secret.secret}) -> tensor<4xf32> {
   %0 = arith.maximumf %a, %b : tensor<4xf32>
   return %0 : tensor<4xf32>
