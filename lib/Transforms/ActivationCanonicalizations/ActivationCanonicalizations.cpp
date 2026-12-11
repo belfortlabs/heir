@@ -6,10 +6,12 @@
 #include "llvm/include/llvm/ADT/APFloat.h"               // from @llvm-project
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Math/IR/Math.h"      // from @llvm-project
 #include "mlir/include/mlir/IR/Attributes.h"             // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"      // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinTypeInterfaces.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/MLIRContext.h"            // from @llvm-project
+#include "mlir/include/mlir/IR/Matchers.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/PatternMatch.h"           // from @llvm-project
 #include "mlir/include/mlir/Support/LLVM.h"              // from @llvm-project
 #include "mlir/include/mlir/Transforms/WalkPatternRewriteDriver.h"  // from @llvm-project
@@ -128,6 +130,49 @@ struct SelectGreaterThanEqualFloatPattern
   }
 };
 
+// 1 / (1 + exp(-x)) = math_ext.sigmoid(x).
+//
+// The sigmoid is approximated on the range of x. When the exponential carries
+// the range of its own operand -x, as `import-user-annotations` leaves it, the
+// sigmoid gets the negated range.
+struct SigmoidPattern : public OpRewritePattern<arith::DivFOp> {
+  using OpRewritePattern<arith::DivFOp>::OpRewritePattern;
+
+  LogicalResult matchAndRewrite(arith::DivFOp op,
+                                PatternRewriter& rewriter) const override {
+    Attribute numerator;
+    if (!matchPattern(op.getLhs(), m_Constant(&numerator)) || !IsOne(numerator))
+      return rewriter.notifyMatchFailure(op, "numerator is not one");
+    auto add = op.getRhs().getDefiningOp<arith::AddFOp>();
+    if (!add) return rewriter.notifyMatchFailure(op, "divisor is not a sum");
+    math::ExpOp exp;
+    for (bool swapped : {false, true}) {
+      Value term = swapped ? add.getRhs() : add.getLhs();
+      Value constant = swapped ? add.getLhs() : add.getRhs();
+      Attribute one;
+      if (!matchPattern(constant, m_Constant(&one)) || !IsOne(one)) continue;
+      exp = term.getDefiningOp<math::ExpOp>();
+      if (exp) break;
+    }
+    if (!exp) return rewriter.notifyMatchFailure(op, "divisor is not 1 + exp");
+    auto neg = exp.getOperand().getDefiningOp<arith::NegFOp>();
+    if (!neg) return rewriter.notifyMatchFailure(op, "exponent is not negated");
+
+    auto sigmoid =
+        math_ext::SigmoidOp::create(rewriter, op.getLoc(), neg.getOperand());
+    auto lower = exp->getAttrOfType<FloatAttr>("domain_lower");
+    auto upper = exp->getAttrOfType<FloatAttr>("domain_upper");
+    if (lower && upper) {
+      sigmoid->setAttr("domain_lower", rewriter.getF64FloatAttr(
+                                           0.0 - upper.getValueAsDouble()));
+      sigmoid->setAttr("domain_upper", rewriter.getF64FloatAttr(
+                                           0.0 - lower.getValueAsDouble()));
+    }
+    rewriter.replaceOp(op, sigmoid.getResult());
+    return success();
+  }
+};
+
 // The domain bounds must end up on exactly one op. Once the patterns above have
 // copied an enclosing generic's bounds down onto every ReLU in its body, the
 // generic's own copy is redundant, so drop it: leaving the bounds on BOTH makes
@@ -160,7 +205,7 @@ struct ActivationCanonicalizations
     MLIRContext* context = &getContext();
     RewritePatternSet patterns(context);
     populateWithGenerated(patterns);
-    patterns.add<SelectGreaterThanEqualFloatPattern>(context);
+    patterns.add<SelectGreaterThanEqualFloatPattern, SigmoidPattern>(context);
 
     (void)walkAndApplyPatterns(getOperation(), std::move(patterns));
 
