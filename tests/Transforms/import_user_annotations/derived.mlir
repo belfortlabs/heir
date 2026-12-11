@@ -177,3 +177,20 @@ func.func @sigmoid(%x: tensor<4xf32> {mlir.user = {domain_lower = -2.0 : f64, do
   } -> tensor<4xf32>
   return %sigmoid : tensor<4xf32>
 }
+
+// A maximum of two values that both vary is approximated as a ReLU of their
+// difference, so its domain is the range of lhs - rhs.
+
+// CHECK: func.func @maximum_of_two
+// CHECK: arith.maximumf
+// CHECK-SAME: domain_lower = -5.000000e+00 : f64
+// CHECK-SAME: domain_upper = 5.000000e+00 : f64
+func.func @maximum_of_two(%x: tensor<4xf32> {mlir.user = {domain_lower = -2.0 : f64, domain_upper = 4.0 : f64, secret.secret}}, %y: tensor<4xf32> {mlir.user = {domain_lower = -1.0 : f64, domain_upper = 3.0 : f64, secret.secret}}) -> tensor<4xf32> {
+  %empty = tensor.empty() : tensor<4xf32>
+  %max = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} ins(%x, %y : tensor<4xf32>, tensor<4xf32>) outs(%empty : tensor<4xf32>) {
+  ^bb0(%a: f32, %b: f32, %out: f32):
+    %result = arith.maximumf %a, %b : f32
+    linalg.yield %result : f32
+  } -> tensor<4xf32>
+  return %max : tensor<4xf32>
+}

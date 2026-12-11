@@ -174,10 +174,14 @@ bool isMinimum(Operation* op) {
   return isa<arith::MinimumFOp, arith::MinNumFOp>(op);
 }
 
-// The two values a maximum, minimum or sum combines.
+// The two values a maximum, minimum or sum combines. For a select these are
+// the operands of its comparison in their order there, which is the order of
+// the maximum or minimum that activation-canonicalizations makes of it.
 std::pair<Value, Value> combinedValues(Operation* op) {
-  if (auto select = dyn_cast<arith::SelectOp>(op))
-    return {select.getTrueValue(), select.getFalseValue()};
+  if (auto select = dyn_cast<arith::SelectOp>(op)) {
+    auto cmp = select.getCondition().getDefiningOp<arith::CmpFOp>();
+    return {cmp.getLhs(), cmp.getRhs()};
+  }
   return {op->getOperand(0), op->getOperand(1)};
 }
 
@@ -252,14 +256,19 @@ class Ranges {
   // The domain of the function that approximates `op`, in the form the
   // approximation reads it: the range of the operand of a unary function, of
   // the operand a maximum, minimum or power combines with a constant, of a
-  // divisor, and of the difference lhs - rhs of a comparison.
+  // divisor, and of the difference lhs - rhs of a comparison or of a maximum
+  // or minimum of two values that both vary.
   std::optional<Range> domainOf(Operation* op) {
     if (isUnaryMath(op)) return getVariable(op->getOperand(0));
     if (isMaximum(op) || isMinimum(op)) {
       auto [lhs, rhs] = combinedValues(op);
       std::optional<Range> left = get(lhs), right = get(rhs);
-      if (!left || !right || left->constant == right->constant)
+      if (!left || !right || (left->constant && right->constant))
         return std::nullopt;
+      // A maximum or minimum of two values that both vary is approximated as
+      // a ReLU of their difference.
+      if (!left->constant && !right->constant)
+        return Range{left->lower - right->upper, left->upper - right->lower};
       return left->constant ? right : left;
     }
     if (isa<math::PowFOp>(op)) {
@@ -353,6 +362,16 @@ class Ranges {
     for (Operation& nested : *body) {
       if (selecting.contains(&nested) || nested.hasAttr(kDomainLower) ||
           nested.hasAttr(kDomainUpper))
+        continue;
+      // The combiner of a maximum or minimum reduction is not a ReLU of a
+      // difference; decompose-min-max-reductions reads the range of the
+      // elements, which only a constant initial value leaves here.
+      if ((isMaximum(&nested) || isMinimum(&nested)) &&
+          accumulated.contains(nested.getResult(0)) &&
+          llvm::none_of(nested.getOperands(), [&](Value operand) {
+            std::optional<Range> range = get(operand);
+            return range && range->constant;
+          }))
         continue;
       std::optional<Range> domain = domainOf(&nested);
       if (!domain || !std::isfinite(domain->lower) ||

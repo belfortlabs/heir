@@ -980,10 +980,13 @@ struct SquareAndMultiplyForPowOp : public OpRewritePattern<math::FPowIOp> {
   }
 };
 
-// Rewrites max(a, b) to a + max(b - a, 0) and min(a, b) to a - max(a - b, 0)
+// Rewrites max(a, b) to b + max(a - b, 0) and min(a, b) to a - max(a - b, 0)
 // when an operand is secret and neither is a scalar or splat constant, so that
 // the ReLU approximations apply. Cleartext max/min keep their exact semantics.
 // Ops in a linalg body are left alone: there they may combine a reduction.
+//
+// The approximation attributes of such a max or min describe a - b, the
+// operand of the ReLU, and move to it.
 template <typename OpTy, bool isMax>
 struct DecomposeBinaryMinMax : public OpRewritePattern<OpTy> {
   DecomposeBinaryMinMax(MLIRContext* context, DataFlowSolver* solver)
@@ -1002,11 +1005,12 @@ struct DecomposeBinaryMinMax : public OpRewritePattern<OpTy> {
     Location loc = op.getLoc();
     Value zero = arith::ConstantOp::create(rewriter, loc,
                                            rewriter.getZeroAttr(op.getType()));
-    Value diff = isMax ? arith::SubFOp::create(rewriter, loc, b, a)
-                       : arith::SubFOp::create(rewriter, loc, a, b);
-    Value relu = arith::MaximumFOp::create(rewriter, loc, diff, zero);
+    Value diff = arith::SubFOp::create(rewriter, loc, a, b);
+    auto relu = arith::MaximumFOp::create(rewriter, loc, diff, zero);
+    for (NamedAttribute attr : op->getDiscardableAttrs())
+      relu->setAttr(attr.getName(), attr.getValue());
     if constexpr (isMax) {
-      rewriter.replaceOpWithNewOp<arith::AddFOp>(op, a, relu);
+      rewriter.replaceOpWithNewOp<arith::AddFOp>(op, b, relu);
     } else {
       rewriter.replaceOpWithNewOp<arith::SubFOp>(op, a, relu);
     }

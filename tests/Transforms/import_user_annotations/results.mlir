@@ -44,9 +44,8 @@ func.func @two_operands(%x: tensor<4xf32> {mlir.user = {domain_lower = -3.0 : f6
   %empty = tensor.empty() : tensor<4xf32>
   %max = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} ins(%x, %y : tensor<4xf32>, tensor<4xf32>) outs(%empty : tensor<4xf32>) {
   ^bb0(%a: f32, %b: f32, %out: f32):
-    %above = arith.cmpf ogt, %a, %b : f32
-    %larger = arith.select %above, %a, %b : f32
-    linalg.yield %larger : f32
+    %product = arith.mulf %a, %b : f32
+    linalg.yield %product : f32
   } -> tensor<4xf32>
   return %max : tensor<4xf32>
 }
