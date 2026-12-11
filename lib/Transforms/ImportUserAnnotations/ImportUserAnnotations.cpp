@@ -208,8 +208,13 @@ class Ranges {
  public:
   explicit Ranges(bool exactOnly = false) : exactOnly(exactOnly) {}
 
-  // Records the range the user gave for a value.
-  void set(Value value, Range range) { ranges[value] = range; }
+  // Records the range the user gave for a value. A value that follows from
+  // constants stays one.
+  void set(Value value, Range range) {
+    auto it = ranges.find(value);
+    range.constant = it != ranges.end() && it->second.constant;
+    ranges[value] = range;
+  }
 
   // Records a range that follows from other ranges. A range the user gave
   // takes precedence, but a value that follows from constants is one.
@@ -285,6 +290,10 @@ class Ranges {
     }
     return std::nullopt;
   }
+
+  // The first operation whose domain was a single point. Nothing can be
+  // approximated on such a domain, and no other range stands in for it.
+  Operation* singlePoint = nullptr;
 
   // Derives the ranges of the results of a linalg operation from its body.
   // `annotate` sets the domain of each operation of the body that is
@@ -375,8 +384,12 @@ class Ranges {
         continue;
       std::optional<Range> domain = domainOf(&nested);
       if (!domain || !std::isfinite(domain->lower) ||
-          !std::isfinite(domain->upper) || !(domain->lower < domain->upper))
+          !std::isfinite(domain->upper))
         continue;
+      if (!(domain->lower < domain->upper)) {
+        if (!singlePoint) singlePoint = &nested;
+        continue;
+      }
       nested.setAttr(kDomainLower, builder.getF64FloatAttr(domain->lower));
       nested.setAttr(kDomainUpper, builder.getF64FloatAttr(domain->upper));
       annotated = true;
@@ -439,7 +452,7 @@ class Ranges {
         dividesByConstant = divisor && divisor->constant;
       }
       if (!isa<arith::AddFOp, arith::SubFOp, arith::MulFOp, arith::NegFOp,
-               math::FPowIOp>(op) &&
+               arith::ExtFOp, math::FPowIOp>(op) &&
           !dividesByConstant)
         return std::nullopt;
     }
@@ -494,6 +507,8 @@ class Ranges {
     if (operands.size() != 1) return std::nullopt;
     Range a = operands[0];
     if (isa<arith::NegFOp>(op)) return Range{-a.upper, -a.lower};
+    // A change of precision keeps the range, up to rounding.
+    if (isa<arith::TruncFOp, arith::ExtFOp>(op)) return a;
     if (isa<math::AbsFOp>(op))
       return even(a, [](double value) { return value; });
     if (isa<math::ExpOp>(op)) return monotone(a, std::exp);
@@ -634,6 +649,15 @@ struct ImportUserAnnotations
         if (ranges.visitLinalg(linalgOp, annotate, builder)) {
           op->removeAttr(kDomainLower);
           op->removeAttr(kDomainUpper);
+        }
+        if (Operation* nested = ranges.singlePoint) {
+          std::optional<Range> domain = ranges.domainOf(nested);
+          result = nested->emitOpError()
+                   << "would be approximated on the single point "
+                   << domain->lower
+                   << ", the range its operands were annotated with; give "
+                      "them a range of nonzero width";
+          return;
         }
       } else if (!op->getParentOfType<linalg::LinalgOp>()) {
         ranges.visit(op);
