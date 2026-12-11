@@ -87,21 +87,27 @@ struct SelectGreaterThanEqualFloatPattern
         return rewriter.notifyMatchFailure(op, "predicate is not an ordering");
     }
 
-    // Must be the max/min shape: select(a >? c, a, c) or select(a <? c, a, c).
-    if (cmpOp.getLhs() != op.getTrueValue() ||
-        cmpOp.getRhs() != op.getFalseValue())
-      return rewriter.notifyMatchFailure(op,
-                                         "operands are not select(a?c,a,c)");
+    // Must be the max/min shape: select(a >? c, a, c) or select(a <? c, a, c),
+    // or the same with the selected values swapped, which is the other
+    // extremum: select(a <? c, c, a) = max(a, c). torch-mlir writes each side
+    // of a clamp in the swapped form.
+    if (cmpOp.getLhs() == op.getFalseValue() &&
+        cmpOp.getRhs() == op.getTrueValue()) {
+      isMax = !isMax;
+    } else if (cmpOp.getLhs() != op.getTrueValue() ||
+               cmpOp.getRhs() != op.getFalseValue()) {
+      return rewriter.notifyMatchFailure(
+          op, "operands are not those of the comparison");
+    }
 
     Operation* minMaxOp =
-        isMax ? arith::MaximumFOp::create(rewriter, op.getLoc(),
-                                          op.getTrueValue(), op.getFalseValue(),
-                                          cmpOp.getFastmathAttr())
-                    .getOperation()
-              : arith::MinimumFOp::create(rewriter, op.getLoc(),
-                                          op.getTrueValue(), op.getFalseValue(),
-                                          cmpOp.getFastmathAttr())
-                    .getOperation();
+        isMax
+            ? arith::MaximumFOp::create(rewriter, op.getLoc(), cmpOp.getLhs(),
+                                        cmpOp.getRhs(), cmpOp.getFastmathAttr())
+                  .getOperation()
+            : arith::MinimumFOp::create(rewriter, op.getLoc(), cmpOp.getLhs(),
+                                        cmpOp.getRhs(), cmpOp.getFastmathAttr())
+                  .getOperation();
 
     // (a) Forward any discardable attrs annotated on the select op itself onto
     // the maximumf (the old DRR `SelectGreaterThanEqualFloat` behavior). Covers
