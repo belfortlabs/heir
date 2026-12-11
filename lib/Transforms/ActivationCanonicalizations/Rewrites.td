@@ -7,8 +7,6 @@ include "mlir/Dialect/Math/IR/MathOps.td"
 include "mlir/IR/PatternBase.td"
 include "lib/Dialect/MathExt/IR/MathExtOps.td"
 
-def IsOne : Constraint<CPred<"IsOne($0)">>;
-
 // select(a >= c, a, c) = max(a, c) for floats is handled by the C++
 // `SelectGreaterThanEqualFloatPattern` in ActivationCanonicalizations.cpp.
 
@@ -30,16 +28,7 @@ def SelectGreaterThanEqualSigned : Pat<
             CPred<"$0.getValue() == arith::CmpIPredicate::sgt || "
                   "$0.getValue() == arith::CmpIPredicate::sge">> $pred)]>;
 
-// AddFOp is commutative and is canonicalized to have a constant operand be second.
-
-// 1 / (1 + exp(-x)) = math_ext.sigmoid(x).
-def Sigmoid : Pat<
-  (Arith_DivFOp
-    (Arith_ConstantOp $c1_1),
-    (Arith_AddFOp
-      (Math_ExpOp (Arith_NegFOp $x, $_), $_),
-      (Arith_ConstantOp $c1_2), $_, $_), $_, $_),
-  (MathExt_SigmoidOp $x),
-  [(IsOne $c1_1), (IsOne $c1_2)]>;
+// 1 / (1 + exp(-x)) = math_ext.sigmoid(x) is handled by the C++ `SigmoidPattern`
+// in ActivationCanonicalizations.cpp.
 
 #endif // LIB_TRANSFORMS_ACTIVATIONCANONICALIZATIONS_REWRITES_TD_

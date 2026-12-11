@@ -1,4 +1,5 @@
 // RUN: heir-opt --import-user-annotations %s | FileCheck %s
+// RUN: heir-opt --import-user-annotations --activation-canonicalizations %s | FileCheck %s --check-prefix=SIGMOID
 
 // The operations of a body get the range of their own operand. The error
 // function of a GELU reads x / 2 here, and the exponential after it reads the
@@ -154,4 +155,25 @@ func.func @annotation_wins(%x: tensor<4xf32> {mlir.user = {domain_lower = -3.0 :
     linalg.yield %result : f32
   } -> tensor<4xf32>
   return %exp : tensor<4xf32>
+}
+
+// torch-mlir writes a sigmoid as 1 / (1 + exp(-x)). The sigmoid that
+// activation-canonicalizations makes of it has the range of x.
+
+// SIGMOID: func.func @sigmoid
+// SIGMOID: math_ext.sigmoid
+// SIGMOID-SAME: domain_lower = -2.000000e+00 : f64
+// SIGMOID-SAME: domain_upper = 4.000000e+00 : f64
+func.func @sigmoid(%x: tensor<4xf32> {mlir.user = {domain_lower = -2.0 : f64, domain_upper = 4.0 : f64, secret.secret}}) -> tensor<4xf32> {
+  %one = arith.constant 1.0 : f32
+  %empty = tensor.empty() : tensor<4xf32>
+  %sigmoid = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} ins(%x : tensor<4xf32>) outs(%empty : tensor<4xf32>) {
+  ^bb0(%in: f32, %out: f32):
+    %neg = arith.negf %in : f32
+    %exp = math.exp %neg : f32
+    %sum = arith.addf %exp, %one : f32
+    %result = arith.divf %one, %sum : f32
+    linalg.yield %result : f32
+  } -> tensor<4xf32>
+  return %sigmoid : tensor<4xf32>
 }
