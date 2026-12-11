@@ -194,3 +194,28 @@ func.func @maximum_of_two(%x: tensor<4xf32> {mlir.user = {domain_lower = -2.0 : 
   } -> tensor<4xf32>
   return %max : tensor<4xf32>
 }
+
+// A value computed from constants only is a constant, whatever range it is
+// annotated with: the operation that reads it is folded, not approximated.
+
+// CHECK: func.func @annotated_constant
+// CHECK-NOT: domain_lower
+// CHECK: return
+func.func @annotated_constant(%x: tensor<4xf32> {mlir.user = {secret.secret}}) -> tensor<4xf32> {
+  %variance = arith.constant dense<[1.0, 2.0, 3.0, 4.0]> : tensor<4xf32>
+  %epsilon = arith.constant 1.0e-05 : f64
+  %empty = tensor.empty() : tensor<4xf32>
+  %shifted = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} ins(%variance : tensor<4xf32>) outs(%empty : tensor<4xf32>) attrs = {mlir.user = [{domain_lower = 0.0 : f64, domain_upper = 0.0 : f64}]} {
+  ^bb0(%in: f32, %out: f32):
+    %narrow = arith.truncf %epsilon : f64 to f32
+    %sum = arith.addf %in, %narrow : f32
+    linalg.yield %sum : f32
+  } -> tensor<4xf32>
+  %root = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} ins(%shifted : tensor<4xf32>) outs(%empty : tensor<4xf32>) {
+  ^bb0(%in: f32, %out: f32):
+    %sqrt = math.sqrt %in : f32
+    linalg.yield %sqrt : f32
+  } -> tensor<4xf32>
+  %scaled = arith.mulf %x, %root : tensor<4xf32>
+  return %scaled : tensor<4xf32>
+}
