@@ -59,10 +59,31 @@ func.func @predicates(%a: f32, %c: f32) -> (f32, f32, f32, f32, f32, f32) {
 // CHECK-COUNT-2: arith.select
 // CHECK-NOT: arith.maximumf
 // CHECK-NOT: arith.minimumf
-func.func @not_min_max(%a: f32, %c: f32) -> (f32, f32) {
+func.func @not_min_max(%a: f32, %c: f32, %d: f32) -> (f32, f32) {
   %0 = arith.cmpf oeq, %a, %c : f32
   %1 = arith.select %0, %a, %c : f32
   %2 = arith.cmpf ogt, %a, %c : f32
-  %3 = arith.select %2, %c, %a : f32
+  %3 = arith.select %2, %a, %d : f32
   return %1, %3 : f32, f32
+}
+
+// torch-mlir writes each side of a clamp with the bound in the true position:
+// select(a < c, c, a) = max(a, c) and select(a > c, c, a) = min(a, c).
+
+// CHECK: func.func @swapped_clamp
+// CHECK-SAME: (%[[ARG0:.*]]: f32) -> f32
+// CHECK-DAG: %[[ZERO:.*]] = arith.constant 0.0
+// CHECK-DAG: %[[SIX:.*]] = arith.constant 6.0
+// CHECK: %[[MAX:.*]] = arith.maximumf %[[ARG0]], %[[ZERO]] {domain_lower = -4.000000e+00 : f64, domain_upper = 1.300000e+01 : f64}
+// CHECK: arith.minimumf %[[MAX]], %[[SIX]]
+// CHECK-NOT: arith.select
+// CHECK: return
+func.func @swapped_clamp(%arg0: f32) -> f32 {
+  %zero = arith.constant 0.0 : f32
+  %six = arith.constant 6.0 : f32
+  %below = arith.cmpf ult, %arg0, %zero : f32
+  %lower = arith.select %below, %zero, %arg0 {domain_lower = -4.0 : f64, domain_upper = 13.0 : f64} : f32
+  %above = arith.cmpf ugt, %lower, %six : f32
+  %upper = arith.select %above, %six, %lower : f32
+  return %upper : f32
 }
