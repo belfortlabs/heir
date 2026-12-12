@@ -110,9 +110,8 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
   PassOptions::Option<double> approximationError{
       *this, "approximation-error",
       llvm::cl::desc(
-          "The largest error of the polynomial that replaces a smooth "
-          "function such as tanh or a sigmoid, relative to the larger of 1 "
-          "and the largest value of the function on the op's domain. The "
+          "The largest absolute error of the polynomial that replaces a "
+          "smooth function such as tanh or a sigmoid on the op's domain. The "
           "degree of the polynomial follows from it. 0 gives every such "
           "polynomial degree 5."),
       llvm::cl::init(1e-3)};

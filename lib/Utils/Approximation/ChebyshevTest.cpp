@@ -191,6 +191,19 @@ TEST(ChebyshevTest, ApproximationErrorOfInterpolant) {
   EXPECT_LT(approximationError(tanh, narrow, -1.0, 1.0), 1e-6);
 }
 
+TEST(ChebyshevTest, ApproximationErrorIsAbsolute) {
+  auto exp = [](const APFloat& x) {
+    return APFloat(std::exp(x.convertToDouble()));
+  };
+  // exp reaches 686 on this interval. The error is not divided by that.
+  auto low = chebyshevInterpolation(exp, 10, -10.13, 6.53);
+  EXPECT_GT(approximationError(exp, low, -10.13, 6.53), 0.1);
+  InterpolantWithError result =
+      chebyshevInterpolationWithinError(exp, 1e-3, 511, -10.13, 6.53);
+  EXPECT_LE(result.error, 1e-3);
+  EXPECT_GT(result.interpolant.getTerms().size(), 13u);
+}
+
 TEST(ChebyshevTest, InterpolationWithinErrorFindsSmallDegree) {
   auto tanh = [](const APFloat& x) {
     return APFloat(std::tanh(x.convertToDouble()));

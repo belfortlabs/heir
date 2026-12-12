@@ -68,9 +68,8 @@ polynomial::ChebyshevPolynomial chebyshevInterpolation(
     const std::function<::llvm::APFloat(::llvm::APFloat)>& func, int64_t degree,
     double lower = -1.0, double upper = 1.0);
 
-/// The largest error of `approximant` as an approximation of the given
-/// function on [lower, upper], relative to the larger of 1 and the largest
-/// absolute value of the function there. The polynomial is in the Chebyshev
+/// The largest absolute error of `approximant` as an approximation of the
+/// given function on [lower, upper]. The polynomial is in the Chebyshev
 /// basis on [-1, 1], as chebyshevInterpolation returns it. The error is
 /// measured on a grid much finer than the degree of the polynomial resolves.
 double approximationError(
