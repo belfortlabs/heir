@@ -219,3 +219,28 @@ func.func @annotated_constant(%x: tensor<4xf32> {mlir.user = {secret.secret}}) -
   %scaled = arith.mulf %x, %root : tensor<4xf32>
   return %scaled : tensor<4xf32>
 }
+
+// A calibrated range with a margin can reach past a bound that holds on
+// every input. Here the annotated value is a negated square, which is never
+// above zero.
+
+// CHECK: func.func @bounded_annotation
+// CHECK: math.exp
+// CHECK-SAME: domain_lower = -5.000000e+01 : f64
+// CHECK-SAME: domain_upper = 0.000000e+00 : f64
+func.func @bounded_annotation(%x: tensor<4xf32> {mlir.user = {secret.secret}}) -> tensor<4xf32> {
+  %half = arith.constant -0.5 : f32
+  %empty = tensor.empty() : tensor<4xf32>
+  %negated = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} ins(%x : tensor<4xf32>) outs(%empty : tensor<4xf32>) attrs = {mlir.user = [{domain_lower = -50.0 : f64, domain_upper = 20.0 : f64}]} {
+  ^bb0(%in: f32, %out: f32):
+    %square = arith.mulf %in, %in : f32
+    %scaled = arith.mulf %square, %half : f32
+    linalg.yield %scaled : f32
+  } -> tensor<4xf32>
+  %exp = linalg.generic {indexing_maps = [affine_map<(d0) -> (d0)>, affine_map<(d0) -> (d0)>], iterator_types = ["parallel"]} ins(%negated : tensor<4xf32>) outs(%empty : tensor<4xf32>) {
+  ^bb0(%in: f32, %out: f32):
+    %result = math.exp %in : f32
+    linalg.yield %result : f32
+  } -> tensor<4xf32>
+  return %exp : tensor<4xf32>
+}
