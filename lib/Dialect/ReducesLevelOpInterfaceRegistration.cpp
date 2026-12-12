@@ -45,6 +45,11 @@ void registerReducesLevelOpInterfaceExternalModels(DialectRegistry& registry) {
         LinalgReducesLevelOpInterfaceModel<linalg::Conv1DNcwFcwOp>>(*ctx);
     linalg::Conv2DNchwFchwOp::attachInterface<
         LinalgReducesLevelOpInterfaceModel<linalg::Conv2DNchwFchwOp>>(*ctx);
+    linalg::DepthwiseConv2DNchwChwOp::attachInterface<
+        LinalgReducesLevelOpInterfaceModel<linalg::DepthwiseConv2DNchwChwOp>>(
+        *ctx);
+    linalg::PoolingNchwSumOp::attachInterface<
+        LinalgReducesLevelOpInterfaceModel<linalg::PoolingNchwSumOp>>(*ctx);
   });
 }
 
