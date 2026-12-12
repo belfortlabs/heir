@@ -7,7 +7,6 @@
 #include "lib/Analysis/Utils.h"
 #include "lib/Dialect/HEIRInterfaces.h"
 #include "lib/Dialect/Mgmt/IR/MgmtOps.h"
-#include "lib/Dialect/TensorExt/IR/TensorExtOps.h"
 #include "llvm/include/llvm/Support/Debug.h"               // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlowFramework.h"  // from @llvm-project
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"      // from @llvm-project
@@ -20,10 +19,6 @@
 
 namespace mlir {
 namespace heir {
-
-bool reducesLevelBeforeManagement(Operation* op) {
-  return isa<arith::MulFOp, arith::MulIOp, tensor_ext::ConvertLayoutOp>(op);
-}
 
 LogicalResult BootstrapWaterlineAnalysis::visitOperation(
     Operation* op, ArrayRef<const BootstrapWaterlineLattice*> operands,
@@ -41,7 +36,7 @@ LogicalResult BootstrapWaterlineAnalysis::visitOperation(
   }
 
   // 2. Compute prospective level
-  bool reducesImplicitly = beforeManagement && reducesLevelBeforeManagement(op);
+  bool reducesImplicitly = reducesLevel && reducesLevel(op);
   LevelState prospectiveLevel;
   if (reducesImplicitly) {
     // An operand that is not secret has no level.

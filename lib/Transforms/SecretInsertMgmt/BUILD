@@ -79,6 +79,7 @@ cc_library(
         "@heir//lib/Dialect/TensorExt/IR:TensorExtOps",
         "@heir//lib/Target/CompilationTarget",
         "@heir//lib/Transforms/Halo:Patterns",
+        "@heir//lib/Transforms/LinearKernel:LinearOp",
         "@heir//lib/Utils",
         "@llvm-project//llvm:Support",
         "@llvm-project//mlir:AffineDialect",

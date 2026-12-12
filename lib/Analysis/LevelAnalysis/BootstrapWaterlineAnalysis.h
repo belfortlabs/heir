@@ -1,6 +1,9 @@
 #ifndef LIB_ANALYSIS_LEVELANALYSIS_BOOTSTRAPWATERLINEANALYSIS_H_
 #define LIB_ANALYSIS_LEVELANALYSIS_BOOTSTRAPWATERLINEANALYSIS_H_
 
+#include <functional>
+#include <utility>
+
 #include "lib/Analysis/LevelAnalysis/LevelAnalysis.h"
 #include "lib/Analysis/SecretnessAnalysis/SecretnessAnalysis.h"
 #include "mlir/include/mlir/Analysis/DataFlow/SparseAnalysis.h"  // from @llvm-project
@@ -61,22 +64,21 @@ class BootstrapWaterlineAnalysis
     : public dataflow::SparseForwardDataFlowAnalysis<BootstrapWaterlineLattice>,
       public SecretnessAnalysisDependent<BootstrapWaterlineAnalysis> {
  public:
-  // `beforeManagement` charges a level to the operations that cost one only
-  // once the program is lowered and the management operations are inserted:
-  // a multiplication with a secret operand, whose mod reduce carries the
-  // cost afterwards, and a layout conversion, which becomes a linear
-  // transform.
-  BootstrapWaterlineAnalysis(DataFlowSolver& solver, int waterline = 20,
-                             int levelBudget = 20,
-                             int bootstrapLevelsConsumed = 0,
-                             bool beforeManagement = false)
+  // `reducesLevel` names operations that cost a level besides those with a
+  // ReducesLevelOpInterface. It is for a program that is not lowered yet,
+  // where a multiplication with a secret operand has no mod reduce and a
+  // layout conversion is not a linear transform yet.
+  BootstrapWaterlineAnalysis(
+      DataFlowSolver& solver, int waterline = 20, int levelBudget = 20,
+      int bootstrapLevelsConsumed = 0,
+      std::function<bool(Operation*)> reducesLevel = nullptr)
       : dataflow::SparseForwardDataFlowAnalysis<BootstrapWaterlineLattice>(
             solver),
         solverRef(solver),
         waterline(waterline),
         levelBudget(levelBudget),
         bootstrapLevelsConsumed(bootstrapLevelsConsumed),
-        beforeManagement(beforeManagement) {}
+        reducesLevel(std::move(reducesLevel)) {}
   friend class SecretnessAnalysisDependent<BootstrapWaterlineAnalysis>;
 
   void setToEntryState(BootstrapWaterlineLattice* lattice) override {
@@ -98,12 +100,8 @@ class BootstrapWaterlineAnalysis
   int waterline;
   int levelBudget;
   int bootstrapLevelsConsumed;
-  bool beforeManagement;
+  std::function<bool(Operation*)> reducesLevel;
 };
-
-// Whether `op` is an operation that the analysis charges a level to when it
-// runs before the management operations are inserted.
-bool reducesLevelBeforeManagement(Operation* op);
 
 }  // namespace heir
 }  // namespace mlir

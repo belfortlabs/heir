@@ -537,12 +537,7 @@ struct ConvertStridedTensorOp : public StridedPattern {
 
   bool isRelabel(Operation* op, ArrayRef<Value> operands,
                  const StridedLayout& out) const {
-    if (isView(op->getResult(0), out)) return true;
-    std::optional<StridedLayout> in = layoutOf(operands[0]);
-    // A reader of a padded view folds the pad and is a linear transform.
-    if (!in || isView(op->getOperand(0), *in)) return false;
-    std::optional<StridedLayout> relabeled = relabeledLayout(op, *in);
-    return relabeled && *relabeled == out;
+    return isRelabeling(op, layoutOf(operands[0]), out);
   }
 
   LogicalResult matchAndRewrite(

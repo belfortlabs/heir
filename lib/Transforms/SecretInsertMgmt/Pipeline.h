@@ -1,6 +1,8 @@
 #ifndef LIB_TRANSFORMS_SECRETINSERTMGMT_PIPELINE_H_
 #define LIB_TRANSFORMS_SECRETINSERTMGMT_PIPELINE_H_
 
+#include <functional>
+
 #include "mlir/include/mlir/Pass/PassManager.h"  // from @llvm-project
 #include "mlir/include/mlir/Support/LLVM.h"      // from @llvm-project
 
@@ -44,14 +46,17 @@ void handleCrossLevelOps(Operation* top, int* idCounter, bool includeFloats,
 void handleCrossMulDepthOps(Operation* top, int* idCounter, bool includeFloats,
                             int levelBudget = 40);
 
-/// `beforeManagement` is for a program that has no management operations
-/// yet: it charges a level to each multiplication with a secret operand and
-/// to each layout conversion.
+/// Says whether an operation without a ReducesLevelOpInterface costs a level.
+using LevelReductionFn = std::function<bool(Operation*)>;
+
+/// `reducesLevel` is for a program that has no management operations yet. It
+/// names the operations that cost a level once the program is lowered; a
+/// product is then bootstrapped as it is, since no mod reduce follows it yet.
 void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
                               int levelBudget, int bootstrapLevelsConsumed,
                               bool includeFloats, int* idCounter,
                               bool onlyHoist = false,
-                              bool beforeManagement = false);
+                              const LevelReductionFn& reducesLevel = nullptr);
 
 /// Peels the first iteration of loops if they have plaintext initial values
 /// and secret yielded values. This is needed to ensure level analysis can

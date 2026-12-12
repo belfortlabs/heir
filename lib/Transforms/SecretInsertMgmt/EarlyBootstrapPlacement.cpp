@@ -10,8 +10,11 @@
 
 #include "lib/Dialect/Mgmt/IR/MgmtOps.h"
 #include "lib/Dialect/ModuleAttributes.h"
+#include "lib/Dialect/TensorExt/IR/TensorExtOps.h"
+#include "lib/Transforms/LinearKernel/LinearOp.h"
 #include "llvm/include/llvm/ADT/STLExtras.h"             // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"           // from @llvm-project
+#include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/Matchers.h"               // from @llvm-project
@@ -88,11 +91,17 @@ struct EarlyBootstrapPlacement
     int budget = levelBudget;
     int absoluteWaterline = budget - bootstrapWaterline;
     int idCounter = 0;
+    // What costs a level once the program is lowered: a multiplication with a
+    // secret operand, and everything that becomes a linear transform.
+    auto reducesLevel = [](Operation* op) {
+      return isa<arith::MulFOp, arith::MulIOp, tensor_ext::ConvertLayoutOp>(
+                 op) ||
+             lowersToLinearTransform(op);
+    };
     insertBootstrapWaterLine(getOperation(), absoluteWaterline, budget,
                              /*bootstrapLevelsConsumed=*/0,
                              /*includeFloats=*/true, &idCounter,
-                             /*onlyHoist=*/false,
-                             /*beforeManagement=*/true);
+                             /*onlyHoist=*/false, reducesLevel);
     moveBootstrapsAboveShapeOps(getOperation());
   }
 };

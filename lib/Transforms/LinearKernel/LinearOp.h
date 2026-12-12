@@ -65,6 +65,19 @@ std::optional<LinearOp> matchLinearOp(Operation* op, unsigned operandNumber,
 std::optional<StridedLayout> relabeledLayout(Operation* op,
                                              const StridedLayout& in);
 
+/// True if `op`, whose result has the layout `out` and whose first operand
+/// has the layout `in`, moves no element: the result is a padded view, or
+/// `out` is `in` seen through the operation. A reader of a padded view folds
+/// the pad and is not a relabeling. Any other operation that matchLinearOp
+/// accepts is one linear transform.
+bool isRelabeling(Operation* op, const std::optional<StridedLayout>& in,
+                  const StridedLayout& out);
+
+/// True if `op` is a pad, reshape, slice or linalg operation that carries a
+/// strided layout and is lowered to a linear transform, going by that layout
+/// and the layout of the operation its first operand comes from.
+bool lowersToLinearTransform(Operation* op);
+
 /// The element-for-element copy of a tensor of the given shape. This is the
 /// spec of a layout conversion.
 LinearOp identityLinearOp(Value source);

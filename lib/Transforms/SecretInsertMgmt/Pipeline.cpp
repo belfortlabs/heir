@@ -705,13 +705,12 @@ static void bootstrapMulOperands(
 static bool insertBootstrapWaterLineRound(
     Operation* top, int bootstrapWaterline, int levelBudget,
     int bootstrapLevelsConsumed, bool includeFloats, int* idCounter,
-    bool onlyHoist, bool beforeManagement) {
+    bool onlyHoist, const LevelReductionFn& reducesLevel) {
   DataFlowSolver solver;
   dataflow::loadBaselineAnalyses(solver);
   solver.load<SecretnessAnalysis>();
-  solver.load<BootstrapWaterlineAnalysis>(bootstrapWaterline, levelBudget,
-                                          bootstrapLevelsConsumed,
-                                          beforeManagement);
+  solver.load<BootstrapWaterlineAnalysis>(
+      bootstrapWaterline, levelBudget, bootstrapLevelsConsumed, reducesLevel);
 
   // The operands whose level `op` reduces, and by how many levels, if it
   // reduces any.
@@ -723,8 +722,7 @@ static bool insertBootstrapWaterLineRound(
   // until the mod reduce after it, so its operands are bootstrapped in its
   // place. Before the management operations are inserted a multiplication
   // stands for both.
-  bool bootstrapsAtScaleSafeTargets =
-      moduleTargetsCKKS(top) && !beforeManagement;
+  bool bootstrapsAtScaleSafeTargets = moduleTargetsCKKS(top) && !reducesLevel;
 
   auto reductionOf = [&](Operation* op) -> std::optional<Reduction> {
     if (!op) return std::nullopt;
@@ -732,7 +730,7 @@ static bool insertBootstrapWaterLineRound(
       return Reduction{reduceOp.getOperandsToReduce(&solver),
                        reduceOp.getLevelsToDrop()};
     }
-    if (beforeManagement && reducesLevelBeforeManagement(op)) {
+    if (reducesLevel && reducesLevel(op)) {
       Reduction reduction{{}, 1};
       for (OpOperand& operand : op->getOpOperands()) {
         if (isSecret(operand.get(), &solver))
@@ -1003,10 +1001,11 @@ static bool insertBootstrapWaterLineRound(
 void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
                               int levelBudget, int bootstrapLevelsConsumed,
                               bool includeFloats, int* idCounter,
-                              bool onlyHoist, bool beforeManagement) {
-  while (insertBootstrapWaterLineRound(
-      top, bootstrapWaterline, levelBudget, bootstrapLevelsConsumed,
-      includeFloats, idCounter, onlyHoist, beforeManagement)) {
+                              bool onlyHoist,
+                              const LevelReductionFn& reducesLevel) {
+  while (insertBootstrapWaterLineRound(top, bootstrapWaterline, levelBudget,
+                                       bootstrapLevelsConsumed, includeFloats,
+                                       idCounter, onlyHoist, reducesLevel)) {
   }
 }
 

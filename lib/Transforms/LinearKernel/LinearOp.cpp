@@ -661,6 +661,64 @@ std::optional<StridedLayout> insertedSourceLayout(tensor::InsertSliceOp insert,
                    insert.getStaticStrides(), insert.getDroppedDims());
 }
 
+namespace {
+
+// A value whose layout describes a tensor of another shape is a padded view
+// of that tensor.
+bool isPaddedView(Value value, const StridedLayout& layout) {
+  return cast<RankedTensorType>(value.getType()).getShape() !=
+         ArrayRef<int64_t>(layout.shape);
+}
+
+std::optional<StridedLayout> stridedLayoutOf(Operation* op) {
+  auto attr = dyn_cast_or_null<tensor_ext::StridedLayoutAttr>(
+      op->getAttr(tensor_ext::TensorExtDialect::kLayoutAttrName));
+  if (!attr) return std::nullopt;
+  return attr.getStridedLayout();
+}
+
+}  // namespace
+
+bool isRelabeling(Operation* op, const std::optional<StridedLayout>& in,
+                  const StridedLayout& out) {
+  if (isPaddedView(op->getResult(0), out)) return true;
+  if (!in || isPaddedView(op->getOperand(0), *in)) return false;
+  std::optional<StridedLayout> relabeled = relabeledLayout(op, *in);
+  return relabeled && *relabeled == out;
+}
+
+bool lowersToLinearTransform(Operation* op) {
+  if (!isa<tensor::PadOp, tensor::CollapseShapeOp, tensor::ExpandShapeOp,
+           tensor::ExtractSliceOp>(op) &&
+      !isa<linalg::LinalgOp>(op)) {
+    return false;
+  }
+  std::optional<StridedLayout> out = stridedLayoutOf(op);
+  if (!out || !isa<RankedTensorType>(op->getOperand(0).getType())) return false;
+  // A layout conversion records the layout of its result in `to_layout`.
+  // Operations without a layout of their own, such as a bootstrap, pass on
+  // the layout of their operand.
+  std::optional<StridedLayout> in;
+  Value source = op->getOperand(0);
+  while (Operation* defOp = source.getDefiningOp()) {
+    if (auto convert = dyn_cast<tensor_ext::ConvertLayoutOp>(defOp)) {
+      if (auto to =
+              dyn_cast<tensor_ext::StridedLayoutAttr>(convert.getToLayout()))
+        in = to.getStridedLayout();
+      break;
+    }
+    if ((in = stridedLayoutOf(defOp))) break;
+    if (defOp->getNumOperands() != 1 || defOp->getNumResults() != 1 ||
+        defOp->getOperand(0).getType() != source.getType())
+      break;
+    source = defOp->getOperand(0);
+  }
+  // Without the layout of the operand, a reshape or slice is taken to be a
+  // relabeling, which is what the propagation makes of it where it can.
+  if (!in) return isa<linalg::LinalgOp>(op);
+  return !isRelabeling(op, in, *out);
+}
+
 std::optional<StridedLayout> relabeledLayout(Operation* op,
                                              const StridedLayout& in) {
   auto toVectors = [](ArrayRef<ReassociationIndices> groups) {
