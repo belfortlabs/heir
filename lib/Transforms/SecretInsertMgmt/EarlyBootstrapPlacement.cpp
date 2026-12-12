@@ -91,7 +91,8 @@ struct EarlyBootstrapPlacement
     insertBootstrapWaterLine(getOperation(), absoluteWaterline, budget,
                              /*bootstrapLevelsConsumed=*/0,
                              /*includeFloats=*/true, &idCounter,
-                             /*onlyHoist=*/false);
+                             /*onlyHoist=*/false,
+                             /*beforeManagement=*/true);
     moveBootstrapsAboveShapeOps(getOperation());
   }
 };

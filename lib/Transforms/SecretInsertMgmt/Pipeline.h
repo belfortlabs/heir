@@ -44,10 +44,14 @@ void handleCrossLevelOps(Operation* top, int* idCounter, bool includeFloats,
 void handleCrossMulDepthOps(Operation* top, int* idCounter, bool includeFloats,
                             int levelBudget = 40);
 
+/// `beforeManagement` is for a program that has no management operations
+/// yet: it charges a level to each multiplication with a secret operand and
+/// to each layout conversion.
 void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
                               int levelBudget, int bootstrapLevelsConsumed,
                               bool includeFloats, int* idCounter,
-                              bool onlyHoist = false);
+                              bool onlyHoist = false,
+                              bool beforeManagement = false);
 
 /// Peels the first iteration of loops if they have plaintext initial values
 /// and secret yielded values. This is needed to ensure level analysis can

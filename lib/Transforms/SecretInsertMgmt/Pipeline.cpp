@@ -702,17 +702,46 @@ static void bootstrapMulOperands(
 // bootstrap of a value that has later readers, which were moved to the
 // bootstrapped value: the levels the analysis computed no longer hold past
 // that point, so the caller runs another round.
-static bool insertBootstrapWaterLineRound(Operation* top,
-                                          int bootstrapWaterline,
-                                          int levelBudget,
-                                          int bootstrapLevelsConsumed,
-                                          bool includeFloats, int* idCounter,
-                                          bool onlyHoist) {
+static bool insertBootstrapWaterLineRound(
+    Operation* top, int bootstrapWaterline, int levelBudget,
+    int bootstrapLevelsConsumed, bool includeFloats, int* idCounter,
+    bool onlyHoist, bool beforeManagement) {
   DataFlowSolver solver;
   dataflow::loadBaselineAnalyses(solver);
   solver.load<SecretnessAnalysis>();
   solver.load<BootstrapWaterlineAnalysis>(bootstrapWaterline, levelBudget,
-                                          bootstrapLevelsConsumed);
+                                          bootstrapLevelsConsumed,
+                                          beforeManagement);
+
+  // The operands whose level `op` reduces, and by how many levels, if it
+  // reduces any.
+  struct Reduction {
+    SmallVector<OpOperand*> operands;
+    int levels;
+  };
+  // The product of a multiplication is not at the scale a bootstrap expects
+  // until the mod reduce after it, so its operands are bootstrapped in its
+  // place. Before the management operations are inserted a multiplication
+  // stands for both.
+  bool bootstrapsAtScaleSafeTargets =
+      moduleTargetsCKKS(top) && !beforeManagement;
+
+  auto reductionOf = [&](Operation* op) -> std::optional<Reduction> {
+    if (!op) return std::nullopt;
+    if (auto reduceOp = dyn_cast<ReducesLevelOpInterface>(op)) {
+      return Reduction{reduceOp.getOperandsToReduce(&solver),
+                       reduceOp.getLevelsToDrop()};
+    }
+    if (beforeManagement && reducesLevelBeforeManagement(op)) {
+      Reduction reduction{{}, 1};
+      for (OpOperand& operand : op->getOpOperands()) {
+        if (isSecret(operand.get(), &solver))
+          reduction.operands.push_back(&operand);
+      }
+      return reduction;
+    }
+    return std::nullopt;
+  };
   if (failed(solver.initializeAndRun(top))) {
     LDBG() << "Failed to run solver!";
     return false;
@@ -751,12 +780,10 @@ static bool insertBootstrapWaterLineRound(Operation* top,
   for (Value needsBootstrap : targets) {
     Operation* defOp = needsBootstrap.getDefiningOp();
     SmallVector<Value> leafTargets;
-    if (defOp && isa<ReducesLevelOpInterface>(defOp)) {
-      auto reduceOp = cast<ReducesLevelOpInterface>(defOp);
-      auto operandsToReduce = reduceOp.getOperandsToReduce(&solver);
-      for (OpOperand* operand : operandsToReduce) {
+    if (std::optional<Reduction> reduction = reductionOf(defOp)) {
+      for (OpOperand* operand : reduction->operands) {
         Value operandToReduce = operand->get();
-        if (moduleTargetsCKKS(top)) {
+        if (bootstrapsAtScaleSafeTargets) {
           ScaleSafeTargetsResult scaleSafeResult =
               getScaleSafeBootstrapTargets(operandToReduce, &solver);
           if (!scaleSafeResult.targets.empty()) {
@@ -892,11 +919,8 @@ static bool insertBootstrapWaterLineRound(Operation* top,
     if (moveLaterReaders()) return true;
     Operation* defOp = needsBootstrap.getDefiningOp();
 
-    if (defOp && isa<ReducesLevelOpInterface>(defOp)) {
-      auto reduceOp = cast<ReducesLevelOpInterface>(defOp);
-      auto operandsToReduce = reduceOp.getOperandsToReduce(&solver);
-
-      for (OpOperand* operand : operandsToReduce) {
+    if (std::optional<Reduction> reduction = reductionOf(defOp)) {
+      for (OpOperand* operand : reduction->operands) {
         Value operandToReduce = operand->get();
         auto* lattice =
             solver.lookupState<BootstrapWaterlineLattice>(operandToReduce);
@@ -910,11 +934,11 @@ static bool insertBootstrapWaterLineRound(Operation* top,
         } else {
           continue;
         }
-        if (!(levelVal + reduceOp.getLevelsToDrop() > bootstrapWaterline)) {
+        if (!(levelVal + reduction->levels > bootstrapWaterline)) {
           continue;
         }
 
-        if (moduleTargetsCKKS(top)) {
+        if (bootstrapsAtScaleSafeTargets) {
           ScaleSafeTargetsResult scaleSafeResult =
               getScaleSafeBootstrapTargets(operandToReduce, &solver);
           if (!scaleSafeResult.targets.empty()) {
@@ -979,10 +1003,10 @@ static bool insertBootstrapWaterLineRound(Operation* top,
 void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
                               int levelBudget, int bootstrapLevelsConsumed,
                               bool includeFloats, int* idCounter,
-                              bool onlyHoist) {
-  while (insertBootstrapWaterLineRound(top, bootstrapWaterline, levelBudget,
-                                       bootstrapLevelsConsumed, includeFloats,
-                                       idCounter, onlyHoist)) {
+                              bool onlyHoist, bool beforeManagement) {
+  while (insertBootstrapWaterLineRound(
+      top, bootstrapWaterline, levelBudget, bootstrapLevelsConsumed,
+      includeFloats, idCounter, onlyHoist, beforeManagement)) {
   }
 }
 

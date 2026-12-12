@@ -7,8 +7,10 @@
 #include "lib/Analysis/Utils.h"
 #include "lib/Dialect/HEIRInterfaces.h"
 #include "lib/Dialect/Mgmt/IR/MgmtOps.h"
+#include "lib/Dialect/TensorExt/IR/TensorExtOps.h"
 #include "llvm/include/llvm/Support/Debug.h"               // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlowFramework.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"      // from @llvm-project
 #include "mlir/include/mlir/IR/Operation.h"                // from @llvm-project
 #include "mlir/include/mlir/IR/Value.h"                    // from @llvm-project
 #include "mlir/include/mlir/Interfaces/CallInterfaces.h"   // from @llvm-project
@@ -18,6 +20,10 @@
 
 namespace mlir {
 namespace heir {
+
+bool reducesLevelBeforeManagement(Operation* op) {
+  return isa<arith::MulFOp, arith::MulIOp, tensor_ext::ConvertLayoutOp>(op);
+}
 
 LogicalResult BootstrapWaterlineAnalysis::visitOperation(
     Operation* op, ArrayRef<const BootstrapWaterlineLattice*> operands,
@@ -35,8 +41,19 @@ LogicalResult BootstrapWaterlineAnalysis::visitOperation(
   }
 
   // 2. Compute prospective level
-  LevelState prospectiveLevel =
-      deriveResultLevel(op, operandLevelStates, &solverRef);
+  bool reducesImplicitly = beforeManagement && reducesLevelBeforeManagement(op);
+  LevelState prospectiveLevel;
+  if (reducesImplicitly) {
+    // An operand that is not secret has no level.
+    for (const LevelState& operand : operandLevelStates) {
+      if (!operand.isInitialized()) continue;
+      prospectiveLevel = LevelState::join(
+          prospectiveLevel, operand.isInt() ? LevelState(operand.getInt() + 1)
+                                            : LevelState(Invalid{}));
+    }
+  } else {
+    prospectiveLevel = deriveResultLevel(op, operandLevelStates, &solverRef);
+  }
   if (levelBudget > 0 && prospectiveLevel.isInt() &&
       prospectiveLevel.getInt() > levelBudget) {
     LLVM_DEBUG({
@@ -70,6 +87,8 @@ LogicalResult BootstrapWaterlineAnalysis::visitOperation(
       if (auto reduceOp = dyn_cast<ReducesLevelOpInterface>(op)) {
         resultLevel =
             LevelState(bootstrapLevelsConsumed + reduceOp.getLevelsToDrop());
+      } else if (reducesImplicitly) {
+        resultLevel = LevelState(bootstrapLevelsConsumed + 1);
       } else {
         resultLevel = LevelState(bootstrapLevelsConsumed);
       }
