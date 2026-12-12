@@ -698,10 +698,16 @@ static void bootstrapMulOperands(
   }
 }
 
-void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
-                              int levelBudget, int bootstrapLevelsConsumed,
-                              bool includeFloats, int* idCounter,
-                              bool onlyHoist) {
+// One round of waterline bootstrap placement. Returns true if it placed a
+// bootstrap of a value that has later readers, which were moved to the
+// bootstrapped value: the levels the analysis computed no longer hold past
+// that point, so the caller runs another round.
+static bool insertBootstrapWaterLineRound(Operation* top,
+                                          int bootstrapWaterline,
+                                          int levelBudget,
+                                          int bootstrapLevelsConsumed,
+                                          bool includeFloats, int* idCounter,
+                                          bool onlyHoist) {
   DataFlowSolver solver;
   dataflow::loadBaselineAnalyses(solver);
   solver.load<SecretnessAnalysis>();
@@ -709,7 +715,7 @@ void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
                                           bootstrapLevelsConsumed);
   if (failed(solver.initializeAndRun(top))) {
     LDBG() << "Failed to run solver!";
-    return;
+    return false;
   }
 
   // Walk the IR to collect all Values that need bootstrapping
@@ -855,11 +861,35 @@ void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
   });
 
   if (onlyHoist) {
-    return;
+    return false;
   }
+
+  // A value that is bootstrapped for one reader is as cheap to read at the
+  // refreshed level by every later reader. Without this a later product of
+  // the stale value drops to the bottom of the chain and needs a bootstrap of
+  // its own.
+  auto moveLaterReaders = [&]() {
+    bool moved = false;
+    for (auto& [source, refreshed] : bootstrappedValues) {
+      for (Value value : refreshed) {
+        Operation* bootstrap = value.getDefiningOp();
+        source.replaceUsesWithIf(value, [&](OpOperand& use) {
+          Operation* reader = use.getOwner();
+          if (reader == bootstrap ||
+              !domInfo.properlyDominates(bootstrap, reader)) {
+            return false;
+          }
+          moved = true;
+          return true;
+        });
+      }
+    }
+    return moved;
+  };
 
   // Phase 3: Insert remaining (non-hoisted) bootstraps
   for (Value needsBootstrap : targets) {
+    if (moveLaterReaders()) return true;
     Operation* defOp = needsBootstrap.getDefiningOp();
 
     if (defOp && isa<ReducesLevelOpInterface>(defOp)) {
@@ -942,6 +972,17 @@ void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
       needsBootstrap.replaceAllUsesExcept(newOperand,
                                           newOperand.getDefiningOp());
     }
+  }
+  return moveLaterReaders();
+}
+
+void insertBootstrapWaterLine(Operation* top, int bootstrapWaterline,
+                              int levelBudget, int bootstrapLevelsConsumed,
+                              bool includeFloats, int* idCounter,
+                              bool onlyHoist) {
+  while (insertBootstrapWaterLineRound(top, bootstrapWaterline, levelBudget,
+                                       bootstrapLevelsConsumed, includeFloats,
+                                       idCounter, onlyHoist)) {
   }
 }
 
