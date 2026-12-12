@@ -47,8 +47,8 @@ using tensor_ext::StridedLayoutAttr;
 constexpr StringRef kLayoutAttrName =
     tensor_ext::TensorExtDialect::kLayoutAttrName;
 
-// The largest lookup table from (output ciphertext, input ciphertext, shift)
-// to a diagonal's row that the packing loop may use.
+// The largest lookup table from (output ciphertext, input ciphertext, used
+// shift) to a diagonal's row that the packing loop may use.
 constexpr int64_t kMaxRowTableSize = int64_t{1} << 26;
 
 Value indexConstant(OpBuilder& b, Location loc, int64_t value) {
@@ -104,27 +104,39 @@ FailureOr<Value> emitDiagonals(OpBuilder& b, Location loc,
   int64_t numIn = in.numCiphertexts();
   int64_t numOut = rule.writeFollowsInput ? 1 : out.numCiphertexts();
 
-  // rowOf[(ctOut * numIn + ctIn) * modulus + shift] is the diagonal's row.
+  // The shifts the transform uses are few against the modulus, so the table
+  // is indexed by the position of a shift among them: shiftIdOf[shift] is
+  // that position, and rowOf[(ctOut * numIn + ctIn) * numShifts + shiftId]
+  // is the diagonal's row.
+  std::vector<int32_t> shiftIdOf(rule.modulus, -1);
+  int64_t numShifts = 0;
+  for (const DiagonalKey& key : keys) {
+    if (shiftIdOf[key.shift] < 0) shiftIdOf[key.shift] = numShifts++;
+  }
   // The product can exceed 64 bits for layouts with many ciphertexts.
   int64_t tableSize;
   if (llvm::MulOverflow(numOut, numIn, tableSize) ||
-      llvm::MulOverflow(tableSize, rule.modulus, tableSize) ||
+      llvm::MulOverflow(tableSize, numShifts, tableSize) ||
       tableSize > kMaxRowTableSize) {
     return emitError(loc) << "linear transform between " << numIn << " and "
-                          << numOut << " ciphertexts with shifts modulo "
-                          << rule.modulus
-                          << " needs a diagonal lookup table of more than "
+                          << numOut << " ciphertexts with " << numShifts
+                          << " shifts needs a diagonal lookup table of more "
+                             "than "
                           << kMaxRowTableSize
                           << " entries, which is not supported";
   }
   std::vector<int32_t> rowOf(tableSize, -1);
   for (size_t row = 0; row < keys.size(); ++row) {
-    rowOf[(keys[row].ctOut * numIn + keys[row].ctIn) * rule.modulus +
-          keys[row].shift] = row;
+    rowOf[(keys[row].ctOut * numIn + keys[row].ctIn) * numShifts +
+          shiftIdOf[keys[row].shift]] = row;
   }
   auto tableType = RankedTensorType::get({tableSize}, b.getI32Type());
   Value table = arith::ConstantOp::create(
       b, loc, DenseIntElementsAttr::get(tableType, ArrayRef<int32_t>(rowOf)));
+  auto shiftTableType = RankedTensorType::get({rule.modulus}, b.getI32Type());
+  Value shiftTable = arith::ConstantOp::create(
+      b, loc,
+      DenseIntElementsAttr::get(shiftTableType, ArrayRef<int32_t>(shiftIdOf)));
 
   auto diagonalsType = RankedTensorType::get(
       {static_cast<int64_t>(keys.size()), numSlots}, elementType);
@@ -173,9 +185,10 @@ FailureOr<Value> emitDiagonals(OpBuilder& b, Location loc,
     }
     Value tableIndex = arith::AddIOp::create(
         b, loc,
-        arith::MulIOp::create(b, loc, block,
-                              indexConstant(b, loc, rule.modulus)),
-        shift);
+        arith::MulIOp::create(b, loc, block, indexConstant(b, loc, numShifts)),
+        arith::IndexCastOp::create(
+            b, loc, b.getIndexType(),
+            tensor::ExtractOp::create(b, loc, shiftTable, ValueRange{shift})));
     Value row = arith::IndexCastOp::create(
         b, loc, b.getIndexType(),
         tensor::ExtractOp::create(b, loc, table, ValueRange{tableIndex}));
