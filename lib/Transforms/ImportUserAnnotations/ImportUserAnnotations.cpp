@@ -676,9 +676,18 @@ struct ImportUserAnnotations
         return;
       }
       for (unsigned i = 0; i < annotations.size(); ++i) {
-        if (std::optional<Range> range =
-                rangeOf(cast<DictionaryAttr>(annotations[i])))
-          ranges.set(op->getResult(i), *range);
+        std::optional<Range> range =
+            rangeOf(cast<DictionaryAttr>(annotations[i]));
+        if (!range) continue;
+        // A calibrated range with a margin can reach past a bound that holds
+        // on every input, for example above zero for a negated square.
+        if (std::optional<Range> bound = bounds.get(op->getResult(i))) {
+          // Adding zero turns a negative zero into zero.
+          double lower = std::max(range->lower, bound->lower) + 0.0;
+          double upper = std::min(range->upper, bound->upper) + 0.0;
+          if (lower < upper) range = Range{lower, upper};
+        }
+        ranges.set(op->getResult(i), *range);
       }
       op->removeAttr(kUserAttr);
     });
