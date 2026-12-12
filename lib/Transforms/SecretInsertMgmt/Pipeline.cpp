@@ -449,6 +449,35 @@ static ScaleSafeTargetsResult getScaleSafeBootstrapTargets(
   return result;
 }
 
+// Returns the slice that `value` is computed from by additions and
+// multiplications with cleartexts, if the tensor it is cut from is read
+// through other slices as well. One bootstrap of that tensor then serves all
+// of them, where a bootstrap of `value` serves one.
+static Value getSharedSliceBelow(Value value, DataFlowSolver* solver) {
+  Value current = value;
+  while (Operation* defOp = current.getDefiningOp()) {
+    if (auto slice = dyn_cast<tensor::ExtractSliceOp>(defOp)) {
+      if (current == value) return nullptr;
+      int64_t slices = llvm::count_if(
+          slice.getSource().getUsers(),
+          [](Operation* user) { return isa<tensor::ExtractSliceOp>(user); });
+      return slices > 1 ? current : nullptr;
+    }
+    if (!isa<arith::MulIOp, arith::MulFOp, arith::AddIOp, arith::AddFOp,
+             arith::SubIOp, arith::SubFOp>(defOp))
+      return nullptr;
+    Value secretOperand;
+    for (Value operand : defOp->getOperands()) {
+      if (!isSecretVal(operand, solver)) continue;
+      if (secretOperand) return nullptr;
+      secretOperand = operand;
+    }
+    if (!secretOperand) return nullptr;
+    current = secretOperand;
+  }
+  return nullptr;
+}
+
 static LoopLikeOpInterface getOutermostLoopForInvariant(Value val,
                                                         Operation* userOp) {
   LoopLikeOpInterface outermostLoop = nullptr;
@@ -963,6 +992,16 @@ static bool insertBootstrapWaterLineRound(
         if (tryHoistBootstrap(operandToReduce, builder, hoistedTensors,
                               domInfo)) {
           continue;
+        }
+
+        // The bootstrap moves above operations the analysis has charged for,
+        // so the levels below it are computed anew.
+        if (reducesLevel) {
+          if (Value slice = getSharedSliceBelow(operandToReduce, &solver)) {
+            bootstrapValue(slice, builder, bootstrappedValues, domInfo);
+            moveLaterReaders();
+            return true;
+          }
         }
 
         Operation* insertionPoint = defOp;
