@@ -30,3 +30,15 @@ func.func @fixed(%x: f32 {secret.secret}) -> f32 {
   %0 = math.tanh %x {degree = 3 : i32, domain_lower = -16.0, domain_upper = 16.0} : f32
   return %0 : f32
 }
+
+// The error is absolute. exp reaches 686 on this domain, so an error of 1e-3
+// relative to that would be 0.7 on a result that may be 0.02, and 11
+// coefficients would do; an absolute 1e-3 takes more.
+// CHECK: @large_values
+// CHECK: polynomial.eval
+// CHECK-SAME: <[{{([^],]+, ){13,}[^],]+}}]>
+// CHECK: return
+func.func @large_values(%x: f32 {secret.secret}) -> f32 {
+  %0 = math.exp %x {domain_lower = -10.13, domain_upper = 6.53} : f32
+  return %0 : f32
+}

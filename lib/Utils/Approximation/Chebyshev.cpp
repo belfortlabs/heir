@@ -343,7 +343,6 @@ double approximationError(const std::function<APFloat(APFloat)>& func,
   // Points between the interpolation nodes, where the error is largest.
   int64_t numSamples = 16 * (static_cast<int64_t>(coefficients.size()) + 1);
   double maxDifference = 0.0;
-  double maxValue = 1.0;
   for (int64_t i = 0; i < numSamples; ++i) {
     double point = std::cos(M_PI * (i + 0.5) / numSamples);
     // The Clenshaw recurrence.
@@ -361,9 +360,8 @@ double approximationError(const std::function<APFloat(APFloat)>& func,
     if (!std::isfinite(value) || !std::isfinite(approximation))
       return std::numeric_limits<double>::infinity();
     maxDifference = std::max(maxDifference, std::abs(approximation - value));
-    maxValue = std::max(maxValue, std::abs(value));
   }
-  return maxDifference / maxValue;
+  return maxDifference;
 }
 
 InterpolantWithError chebyshevInterpolationWithinError(

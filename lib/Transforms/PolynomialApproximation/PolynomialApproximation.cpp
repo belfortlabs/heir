@@ -132,7 +132,7 @@ FailureOr<polynomial::ChebyshevPolynomial> approximateWithinError(
   if (result.error > maxError) {
     op->emitOpError() << "has no polynomial approximation of degree up to "
                       << kMaxSelectedDegree << " on [" << domainLower << ", "
-                      << domainUpper << "] with an error of at most "
+                      << domainUpper << "] with an absolute error of at most "
                       << maxError << "; degree " << kMaxSelectedDegree
                       << " reaches " << result.error
                       << ". Narrow `domain_lower`/`domain_upper`, allow a "
