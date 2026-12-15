@@ -201,7 +201,18 @@ def GenerateParamCKKS : Pass<"generate-param-ckks"> {
            "non-min-KS path) gives wrong results when the auxiliary primes "
            "cover the transform's level (a single key-switching digit), which "
            "CHEDDAR's files, with 7 or 12 auxiliary primes, reach at low "
-           "levels; the Cyclops runtime is not affected.">,
+           "levels; the Cyclops runtime is not affected. A Cyclops "
+           "bootstrap-family file (schema cyclops.bootstrap-family) is "
+           "expanded by Cyclops' planner, for cheddar-bootstrap-profile when "
+           "the program bootstraps; the family is then recorded as "
+           "`cheddar.parameter_family` so that bootstraps may land at lower "
+           "levels.">,
+    Option<"cheddarBootstrapProfile", "cheddar-bootstrap-profile",
+           "std::string", /*default=*/"\"\"",
+           "The built-in Cyclops bootstrap profile (e.g. 14lvl, which lands "
+           "at level 14) a bootstrapping program uses when "
+           "cheddar-parameter-file is a Cyclops bootstrap-family file. Only "
+           "C2S-first profiles are supported.">,
   ];
 }
 

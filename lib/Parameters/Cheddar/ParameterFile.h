@@ -90,6 +90,11 @@ class ParameterFile {
   static llvm::Expected<ParameterFile> parse(llvm::StringRef json,
                                              llvm::StringRef name = "<json>");
   static llvm::Expected<ParameterFile> load(llvm::StringRef path);
+  // Whether `json` is a Cyclops `cyclops.bootstrap-family` parameter file: a
+  // prime pool from which each bootstrap profile lays out its own chain. HEIR
+  // reads it through Cyclops' planner, which expands it into the
+  // multi-profile format above (see expandCyclopsParameterSet).
+  static bool isBootstrapFamily(llvm::StringRef json);
 
   int logDefaultScale = 0;
   std::vector<uint64_t> mainPrimes;

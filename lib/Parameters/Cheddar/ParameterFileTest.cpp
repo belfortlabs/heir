@@ -154,6 +154,25 @@ TEST(CyclopsParameterFileTest, RejectsMalformedFiles) {
   expectError(
       text.replace(text.find("\"inv_degree\": 0"), 15, "\"inv_degree\": 2"),
       "inv_degree must be odd");
+  text = kCyclopsFile;
+  expectError(text.replace(text.find("\"num_stc_levels\": 1"), 19,
+                           "\"num_stc_levels\": 1, \"circuit\": \"s2c_first\""),
+              "circuit must be c2s_first");
+  text = kCyclopsFile;
+  expectError(
+      text.replace(text.find("\"num_stc_levels\": 1"), 19,
+                   "\"num_stc_levels\": 1, \"bypass\": [[0, 1], [0, 1]]"),
+      "bypass (EvalRound+) is not supported");
+}
+
+TEST(CyclopsParameterFileTest, DetectsBootstrapFamilies) {
+  EXPECT_FALSE(ParameterFile::isBootstrapFamily(kCyclopsFile));
+  std::string family = kCyclopsFile;
+  family.replace(family.find("cyclops.multi_profile_parameter_set"), 35,
+                 "cyclops.bootstrap-family");
+  EXPECT_TRUE(ParameterFile::isBootstrapFamily(family));
+  EXPECT_FALSE(ParameterFile::isBootstrapFamily("not json"));
+  EXPECT_FALSE(ParameterFile::isBootstrapFamily("[]"));
 }
 
 TEST(CyclopsParameterFileTest, DetectsWordSize) {

@@ -20,6 +20,7 @@
 #include "lib/Parameters/CKKS/Params.h"
 #include "lib/Parameters/Cheddar/ParameterFile.h"
 #include "lib/Parameters/RLWEParams.h"
+#include "lib/Target/Cheddar/CyclopsParameterSet.h"
 #include "lib/Target/CompilationTarget/CompilationTarget.h"
 #include "lib/Utils/LogArithmetic.h"
 #include "llvm/include/llvm/ADT/SmallVector.h"             // from @llvm-project
@@ -27,6 +28,7 @@
 #include "llvm/include/llvm/Support/Debug.h"               // from @llvm-project
 #include "llvm/include/llvm/Support/DebugLog.h"            // from @llvm-project
 #include "llvm/include/llvm/Support/Error.h"               // from @llvm-project
+#include "llvm/include/llvm/Support/MemoryBuffer.h"        // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlow/Utils.h"     // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlowFramework.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"                 // from @llvm-project
@@ -175,8 +177,37 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
       return module->emitError(
           "cheddar-parameter-file requires a Cheddar backend module "
           "(annotate-module backend=cheddar)");
-    llvm::Expected<cheddar::ParameterFile> file =
-        cheddar::ParameterFile::load(cheddarParameterFile);
+    auto buffer = llvm::MemoryBuffer::getFile(cheddarParameterFile);
+    if (!buffer)
+      return module->emitError()
+             << "cannot read CHEDDAR parameter file " << cheddarParameterFile
+             << ": " << buffer.getError().message();
+    StringRef text = (*buffer)->getBuffer();
+    // A Cyclops bootstrap family is a prime pool: Cyclops' planner lays out
+    // the chain of the chosen bootstrap profile, and HEIR reads that.
+    bool family = cheddar::ParameterFile::isBootstrapFamily(text);
+    std::string expanded;
+    if (family) {
+      if (hasBootstrap && cheddarBootstrapProfile.empty())
+        return module->emitError()
+               << cheddarParameterFile
+               << " is a Cyclops bootstrap family; a bootstrapping program "
+                  "names its bootstrap profile with cheddar-bootstrap-profile "
+                  "(e.g. 14lvl)";
+      llvm::Expected<std::string> chain = cheddar::expandCyclopsParameterSet(
+          text, hasBootstrap ? StringRef(cheddarBootstrapProfile) : "normal");
+      if (!chain)
+        return module->emitError() << cheddarParameterFile << ": "
+                                   << llvm::toString(chain.takeError());
+      expanded = std::move(*chain);
+    } else if (!cheddarBootstrapProfile.empty()) {
+      return module->emitError()
+             << "cheddar-bootstrap-profile needs a Cyclops bootstrap-family "
+                "parameter file, but "
+             << cheddarParameterFile << " fixes its bootstrap schedule";
+    }
+    llvm::Expected<cheddar::ParameterFile> file = cheddar::ParameterFile::parse(
+        family ? StringRef(expanded) : text, cheddarParameterFile);
     if (!file) return module->emitError() << llvm::toString(file.takeError());
     if (scalingModBits != 0 && scalingModBits != file->logDefaultScale)
       return module->emitError()
@@ -370,6 +401,24 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
                     cheddar::BootstrapConfigAttr::get(
                         context, boot.numCtsLevels, boot.numStcLevels,
                         boot.numEvalModLevels, logMessageRatio, evalMod));
+    if (!family) return success();
+
+    // The lower levels a bootstrap may land at: those whose profile the
+    // family holds beside the chosen one.
+    SmallVector<int64_t> outputLevels;
+    for (int64_t level = 0; level < boot.endLevel; ++level) {
+      llvm::Expected<std::string> lower = cheddar::expandCyclopsParameterSet(
+          text, cheddar::bootstrapProfileName(level));
+      if (lower)
+        outputLevels.push_back(level);
+      else
+        llvm::consumeError(lower.takeError());
+    }
+    module->setAttr(cheddar::kParameterFamilyAttrName,
+                    cheddar::ParameterFamilyAttr::get(
+                        context, builder.getStringAttr(text),
+                        builder.getStringAttr(cheddarBootstrapProfile),
+                        builder.getDenseI64ArrayAttr(outputLevels)));
     return success();
   }
 

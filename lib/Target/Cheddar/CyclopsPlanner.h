@@ -51,6 +51,14 @@ namespace cheddar {
   X(cyclops_max_pool_2d_minimum_bootstrap_end_level) \
   X(cyclops_max_pool_2d_plan_levels) \
   X(cyclops_add_max_pool_2d_circuit_required_keys)
+
+// The bootstrap-family functions: expanding a Cyclops bootstrap-family
+// parameter file for one of its bootstrap profiles, and planning the keys of a
+// bootstrap whose circuit the caller names. Only a family parameter file needs
+// them.
+#define CYCLOPS_PLANNER_BOOTSTRAP_FAMILY_FUNCTIONS(X) \
+  X(cyclops_expand_parameter_set) \
+  X(cyclops_add_bootstrap_circuit_required_rotations)
 // clang-format on
 
 struct CyclopsPlanner {
@@ -58,6 +66,7 @@ struct CyclopsPlanner {
   CYCLOPS_PLANNER_FUNCTIONS(DECLARE_FUNCTION)
   CYCLOPS_PLANNER_MAX_POOL_FUNCTIONS(DECLARE_FUNCTION)
   CYCLOPS_PLANNER_MAX_POOL_2D_FUNCTIONS(DECLARE_FUNCTION)
+  CYCLOPS_PLANNER_BOOTSTRAP_FAMILY_FUNCTIONS(DECLARE_FUNCTION)
 #undef DECLARE_FUNCTION
   // Why loading failed; empty once every function of
   // CYCLOPS_PLANNER_FUNCTIONS is found.
@@ -68,6 +77,9 @@ struct CyclopsPlanner {
   // Why the MaxPool2d functions are not available; empty once every function
   // of CYCLOPS_PLANNER_MAX_POOL_2D_FUNCTIONS is found.
   std::string maxPool2dError;
+  // Why the bootstrap-family functions are not available; empty once every
+  // function of CYCLOPS_PLANNER_BOOTSTRAP_FAMILY_FUNCTIONS is found.
+  std::string bootstrapFamilyError;
 };
 
 // The planner, loaded on the first call.

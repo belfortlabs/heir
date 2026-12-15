@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 
 // IWYU pragma: begin_keep
@@ -25,6 +26,18 @@ namespace cheddar {
 constexpr ::llvm::StringLiteral kParameterSetAttrName = "cheddar.parameter_set";
 constexpr ::llvm::StringLiteral kBootstrapConfigAttrName =
     "cheddar.bootstrap_config";
+// Module attribute generate-param-ckks records when the parameter file is a
+// Cyclops bootstrap family and the program bootstraps (see
+// ParameterFamilyAttr). cheddar-fold-bootstrap-target-level reads it, and
+// cheddar-configure-crypto-context moves it onto cheddar.make_parameter.
+constexpr ::llvm::StringLiteral kParameterFamilyAttrName =
+    "cheddar.parameter_family";
+
+// The name of Cyclops' built-in C2S-first bootstrap profile that lands at
+// `level`.
+inline std::string bootstrapProfileName(int64_t level) {
+  return std::to_string(level) + "lvl";
+}
 
 // Module attribute naming the word width of the generated C++ (32 or 64),
 // recorded by cheddar-configure-crypto-context for the EmitC entry interface.

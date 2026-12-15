@@ -394,6 +394,18 @@ llvm::Expected<ParameterFile> parseCyclops(const Reader& reader,
   if (chain.get("boot")) {
     auto bootObject = reader.object(chain, "boot", "ring_chain");
     if (!bootObject) return bootObject.takeError();
+    // The circuit decides how the boot levels are counted, so it is checked
+    // first. HEIR's BootParameter keeps Cyclops' default circuit.
+    if ((*bootObject)->get("circuit") &&
+        (*bootObject)->getString("circuit") != "c2s_first")
+      return reader.fail(
+          "ring_chain boot circuit must be c2s_first, the only circuit HEIR "
+          "emits");
+    // Nor does it run EvalRound+.
+    if ((*bootObject)->get("bypass"))
+      return reader.fail(
+          "ring_chain boot bypass (EvalRound+) is not supported: HEIR emits "
+          "bootstraps without it");
     BootstrapConfig boot;
     std::vector<LevelLayout> bootLevels;
     if (llvm::Error e = reader.levels(**bootObject, "level_config",
@@ -506,6 +518,18 @@ llvm::Expected<ParameterFile> ParameterFile::parse(llvm::StringRef json,
   if (!root) return reader.fail("parameter file must be a JSON object");
   if (root->get("schema")) return parseCyclops(reader, *root);
   return parseCheddar(reader, *root);
+}
+
+bool ParameterFile::isBootstrapFamily(llvm::StringRef json) {
+  llvm::Expected<llvm::json::Value> document =
+      llvm::json::parse(stripLineComments(json));
+  if (!document) {
+    llvm::consumeError(document.takeError());
+    return false;
+  }
+  const llvm::json::Object* root = document->getAsObject();
+  const llvm::json::Object* schema = root ? root->getObject("schema") : nullptr;
+  return schema && schema->getString("name") == "cyclops.bootstrap-family";
 }
 
 int ParameterFile::wordBits() const {
