@@ -31,7 +31,8 @@ def ImportUserAnnotations : Pass<"import-user-annotations", "ModuleOp"> {
     torch-mlir exports a clamp as a maximum with a constant followed by a
     minimum with a constant, and only the input of the first is a value the
     user can annotate. The result of a maximum or minimum of an annotated
-    value and a constant therefore gets the clamped range of that value.
+    value and a constant therefore gets the clamped range of that value. A
+    constant can be a resource.
 
     The pass has to run before any pass that replaces the annotated
     operations.

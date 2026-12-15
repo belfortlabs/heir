@@ -67,9 +67,33 @@ FailureOr<std::optional<Range>> rangeOf(
   return std::optional<Range>(Range{*lowerValue, *upperValue});
 }
 
+// The value of all elements of a constant, if they have the same value.
+// torch-mlir exports tensor literals as resources.
+std::optional<double> uniformValueOf(Attribute constant) {
+  if (auto value = dyn_cast<FloatAttr>(constant))
+    return value.getValueAsDouble();
+  if (auto resource = dyn_cast<DenseResourceElementsAttr>(constant)) {
+    ShapedType type = resource.getType();
+    ArrayRef<char> data = resource.getData();
+    if (data.empty() || !type.hasStaticShape() ||
+        !DenseElementsAttr::isValidRawBuffer(type, data))
+      return std::nullopt;
+    constant = DenseElementsAttr::getFromRawBuffer(type, data);
+  }
+  auto elements = dyn_cast<DenseFPElementsAttr>(constant);
+  if (!elements || elements.getNumElements() == 0) return std::nullopt;
+  APFloat first = *elements.value_begin<APFloat>();
+  if (!elements.isSplat() &&
+      !llvm::all_of(elements.getValues<APFloat>(), [&](const APFloat& value) {
+        return value.bitwiseIsEqual(first);
+      }))
+    return std::nullopt;
+  return first.convertToDouble();
+}
+
 // The value a scalar of a generic's body has in every iteration, if it is a
 // constant: a constant outside the generic, or the element of a constant
-// splat input.
+// input whose elements all have the same value.
 std::optional<double> constantOf(linalg::GenericOp generic, Value scalar) {
   Attribute constant;
   if (auto arg = dyn_cast<BlockArgument>(scalar)) {
@@ -82,11 +106,7 @@ std::optional<double> constantOf(linalg::GenericOp generic, Value scalar) {
   } else if (!matchPattern(scalar, m_Constant(&constant))) {
     return std::nullopt;
   }
-  if (auto value = dyn_cast<FloatAttr>(constant))
-    return value.getValueAsDouble();
-  auto elements = dyn_cast<DenseFPElementsAttr>(constant);
-  if (!elements || !elements.isSplat()) return std::nullopt;
-  return elements.getSplatValue<APFloat>().convertToDouble();
+  return uniformValueOf(constant);
 }
 
 // The range of the result of a generic that computes the maximum or minimum
