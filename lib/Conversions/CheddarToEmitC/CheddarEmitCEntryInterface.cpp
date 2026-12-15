@@ -516,6 +516,25 @@ LogicalResult addKeygenDefinition(OpBuilder& builder, Location loc,
                        "{}.storage->PrepareRotationKey(GetKeyRequest(), "
                        "{}->NativeSecretId());",
                        ValueRange{keyPair, function.getArgument(0)});
+  // Each bootstrap landing below the profile's output level runs on its own
+  // Parameter, which the family the client's Parameter was loaded from lays
+  // out; its keys are a bootstrap plan under the same secrets.
+  auto plans = functions.setup->getAttrOfType<ArrayAttr>(
+      cheddar::kBootstrapPlanKeysAttrName);
+  if (split && plans) {
+    for (Attribute attr : plans) {
+      int64_t level =
+          cast<DictionaryAttr>(attr).getAs<IntegerAttr>("level").getInt();
+      VerbatimOp::create(
+          builder, loc,
+          "{}.storage->PrepareBootstrapPlanKeys(ParseParameter<word>("
+          "nlohmann::json::parse({}->param_.FamilyDefinition()), \"" +
+              cheddar::bootstrapProfileName(level) +
+              "\").parameter, GetBootstrapPlanKeyRequest" +
+              std::to_string(level) + "());",
+          ValueRange{keyPair, function.getArgument(0)});
+    }
+  }
   for (StringRef field : {"secret_key", "public_key"}) {
     if (split && field == "public_key") continue;
     Type aliasType =
@@ -790,47 +809,69 @@ LogicalResult verifyKeyPlanningMetadata(func::FuncOp setup) {
     return success();
   }
 
-  ArrayRef<int64_t> values = keys.asArrayRef();
-  if (values.size() % kKeyRequestFields != 0)
-    return setup.emitOpError()
-           << cheddar::kEvaluationKeysAttrName << " must hold "
-           << kKeyRequestFields << "-tuples of (family, rotation, level, "
-           << "key mode, required aux count)";
+  auto verifyTuples = [&](ArrayRef<int64_t> values,
+                          const Twine& what) -> LogicalResult {
+    if (values.size() % kKeyRequestFields != 0)
+      return setup.emitOpError() << what << " must hold " << kKeyRequestFields
+                                 << "-tuples of (family, rotation, level, "
+                                 << "key mode, required aux count)";
+    for (size_t i = 0; i < values.size(); i += kKeyRequestFields) {
+      int64_t family = values[i];
+      int64_t keyMode = values[i + 3];
+      int64_t numAux = values[i + 4];
+      if (family < 0 || family > kMaxKeyFamily)
+        return setup.emitOpError()
+               << what << " entry " << (i / kKeyRequestFields)
+               << " has key family " << family << ", which is outside 0.."
+               << kMaxKeyFamily;
+      if (keyMode < 0 || keyMode > kMaxKeyMode)
+        return setup.emitOpError()
+               << what << " entry " << (i / kKeyRequestFields)
+               << " has key mode " << keyMode << ", which is outside 0.."
+               << kMaxKeyMode;
+      if (numAux < -1)
+        return setup.emitOpError()
+               << what << " entry " << (i / kKeyRequestFields)
+               << " has a required aux count of " << numAux
+               << "; -1 means unconstrained and nothing below it is "
+               << "meaningful";
+    }
+    return success();
+  };
+  if (failed(verifyTuples(keys.asArrayRef(), cheddar::kEvaluationKeysAttrName)))
+    return failure();
 
-  for (size_t i = 0; i < values.size(); i += kKeyRequestFields) {
-    int64_t family = values[i];
-    int64_t keyMode = values[i + 3];
-    int64_t numAux = values[i + 4];
-    if (family < 0 || family > kMaxKeyFamily)
+  if (!setup->hasAttr(cheddar::kBootstrapPlanKeysAttrName)) return success();
+  auto plans =
+      setup->getAttrOfType<ArrayAttr>(cheddar::kBootstrapPlanKeysAttrName);
+  if (!plans)
+    return setup.emitOpError()
+           << cheddar::kBootstrapPlanKeysAttrName << " must be an array";
+  for (auto [index, attr] : llvm::enumerate(plans)) {
+    auto plan = dyn_cast<DictionaryAttr>(attr);
+    auto level = plan ? plan.getAs<IntegerAttr>("level") : nullptr;
+    auto planKeys = plan ? plan.getAs<DenseI64ArrayAttr>("keys") : nullptr;
+    if (!level || level.getInt() < 0 || !planKeys)
       return setup.emitOpError()
-             << cheddar::kEvaluationKeysAttrName << " entry "
-             << (i / kKeyRequestFields) << " has key family " << family
-             << ", which is outside 0.." << kMaxKeyFamily;
-    if (keyMode < 0 || keyMode > kMaxKeyMode)
-      return setup.emitOpError()
-             << cheddar::kEvaluationKeysAttrName << " entry "
-             << (i / kKeyRequestFields) << " has key mode " << keyMode
-             << ", which is outside 0.." << kMaxKeyMode;
-    if (numAux < -1)
-      return setup.emitOpError()
-             << cheddar::kEvaluationKeysAttrName << " entry "
-             << (i / kKeyRequestFields) << " has a required aux count of "
-             << numAux << "; -1 means unconstrained and nothing below it is "
-             << "meaningful";
+             << cheddar::kBootstrapPlanKeysAttrName << " entry " << index
+             << " must hold a non-negative `level` and dense i64 `keys`";
+    if (failed(verifyTuples(
+            planKeys.asArrayRef(),
+            Twine(cheddar::kBootstrapPlanKeysAttrName) + " " + Twine(index))))
+      return failure();
   }
   return success();
 }
 
-// Emits the planned evaluation keys as a static table and a loop over it.
-void addKeyRequestDefinition(OpBuilder& builder, Location loc,
-                             const EntryFunctions& functions) {
+// Emits planned keys as a static table `tableName` and a function
+// `functionName` that loops over it into an EvaluationKeyRequest. The table's
+// row type is defined with the first table emitted (`defineRow`).
+void addKeyRequestFunction(OpBuilder& builder, Location loc,
+                           ArrayRef<int64_t> values, StringRef tableName,
+                           StringRef functionName, bool& defineRow) {
   OpBuilder::InsertionGuard guard(builder);
   auto* ctx = builder.getContext();
   Type request = OpaqueType::get(ctx, "EvaluationKeyRequest");
-
-  auto keys = functions.setup->getAttrOfType<DenseI64ArrayAttr>(
-      cheddar::kEvaluationKeysAttrName);
-  ArrayRef<int64_t> values = keys ? keys.asArrayRef() : ArrayRef<int64_t>{};
   size_t count = values.size() / kKeyRequestFields;
 
   // emitc.verbatim reads `{}` as an operand placeholder. Only `{` is special,
@@ -850,10 +891,14 @@ void addKeyRequestDefinition(OpBuilder& builder, Location loc,
   // A file-scope table rather than statements, so the whole key set is one
   // reviewable block of data and the compiler can put it in .rodata.
   if (count != 0) {
-    std::string table =
-        "namespace {\nstruct KeyRequest { int family, rot_idx, level, "
-        "key_mode, num_aux; };\nconstexpr std::array<KeyRequest, " +
-        std::to_string(count) + "> " + kEvaluationKeysTable.str() + "{{";
+    std::string table = "namespace {\n";
+    if (defineRow)
+      table +=
+          "struct KeyRequest { int family, rot_idx, level, key_mode, "
+          "num_aux; };\n";
+    defineRow = false;
+    table += "constexpr std::array<KeyRequest, " + std::to_string(count) +
+             "> " + tableName.str() + "{{";
     for (size_t i = 0; i < values.size(); i += kKeyRequestFields) {
       if (i) table += ", ";
       table += "{" + std::to_string(values[i]) + ", " +
@@ -867,7 +912,7 @@ void addKeyRequestDefinition(OpBuilder& builder, Location loc,
   }
 
   auto function =
-      createEmitCFunction(builder, loc, "GetKeyRequest", {}, {request}, false);
+      createEmitCFunction(builder, loc, functionName, {}, {request}, false);
   builder.setInsertionPointToStart(&function.getBody().front());
   Value result = createLocal(builder, loc, "EvaluationKeyRequest");
   if (count != 0) {
@@ -876,11 +921,10 @@ void addKeyRequestDefinition(OpBuilder& builder, Location loc,
     // rotation key is always level-specific, so it takes no key mode. The bare
     // `{}` are the operand placeholders; everything else is escaped.
     std::string loop =
-        escapeBraces(
-            "for (const KeyRequest& key : " + kEvaluationKeysTable.str() +
-            ") {\n  const auto mode = "
-            "static_cast<::cyclops::KeyMode>(key.key_mode);\n"
-            "  switch (key.family) {\n    case 0: ") +
+        escapeBraces("for (const KeyRequest& key : " + tableName.str() +
+                     ") {\n  const auto mode = "
+                     "static_cast<::cyclops::KeyMode>(key.key_mode);\n"
+                     "  switch (key.family) {\n    case 0: ") +
         "{}" +
         escapeBraces(
             ".AddRequest(key.rot_idx, key.level, mode, key.num_aux); "
@@ -906,6 +950,31 @@ void addKeyRequestDefinition(OpBuilder& builder, Location loc,
   }
   ReturnOp::create(builder, loc,
                    moveValue(builder, loc, result, "EvaluationKeyRequest"));
+}
+
+// The key request of the program's own bootstrap profile, GetKeyRequest, and
+// one for each bootstrap profile landing below its output level,
+// GetBootstrapPlanKeyRequest<level>.
+void addKeyRequestDefinition(OpBuilder& builder, Location loc,
+                             const EntryFunctions& functions) {
+  auto keys = functions.setup->getAttrOfType<DenseI64ArrayAttr>(
+      cheddar::kEvaluationKeysAttrName);
+  bool defineRow = true;
+  addKeyRequestFunction(builder, loc,
+                        keys ? keys.asArrayRef() : ArrayRef<int64_t>{},
+                        kEvaluationKeysTable, "GetKeyRequest", defineRow);
+  auto plans = functions.setup->getAttrOfType<ArrayAttr>(
+      cheddar::kBootstrapPlanKeysAttrName);
+  if (!plans) return;
+  for (Attribute attr : plans) {
+    auto plan = cast<DictionaryAttr>(attr);
+    std::string level =
+        std::to_string(plan.getAs<IntegerAttr>("level").getInt());
+    addKeyRequestFunction(builder, loc,
+                          plan.getAs<DenseI64ArrayAttr>("keys").asArrayRef(),
+                          (kEvaluationKeysTable + "Boot" + level).str(),
+                          "GetBootstrapPlanKeyRequest" + level, defineRow);
+  }
 }
 
 //===----------------------------------------------------------------------===//

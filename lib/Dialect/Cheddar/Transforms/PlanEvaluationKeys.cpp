@@ -4,12 +4,15 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "cyclops_planner.h"  // from @heir//bazel/cyclops:planner
 #include "lib/Dialect/Cheddar/IR/CheddarAttributes.h"
 #include "lib/Dialect/Cheddar/IR/CheddarOps.h"
 #include "lib/Dialect/Cheddar/IR/CheddarTypes.h"
 #include "lib/Dialect/ModuleAttributes.h"
+#include "lib/Parameters/Cheddar/ParameterFile.h"
+#include "lib/Target/Cheddar/CyclopsParameterSet.h"
 #include "lib/Target/Cheddar/CyclopsPlanner.h"
 #include "lib/Target/Cheddar/MaxPoolCyclopsConfig.h"
 #include "lib/Utils/MaxPoolUtils.h"
@@ -70,6 +73,32 @@ std::optional<cyclops_mod1> toMod1(const Planner& api, EvalModAttr attr) {
   return mod1;
 }
 
+// toMod1 for a Cyclops `boot.eval_mod` block read from a parameter file.
+std::optional<cyclops_mod1> toMod1(const Planner& api,
+                                   const EvalModConfig& config) {
+  if (!config.present) return std::nullopt;
+  cyclops_mod1 mod1 = api.cyclops_default_mod1();
+  if (!config.type.empty()) {
+    mod1.type = llvm::StringSwitch<int>(config.type)
+                    .Case("cos_hk", CYCLOPS_MOD1_COS_HK)
+                    .Case("cos_hk_even", CYCLOPS_MOD1_COS_HK_EVEN)
+                    .Case("cos_cheby", CYCLOPS_MOD1_COS_CHEBY)
+                    .Case("sin_cheby", CYCLOPS_MOD1_SIN_CHEBY)
+                    .Case("exp_complex", CYCLOPS_MOD1_EXP_COMPLEX)
+                    .Default(mod1.type);
+  }
+  if (config.degree >= 0) mod1.degree = config.degree;
+  if (config.interval >= 0) mod1.interval = config.interval;
+  if (config.logIntervalReduction >= 0)
+    mod1.log_interval_reduction = config.logIntervalReduction;
+  if (config.invDegree >= 0) mod1.inv_degree = config.invDegree;
+  if (!config.invType.empty())
+    mod1.inv_type = config.invType == "cheby" ? CYCLOPS_MOD1_INV_ARCSINE_CHEBY
+                                              : CYCLOPS_MOD1_INV_ARCSINE_TAYLOR;
+  if (config.invInterval >= 0.0) mod1.inv_interval = config.invInterval;
+  return mod1;
+}
+
 // Cyclops' BootParameter::kDefaultLogMessageRatio, which the emitted client
 // falls back to when the bootstrap config gives no ratio.
 constexpr int kDefaultLogMessageRatio = 5;
@@ -80,6 +109,116 @@ const uint64_t* primesOf(DenseI64ArrayAttr primes) {
 }
 
 size_t sizeOf(DenseI64ArrayAttr primes) { return primes ? primes.size() : 0; }
+
+// What cyclops_params_create and its setters take: the Parameter a chain
+// describes, read from a #cheddar.parameter_set or from a parameter file.
+struct ParamsSpec {
+  int64_t logN = 0;
+  int64_t logScale = 0;
+  int64_t maxLevel = 0;
+  SmallVector<int32_t> levels;
+  std::vector<uint64_t> mainPrimes;
+  std::vector<uint64_t> auxPrimes;
+  std::vector<uint64_t> terminalPrimes;
+  int32_t additionalBase[2] = {0, 0};
+  int defaultNumAux = -1;
+  int wordBits = 64;
+  std::optional<int64_t> denseHammingWeight;
+  std::optional<int64_t> sparseHammingWeight;
+  std::optional<double> maxLogPq;
+  std::optional<bool> levelSpecificKs;
+  std::optional<int64_t> maxKeySwitchAux;
+};
+
+std::vector<uint64_t> primeVector(DenseI64ArrayAttr primes) {
+  if (!primes) return {};
+  return std::vector<uint64_t>(primesOf(primes),
+                               primesOf(primes) + sizeOf(primes));
+}
+
+ParamsSpec specFrom(ParameterSetAttr parameterSet) {
+  ParamsSpec spec;
+  spec.logN = parameterSet.getLogN();
+  spec.logScale = parameterSet.getLogScale();
+  // Cyclops' max encryption level is where a bootstrap's ModRaise lands: the
+  // top of the chain, as Cyclops' own parameter loader sets it for a ring
+  // that bootstraps.
+  spec.maxLevel = parameterSet.getMaxLevel();
+  for (auto [numMain, numTerminal] : parameterSet.getLevelPairs())
+    spec.levels.append(
+        {static_cast<int32_t>(numMain), static_cast<int32_t>(numTerminal)});
+  spec.mainPrimes = primeVector(parameterSet.getMainPrimes());
+  spec.auxPrimes = primeVector(parameterSet.getAuxPrimes());
+  spec.terminalPrimes = primeVector(parameterSet.getTerminalPrimes());
+  auto [baseMain, baseTerminal] = parameterSet.getAdditionalBasePair();
+  spec.additionalBase[0] = static_cast<int32_t>(baseMain);
+  spec.additionalBase[1] = static_cast<int32_t>(baseTerminal);
+  spec.defaultNumAux =
+      static_cast<int>(parameterSet.getDefaultNumAux().value_or(-1));
+  spec.wordBits = static_cast<int>(parameterSet.getWordBitsOrDefault());
+  if (auto weight = parameterSet.getDenseHammingWeight())
+    spec.denseHammingWeight = *weight;
+  if (auto weight = parameterSet.getSparseHammingWeight())
+    spec.sparseHammingWeight = *weight;
+  if (FloatAttr budget = parameterSet.getMaxLogPq())
+    spec.maxLogPq = budget.getValueAsDouble();
+  if (BoolAttr levelSpecific = parameterSet.getLevelSpecificKs())
+    spec.levelSpecificKs = levelSpecific.getValue();
+  if (auto cap = parameterSet.getMaxKeySwitchAux()) spec.maxKeySwitchAux = *cap;
+  return spec;
+}
+
+// The bootstrapping ring of a parameter file with its whole chain, as
+// generate-param-ckks imports it for a bootstrapping program.
+ParamsSpec specFrom(const ParameterFile& file, const RingProfile& profile) {
+  ParamsSpec spec;
+  spec.logN = profile.logDegree;
+  spec.logScale = file.logDefaultScale;
+  spec.maxLevel = static_cast<int64_t>(file.levels.size()) - 1;
+  for (const LevelLayout& level : file.levels)
+    spec.levels.append({level.numMain, level.numTerminal});
+  spec.mainPrimes = file.mainPrimes;
+  spec.auxPrimes = file.auxPrimes;
+  spec.terminalPrimes = file.terminalPrimes;
+  spec.additionalBase[0] = file.additionalBase.numMain;
+  spec.additionalBase[1] = file.additionalBase.numTerminal;
+  spec.defaultNumAux = file.defaultNumAux;
+  spec.wordBits = file.wordBits();
+  spec.denseHammingWeight = profile.hammingWeight;
+  spec.sparseHammingWeight = file.boot->sparseHammingWeight;
+  if (profile.maxLogPq > 0.0) spec.maxLogPq = profile.maxLogPq;
+  spec.levelSpecificKs = file.levelSpecificKs;
+  if (file.maxKeySwitchAux >= 0) spec.maxKeySwitchAux = file.maxKeySwitchAux;
+  return spec;
+}
+
+using ParamsPtr = std::unique_ptr<cyclops_params, void (*)(cyclops_params*)>;
+using RequestPtr =
+    std::unique_ptr<cyclops_evk_request, void (*)(cyclops_evk_request*)>;
+
+// The keys a request holds, as the 5-tuples of cheddar.evaluation_keys.
+FailureOr<SmallVector<int64_t>> flattenKeys(
+    func::FuncOp setup, const Planner& api,
+    const cyclops_evk_request* request) {
+  SmallVector<cyclops_key> keys(
+      api.cyclops_evk_request_keys(request, nullptr, 0));
+  api.cyclops_evk_request_keys(request, keys.data(), keys.size());
+  SmallVector<int64_t> flattened;
+  for (const cyclops_key& key : keys) {
+    // The generated key request cannot ask for these variants, and none of
+    // the planner calls requests them.
+    if (key.conjugate || key.rotated_operand) {
+      setup.emitOpError() << "the Cyclops planner requested a "
+                          << (key.conjugate ? "conjugate rotation"
+                                            : "rotated-operand")
+                          << " key, which HEIR cannot emit";
+      return failure();
+    }
+    flattened.append({key.family, key.rotation, key.level, key.key_mode,
+                      key.required_num_aux});
+  }
+  return flattened;
+}
 
 struct PlanEvaluationKeysPass
     : impl::CheddarPlanEvaluationKeysBase<PlanEvaluationKeysPass> {
@@ -150,13 +289,130 @@ struct PlanEvaluationKeysPass
     return success();
   }
 
+  // The planner's mirror of the Parameter `spec` describes; null after an
+  // error is reported.
+  ParamsPtr createParams(func::FuncOp setup, const Planner& api,
+                         const ParamsSpec& spec) {
+    char* error = nullptr;
+    auto failed = [&](bool ok) {
+      if (ok) return false;
+      setup.emitOpError() << "Cyclops key planning failed: "
+                          << (error ? error : "out of memory");
+      api.cyclops_free_error(error);
+      return true;
+    };
+    auto data = [](const std::vector<uint64_t>& primes) {
+      return primes.empty() ? nullptr : primes.data();
+    };
+    ParamsPtr params(
+        api.cyclops_params_create(
+            spec.logN, static_cast<double>(uint64_t{1} << spec.logScale),
+            spec.maxLevel, spec.levels.data(), spec.levels.size() / 2,
+            data(spec.mainPrimes), spec.mainPrimes.size(), data(spec.auxPrimes),
+            spec.auxPrimes.size(), data(spec.terminalPrimes),
+            spec.terminalPrimes.size(), spec.additionalBase, spec.defaultNumAux,
+            CYCLOPS_RING_STANDARD, spec.wordBits, &error),
+        api.cyclops_params_free);
+    if (failed(params != nullptr)) return ParamsPtr(nullptr, nullptr);
+    // The dense weight goes first: the sparse one must stay below it.
+    if ((spec.denseHammingWeight &&
+         failed(api.cyclops_params_set_dense_hamming_weight(
+                    params.get(), *spec.denseHammingWeight, &error) == 0)) ||
+        (spec.sparseHammingWeight &&
+         failed(api.cyclops_params_set_sparse_hamming_weight(
+                    params.get(), *spec.sparseHammingWeight, &error) == 0)) ||
+        (spec.maxLogPq &&
+         failed(api.cyclops_params_set_max_log_pq(params.get(), *spec.maxLogPq,
+                                                  &error) == 0)) ||
+        (spec.levelSpecificKs &&
+         failed(api.cyclops_params_set_level_specific_ks(
+                    params.get(), *spec.levelSpecificKs, &error) == 0)) ||
+        (spec.maxKeySwitchAux &&
+         failed(api.cyclops_params_set_max_key_switch_aux(
+                    params.get(), *spec.maxKeySwitchAux, &error) == 0)))
+      return ParamsPtr(nullptr, nullptr);
+    return params;
+  }
+
+  // The keys of the bootstrap landing at `level` through the family's profile
+  // for it, which BootContext::GetOutputLevelProfile builds on its own
+  // Parameter: the chain the profile lays out, keyed in that chain's levels,
+  // with the profile's own split, message ratio and x mod 1.
+  FailureOr<SmallVector<int64_t>> planBootstrapProfileKeys(
+      func::FuncOp setup, const Planner& api, ParameterFamilyAttr family,
+      int64_t level, int64_t numSlots) {
+    if (!api.bootstrapFamilyError.empty()) {
+      setup.emitOpError() << "planning the keys of a bootstrap to a lower "
+                             "level needs libcyclops_planner with the "
+                             "bootstrap-family functions: "
+                          << api.bootstrapFamilyError;
+      return failure();
+    }
+    std::string profile = bootstrapProfileName(level);
+    llvm::Expected<std::string> expanded =
+        expandCyclopsParameterSet(family.getDefinition().getValue(), profile);
+    if (!expanded) {
+      setup.emitOpError() << llvm::toString(expanded.takeError());
+      return failure();
+    }
+    llvm::Expected<ParameterFile> file =
+        ParameterFile::parse(*expanded, profile);
+    if (!file) {
+      setup.emitOpError() << "cannot read the chain of bootstrap profile "
+                          << profile << ": "
+                          << llvm::toString(file.takeError());
+      return failure();
+    }
+    if (!file->boot || file->profiles.empty() ||
+        !file->hasBootstrap(file->profiles.back())) {
+      setup.emitOpError() << "bootstrap profile " << profile
+                          << " expands to a chain without a bootstrap";
+      return failure();
+    }
+    const BootstrapConfig& boot = *file->boot;
+    if (boot.endLevel != level) {
+      setup.emitOpError() << "bootstrap profile " << profile
+                          << " lands at level " << boot.endLevel;
+      return failure();
+    }
+    ParamsPtr params =
+        createParams(setup, api, specFrom(*file, file->profiles.back()));
+    if (!params) return failure();
+    RequestPtr request(api.cyclops_evk_request_create(),
+                       api.cyclops_evk_request_free);
+    char* error = nullptr;
+    // BootParameter::FromParameterFile's ratio: the profile's, else Cyclops'
+    // default.
+    int ratio = boot.logMessageRatio > 0 ? boot.logMessageRatio
+                                         : kDefaultLogMessageRatio;
+    std::optional<cyclops_mod1> mod1 = toMod1(api, boot.evalMod);
+    // The built-in profiles below another one run the C2S-first circuit
+    // without an EvalRound+ bypass (parseCyclops rejects others), and the
+    // emitter prepares the imaginary-removing variant.
+    if (!request ||
+        api.cyclops_add_bootstrap_circuit_required_rotations(
+            request.get(), params.get(), boot.numCtsLevels, boot.numStcLevels,
+            ratio, mod1 ? &*mod1 : nullptr, CYCLOPS_BOOT_CIRCUIT_C2S_FIRST,
+            /*bypass=*/nullptr, /*num_bypass_phases=*/0, numSlots,
+            CYCLOPS_BOOT_VARIANT_IMAGINARY_REMOVING, CYCLOPS_KEY_MODE_INHERIT,
+            &error) != 0) {
+      setup.emitOpError() << "cannot plan the keys of bootstrap profile "
+                          << profile << ": "
+                          << (error ? error : "out of memory");
+      api.cyclops_free_error(error);
+      return failure();
+    }
+    return flattenKeys(setup, api, request.get());
+  }
+
   // Resolves the recorded key requirements against the runtime's own planner,
   // with a Parameter built exactly as the emitted client constructs it.
-  LogicalResult plan(func::FuncOp setup, ParameterSetAttr parameterSet,
+  LogicalResult plan(func::FuncOp setup, MakeParameterOp parameterOp,
                      DenseI64ArrayAttr rotationKeys,
                      DenseI64ArrayAttr multiplicationKeys, ArrayAttr shapes,
                      IntegerAttr bootstrapSlots,
                      BootstrapConfigAttr bootstrapConfig, ArrayAttr maxPools) {
+    ParameterSetAttr parameterSet = parameterOp.getParameterSet();
     const Planner& api = getCyclopsPlanner();
     if (!api.error.empty())
       return setup.emitOpError()
@@ -173,53 +429,8 @@ struct PlanEvaluationKeysPass
       return true;
     };
 
-    SmallVector<int32_t> levels;
-    for (auto [numMain, numTerminal] : parameterSet.getLevelPairs())
-      levels.append(
-          {static_cast<int32_t>(numMain), static_cast<int32_t>(numTerminal)});
-    auto [baseMain, baseTerminal] = parameterSet.getAdditionalBasePair();
-    const int32_t additionalBase[2] = {static_cast<int32_t>(baseMain),
-                                       static_cast<int32_t>(baseTerminal)};
-    std::unique_ptr<cyclops_params, decltype(&cyclops_params_free)> params(
-        api.cyclops_params_create(
-            parameterSet.getLogN(),
-            static_cast<double>(uint64_t{1} << parameterSet.getLogScale()),
-            // Cyclops' max encryption level is where a bootstrap's ModRaise
-            // lands: the top of the chain, as Cyclops' own parameter loader
-            // sets it for a ring that bootstraps.
-            parameterSet.getMaxLevel(), levels.data(), levels.size() / 2,
-            primesOf(parameterSet.getMainPrimes()),
-            sizeOf(parameterSet.getMainPrimes()),
-            primesOf(parameterSet.getAuxPrimes()),
-            sizeOf(parameterSet.getAuxPrimes()),
-            primesOf(parameterSet.getTerminalPrimes()),
-            sizeOf(parameterSet.getTerminalPrimes()), additionalBase,
-            static_cast<int>(parameterSet.getDefaultNumAux().value_or(-1)),
-            CYCLOPS_RING_STANDARD,
-            static_cast<int>(parameterSet.getWordBitsOrDefault()), &error),
-        api.cyclops_params_free);
-    if (failed(params != nullptr)) return failure();
-    // The dense weight goes first: the sparse one must stay below it.
-    if (auto weight = parameterSet.getDenseHammingWeight())
-      if (failed(api.cyclops_params_set_dense_hamming_weight(
-                     params.get(), *weight, &error) == 0))
-        return failure();
-    if (auto weight = parameterSet.getSparseHammingWeight())
-      if (failed(api.cyclops_params_set_sparse_hamming_weight(
-                     params.get(), *weight, &error) == 0))
-        return failure();
-    if (FloatAttr budget = parameterSet.getMaxLogPq())
-      if (failed(api.cyclops_params_set_max_log_pq(
-                     params.get(), budget.getValueAsDouble(), &error) == 0))
-        return failure();
-    if (BoolAttr levelSpecific = parameterSet.getLevelSpecificKs())
-      if (failed(api.cyclops_params_set_level_specific_ks(
-                     params.get(), levelSpecific.getValue(), &error) == 0))
-        return failure();
-    if (auto cap = parameterSet.getMaxKeySwitchAux())
-      if (failed(api.cyclops_params_set_max_key_switch_aux(params.get(), *cap,
-                                                           &error) == 0))
-        return failure();
+    ParamsPtr params = createParams(setup, api, specFrom(parameterSet));
+    if (!params) return failure();
 
     std::unique_ptr<cyclops_evk_request, decltype(&cyclops_evk_request_free)>
         request(api.cyclops_evk_request_create(), api.cyclops_evk_request_free);
@@ -375,26 +586,34 @@ struct PlanEvaluationKeysPass
       }
     }
 
-    SmallVector<cyclops_key> keys(
-        api.cyclops_evk_request_keys(request.get(), nullptr, 0));
-    api.cyclops_evk_request_keys(request.get(), keys.data(), keys.size());
-    SmallVector<int64_t> flattened;
-    for (const cyclops_key& key : keys) {
-      // The generated key request cannot ask for these variants, and none of
-      // the planner calls above requests them.
-      if (key.conjugate || key.rotated_operand) {
-        return setup.emitOpError()
-               << "the Cyclops planner requested a "
-               << (key.conjugate ? "conjugate rotation" : "rotated-operand")
-               << " key, which HEIR cannot emit";
-      }
-      flattened.append({key.family, key.rotation, key.level, key.key_mode,
-                        key.required_num_aux});
-    }
+    FailureOr<SmallVector<int64_t>> flattened =
+        flattenKeys(setup, api, request.get());
+    if (mlir::failed(flattened)) return failure();
 
     OpBuilder builder(setup.getContext());
     setup->setAttr(kEvaluationKeysAttrName,
-                   builder.getDenseI64ArrayAttr(flattened));
+                   builder.getDenseI64ArrayAttr(*flattened));
+
+    // The bootstraps landing below the profile's output level run on
+    // Parameters of their own, whose keys the client prepares as bootstrap
+    // plans (UserInterface::PrepareBootstrapPlanKeys).
+    ParameterFamilyAttr family = parameterOp.getFamilyAttr();
+    if (!family || family.getOutputLevels().empty()) return success();
+    if (!bootstrapSlots) {
+      return setup.emitOpError()
+             << "bootstraps to lower levels require the bootstrap planning "
+                "attributes";
+    }
+    SmallVector<Attribute> plans;
+    for (int64_t level : family.getOutputLevels().asArrayRef()) {
+      FailureOr<SmallVector<int64_t>> keys = planBootstrapProfileKeys(
+          setup, api, family, level, bootstrapSlots.getInt());
+      if (mlir::failed(keys)) return failure();
+      plans.push_back(builder.getDictionaryAttr(
+          {builder.getNamedAttr("level", builder.getI64IntegerAttr(level)),
+           builder.getNamedAttr("keys", builder.getDenseI64ArrayAttr(*keys))}));
+    }
+    setup->setAttr(kBootstrapPlanKeysAttrName, builder.getArrayAttr(plans));
     return success();
   }
 
@@ -487,7 +706,7 @@ struct PlanEvaluationKeysPass
       return signalPassFailure();
     }
 
-    if (failed(plan(setup, parameterSet, rotationKeys, multiplicationKeys,
+    if (failed(plan(setup, parameterOp, rotationKeys, multiplicationKeys,
                     shapes, bootstrapSlots, bootstrapConfig, maxPools)))
       return signalPassFailure();
     for (StringRef name : planningAttrs) setup->removeAttr(name);

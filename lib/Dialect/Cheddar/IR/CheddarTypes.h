@@ -61,6 +61,12 @@ constexpr ::llvm::StringLiteral kMaxPool2dKind = "max_pool_2d";
 // required_num_aux) tuples.
 constexpr ::llvm::StringLiteral kEvaluationKeysAttrName =
     "cheddar.evaluation_keys";
+// Beside it, for a program that bootstraps below its profile's output level:
+// one dictionary for each such level, its `level` and the `keys` of the
+// bootstrap profile landing there, in the same tuples and in the levels of
+// that profile's own chain.
+constexpr ::llvm::StringLiteral kBootstrapPlanKeysAttrName =
+    "cheddar.bootstrap_plan_keys";
 
 }  // namespace cheddar
 }  // namespace heir
