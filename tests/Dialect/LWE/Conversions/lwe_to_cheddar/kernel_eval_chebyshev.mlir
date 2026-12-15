@@ -23,7 +23,7 @@ module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN =
   // CYCLOPS: cheddar.eval_poly
   // CYCLOPS-SAME: selectMultKeyAtUseLevel
   func.func @eval_chebyshev(%ct: !ct_in) -> !ct_out {
-    %0 = kernel.eval_chebyshev %ct {coefficients = [0.0 : f64, 0.75 : f64, 0.0 : f64, 0.25 : f64]} : !ct_in -> !ct_out
+    %0 = kernel.eval_chebyshev %ct <coefficients = [0.0 : f64, 0.75 : f64, 0.0 : f64, 0.25 : f64]> : !ct_in -> !ct_out
     return %0 : !ct_out
   }
 }

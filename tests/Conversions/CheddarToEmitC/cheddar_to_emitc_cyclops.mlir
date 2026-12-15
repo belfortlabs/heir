@@ -26,7 +26,7 @@ module attributes {cheddar.runtime = "cyclops"} {
   // CHECK: emitc.verbatim "{}->HRot({}, {}, {}.GetRotationKey(5, {}->NativeSecretId(), {}->param_, 4, KeyMode::kInherit), 5);"
   func.func @hrot(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>) -> tensor<!ciphertext> {
     %dest = tensor.empty() : tensor<!ciphertext>
-    %result = cheddar.hrot %ctx, %evk, %ct, %dest {level = 4 : i64, static_distance = 5 : i64} : (!context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
+    %result = cheddar.hrot %ctx, %evk, %ct, %dest <level = 4 : i64, static_distance = 5 : i64> : (!context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
     return %result : tensor<!ciphertext>
   }
 
@@ -37,9 +37,9 @@ module attributes {cheddar.runtime = "cyclops"} {
   // CHECK: emitc.verbatim "{}->RelinearizeRescale({}, {}, {}.GetMultiplicationKey({}->NativeSecretId(), {}->param_, 3, KeyMode::kDefault));"
   func.func @relinearize(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>) -> tensor<!ciphertext> {
     %dest = tensor.empty() : tensor<!ciphertext>
-    %relin = cheddar.relinearize %ctx, %ct, %evk, %dest {level = 3 : i64} : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
+    %relin = cheddar.relinearize %ctx, %ct, %evk, %dest <level = 3 : i64> : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
     %dest2 = tensor.empty() : tensor<!ciphertext>
-    %result = cheddar.relinearize_rescale %ctx, %relin, %evk, %dest2 {level = 3 : i64} : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
+    %result = cheddar.relinearize_rescale %ctx, %relin, %evk, %dest2 <level = 3 : i64> : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
     return %result : tensor<!ciphertext>
   }
 
@@ -47,7 +47,7 @@ module attributes {cheddar.runtime = "cyclops"} {
   // CHECK: emitc.verbatim "{}->HMult({}, {}, {}, {}.GetMultiplicationKey({}->NativeSecretId(), {}->param_, 2, KeyMode::kDefault), true);"
   func.func @hmult(%ctx: !context, %evk: !evk_map, %a: tensor<!ciphertext>, %b: tensor<!ciphertext>) -> tensor<!ciphertext> {
     %dest = tensor.empty() : tensor<!ciphertext>
-    %result = cheddar.hmult %ctx, %a, %b, %evk, %dest {level = 2 : i64, rescale = true} : (!context, tensor<!ciphertext>, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
+    %result = cheddar.hmult %ctx, %a, %b, %evk, %dest <level = 2 : i64, rescale = true> : (!context, tensor<!ciphertext>, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
     return %result : tensor<!ciphertext>
   }
 
@@ -64,7 +64,7 @@ module attributes {cheddar.runtime = "cyclops"} {
   // CHECK: func.func @parameter
   // CHECK: emitc.verbatim "static Parameter<word> cheddar_param(14, static_cast<double>(UINT64_C(1) << 45), 2, std::vector<std::pair<int, int>>{{[{][{]}}1, 0}, {2, 0}, {3, 0}}, std::vector<word>{1ULL, 2ULL, 3ULL}, std::vector<word>{4ULL, 5ULL});"
   func.func @parameter() -> tensor<!context> {
-    %p = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5], defaultEncryptionLevel = 1>} : !cheddar.parameter
+    %p = cheddar.make_parameter <parameterSet = <logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5], defaultEncryptionLevel = 1>> : !cheddar.parameter
     %dest = tensor.empty() : tensor<!context>
     %context = cheddar.create_context %p, %dest : (!cheddar.parameter, tensor<!context>) -> tensor<!context>
     return %context : tensor<!context>

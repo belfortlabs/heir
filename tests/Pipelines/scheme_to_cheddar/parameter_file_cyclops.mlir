@@ -15,7 +15,7 @@
 // CHECK-SAME: cheddar.word_bits = 32 : i64
 // CHECK: func.func @main__setup
 // CHECK-SAME: cheddar.evaluation_keys = array<i64: 2, 0, {{[12]}}, 1, -1, 2, 0, {{[12]}}, 1, -1>
-// CHECK: cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 13, logScale = 35
+// CHECK: cheddar.make_parameter <parameterSet = <logN = 13, logScale = 35
 // CHECK-SAME: terminalPrimes = [30539777, 32899073, 29884417, 31326209, 36175873]
 // CHECK-SAME: levelConfig = [0, 2, 2, 1, 4, 0]
 // CHECK-SAME: wordBits = 32

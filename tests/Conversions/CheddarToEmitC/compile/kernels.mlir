@@ -57,7 +57,7 @@ func.func @unary(%ctx: !context, %ct: tensor<!ciphertext>)
   %1 = cheddar.rescale %ctx, %0, %d1
       : (!context, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   %d2 = tensor.empty() : tensor<!ciphertext>
-  %2 = cheddar.level_down %ctx, %1, %d2 {targetLevel = 2 : i64}
+  %2 = cheddar.level_down %ctx, %1, %d2 <targetLevel = 2 : i64>
       : (!context, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %2 : tensor<!ciphertext>
 }
@@ -79,7 +79,7 @@ func.func @hmult(%ctx: !context, %a: tensor<!ciphertext>,
                  %b: tensor<!ciphertext>, %k: !cheddar.eval_key)
     -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
-  %0 = cheddar.hmult %ctx, %a, %b, %k, %d0 {rescale = true}
+  %0 = cheddar.hmult %ctx, %a, %b, %k, %d0 <rescale = true>
       : (!context, tensor<!ciphertext>, tensor<!ciphertext>, !cheddar.eval_key, tensor<!ciphertext>)
       -> tensor<!ciphertext>
   return %0 : tensor<!ciphertext>
@@ -90,10 +90,10 @@ func.func @rotations(%ctx: !context, %evk: !cheddar.evk_map,
                      %a: tensor<!ciphertext>, %b: tensor<!ciphertext>)
     -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
-  %0 = cheddar.hrot %ctx, %evk, %a, %d0 {level = 4 : i64, static_distance = 5 : i64}
+  %0 = cheddar.hrot %ctx, %evk, %a, %d0 <level = 4 : i64, static_distance = 5 : i64>
       : (!context, !cheddar.evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   %d1 = tensor.empty() : tensor<!ciphertext>
-  %1 = cheddar.hrot_add %ctx, %evk, %0, %b, %d1 {distance = 7 : i64, level = 4 : i64}
+  %1 = cheddar.hrot_add %ctx, %evk, %0, %b, %d1 <distance = 7 : i64, level = 4 : i64>
       : (!context, !cheddar.evk_map, tensor<!ciphertext>, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   %d2 = tensor.empty() : tensor<!ciphertext>
   %2 = cheddar.hconj %ctx, %evk, %1, %d2
@@ -131,7 +131,7 @@ func.func @eval_poly(%ctx: !context, %enc: !encoder, %ct: tensor<!ciphertext>,
                      %evk: !cheddar.evk_map) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
   %0 = cheddar.eval_poly %ctx, %ct, %evk, %d0
-      {coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64}
+      <coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64>
       : (!context, tensor<!ciphertext>, !cheddar.evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %0 : tensor<!ciphertext>
 }
@@ -142,8 +142,8 @@ func.func @linear_transform(%ctx: !context, %ct: tensor<!ciphertext>,
     -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
   %0 = cheddar.linear_transform %ctx, %ct, %evk, %diagonals, %d0
-      {diagonal_indices = array<i32: 0, 1>, level = 1 : i64,
-       bs = 2 : i64, gs = 1 : i64}
+      <diagonal_indices = [0, 1], level = 1 : i64,
+       bs = 2 : i64, gs = 1 : i64>
       : (!context, tensor<!ciphertext>, !cheddar.evk_map, tensor<2x8xf32>,
          tensor<!ciphertext>) -> tensor<!ciphertext>
   return %0 : tensor<!ciphertext>

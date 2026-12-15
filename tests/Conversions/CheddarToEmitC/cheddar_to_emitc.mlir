@@ -35,12 +35,12 @@ memref.global "private" constant @negative_zero_splat : memref<4xf32> = dense<-0
 // CHECK: emitc.verbatim "{} = std::make_unique<UserInterface<word>>({});"
 // CHECK: emitc.verbatim "{}->PrepareRotationKey(3, 2);"
 func.func @configure() -> (tensor<!context>, tensor<!user_interface>) {
-  %p = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5]>} : !parameter
+  %p = cheddar.make_parameter <parameterSet = <logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5]>> : !parameter
   %context_dest = tensor.empty() : tensor<!context>
   %context = cheddar.create_context %p, %context_dest : (!parameter, tensor<!context>) -> tensor<!context>
   %ui_dest = tensor.empty() : tensor<!user_interface>
   %ui = cheddar.create_user_interface %context, %ui_dest : (tensor<!context>, tensor<!user_interface>) -> tensor<!user_interface>
-  %prepared = cheddar.prepare_rot_key %ui {distance = 3 : i64, maxLevel = 2 : i64} : (tensor<!user_interface>) -> tensor<!user_interface>
+  %prepared = cheddar.prepare_rot_key %ui <distance = 3 : i64, maxLevel = 2 : i64> : (tensor<!user_interface>) -> tensor<!user_interface>
   return %context, %prepared : tensor<!context>, tensor<!user_interface>
 }
 
@@ -60,14 +60,14 @@ func.func @configure() -> (tensor<!context>, tensor<!user_interface>) {
 // CHECK: emitc.verbatim "{}->PrepareRotationKey(_ltk_req, {}->NativeSecretId());"
 // CHECK: emitc.verbatim "}"
 func.func @configure_cyclops() -> (tensor<!context>, tensor<!user_interface>) {
-  %p = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5]>} : !parameter
+  %p = cheddar.make_parameter <parameterSet = <logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5]>> : !parameter
   %context_dest = tensor.empty() : tensor<!context>
   %context = cheddar.create_context %p, %context_dest : (!parameter, tensor<!context>) -> tensor<!context>
   %ui_dest = tensor.empty() : tensor<!user_interface>
   %ui = cheddar.create_user_interface %context, %ui_dest : (tensor<!context>, tensor<!user_interface>) -> tensor<!user_interface>
-  %prepared = cheddar.prepare_rot_key %context, %ui {distance = 3 : i64, maxLevel = 2 : i64} : (tensor<!context>, tensor<!user_interface>) -> tensor<!user_interface>
+  %prepared = cheddar.prepare_rot_key %context, %ui <distance = 3 : i64, maxLevel = 2 : i64> : (tensor<!context>, tensor<!user_interface>) -> tensor<!user_interface>
   %keys = cheddar.prepare_linear_transform_keys %context, %prepared
-      {diagonal_indices = array<i32: 0, 3>, width = 8 : i64, level = 1 : i64}
+      <diagonal_indices = [0, 3], width = 8 : i64, level = 1 : i64>
       : (tensor<!context>, tensor<!user_interface>) -> tensor<!user_interface>
   return %context, %keys : tensor<!context>, tensor<!user_interface>
 }
@@ -107,7 +107,7 @@ func.func @support_values(%ctx: !context, %ui: !user_interface, %ct: tensor<!cip
 func.func @support_encoder(%ctx: !context, %input: tensor<4xf32>) -> tensor<!plaintext> {
   %enc = cheddar.get_encoder %ctx : (!context) -> !encoder
   %d = tensor.empty() : tensor<!plaintext>
-  %pt = cheddar.encode %enc, %input, %d {level = 1 : i64} : (!encoder, tensor<4xf32>, tensor<!plaintext>) -> tensor<!plaintext>
+  %pt = cheddar.encode %enc, %input, %d <level = 1 : i64> : (!encoder, tensor<4xf32>, tensor<!plaintext>) -> tensor<!plaintext>
   return %pt : tensor<!plaintext>
 }
 
@@ -144,7 +144,7 @@ func.func @unary(%ctx: !context, %ct: tensor<!ciphertext>) -> tensor<!ciphertext
   %d0 = tensor.empty() : tensor<!ciphertext>
   %n = cheddar.neg %ctx, %ct, %d0 : (!context, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   %d1 = tensor.empty() : tensor<!ciphertext>
-  %l = cheddar.level_down %ctx, %n, %d1 {targetLevel = 2 : i64} : (!context, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
+  %l = cheddar.level_down %ctx, %n, %d1 <targetLevel = 2 : i64> : (!context, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %l : tensor<!ciphertext>
 }
 
@@ -165,7 +165,7 @@ func.func @relin(%ctx: !context, %ct: tensor<!ciphertext>, %k: !eval_key) -> ten
 // CHECK-SAME: #emitc.opaque<"true">
 func.func @hmult(%ctx: !context, %a: tensor<!ciphertext>, %b: tensor<!ciphertext>, %k: !eval_key) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
-  %r = cheddar.hmult %ctx, %a, %b, %k, %d0 {rescale = true} : (!context, tensor<!ciphertext>, tensor<!ciphertext>, !eval_key, tensor<!ciphertext>) -> tensor<!ciphertext>
+  %r = cheddar.hmult %ctx, %a, %b, %k, %d0 <rescale = true> : (!context, tensor<!ciphertext>, tensor<!ciphertext>, !eval_key, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %r : tensor<!ciphertext>
 }
 
@@ -178,7 +178,7 @@ func.func @hmult(%ctx: !context, %a: tensor<!ciphertext>, %b: tensor<!ciphertext
 // CHECK: emitc.member_call_opaque %arg2 "Encrypt"
 func.func @enc_chain(%enc: !encoder, %msg: tensor<4xf64>, %ui: !user_interface) -> tensor<!ciphertext> {
   %dp = tensor.empty() : tensor<!plaintext>
-  %pt = cheddar.encode %enc, %msg, %dp {level = 5 : i64, logScale = 37 : i64} : (!encoder, tensor<4xf64>, tensor<!plaintext>) -> tensor<!plaintext>
+  %pt = cheddar.encode %enc, %msg, %dp <level = 5 : i64, logScale = 37 : i64> : (!encoder, tensor<4xf64>, tensor<!plaintext>) -> tensor<!plaintext>
   %dc = tensor.empty() : tensor<!ciphertext>
   %ct = cheddar.encrypt %ui, %pt, %dc : (!user_interface, tensor<!plaintext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %ct : tensor<!ciphertext>
@@ -205,7 +205,7 @@ func.func @dec_chain(%enc: !encoder, %ui: !user_interface, %ct: tensor<!cipherte
 // CHECK: emitc.verbatim "{}.EncodeSlots({}, 5, {}.GetScale(5), {});"
 func.func @enc_chain_slots(%enc: !encoder, %msg: tensor<4xf64>, %ui: !user_interface) -> tensor<!ciphertext> {
   %dp = tensor.empty() : tensor<!plaintext>
-  %pt = cheddar.encode %enc, %msg, %dp {level = 5 : i64, logScale = 37 : i64, useSlotsApi} : (!encoder, tensor<4xf64>, tensor<!plaintext>) -> tensor<!plaintext>
+  %pt = cheddar.encode %enc, %msg, %dp <level = 5 : i64, logScale = 37 : i64, useSlotsApi> : (!encoder, tensor<4xf64>, tensor<!plaintext>) -> tensor<!plaintext>
   %dc = tensor.empty() : tensor<!ciphertext>
   %ct = cheddar.encrypt %ui, %pt, %dc : (!user_interface, tensor<!plaintext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %ct : tensor<!ciphertext>
@@ -221,7 +221,7 @@ func.func @enc_chain_slots(%enc: !encoder, %msg: tensor<4xf64>, %ui: !user_inter
 // CHECK: emitc.member_call_opaque %arg3 "Encrypt"
 func.func @enc_chain_tagged(%ctx: !context, %enc: !encoder, %msg: tensor<4xf64>, %ui: !user_interface) -> tensor<!ciphertext> {
   %dp = tensor.empty() : tensor<!plaintext>
-  %pt = cheddar.encode %ctx, %enc, %msg, %dp {level = 5 : i64, logScale = 37 : i64, useSlotsApi} : (!context, !encoder, tensor<4xf64>, tensor<!plaintext>) -> tensor<!plaintext>
+  %pt = cheddar.encode %ctx, %enc, %msg, %dp <level = 5 : i64, logScale = 37 : i64, useSlotsApi> : (!context, !encoder, tensor<4xf64>, tensor<!plaintext>) -> tensor<!plaintext>
   %dc = tensor.empty() : tensor<!ciphertext>
   %ct = cheddar.encrypt %ui, %pt, %dc : (!user_interface, tensor<!plaintext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %ct : tensor<!ciphertext>
@@ -235,7 +235,7 @@ func.func @enc_chain_tagged(%ctx: !context, %enc: !encoder, %msg: tensor<4xf64>,
 func.func @dec_chain_slots(%enc: !encoder, %ui: !user_interface, %ct: tensor<!ciphertext>, %dst: tensor<1x4xf32>) -> tensor<1x4xf32> {
   %dp = tensor.empty() : tensor<!plaintext>
   %pt = cheddar.decrypt %ui, %ct, %dp : (!user_interface, tensor<!ciphertext>, tensor<!plaintext>) -> tensor<!plaintext>
-  %msg = cheddar.decode %enc, %pt, %dst {useSlotsApi} : (!encoder, tensor<!plaintext>, tensor<1x4xf32>) -> tensor<1x4xf32>
+  %msg = cheddar.decode %enc, %pt, %dst <useSlotsApi> : (!encoder, tensor<!plaintext>, tensor<1x4xf32>) -> tensor<1x4xf32>
   return %msg : tensor<1x4xf32>
 }
 
@@ -245,7 +245,7 @@ func.func @dec_chain_slots(%enc: !encoder, %ui: !user_interface, %ct: tensor<!ci
 // CHECK: emitc.verbatim "{}->HRot({}, {}, {}.GetRotationKey(5), 5);"
 func.func @hrot_static(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
-  %r = cheddar.hrot %ctx, %evk, %ct, %d0 {level = 4 : i64, static_distance = 5 : i64} : (!context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
+  %r = cheddar.hrot %ctx, %evk, %ct, %d0 <level = 4 : i64, static_distance = 5 : i64> : (!context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %r : tensor<!ciphertext>
 }
 
@@ -254,7 +254,7 @@ func.func @hrot_static(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>)
 // CHECK-SAME: %arg3, %arg3
 func.func @hrot_dyn(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>, %d: index) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
-  %r = cheddar.hrot %ctx, %evk, %ct, %d0, %d {level = 4 : i64} : (!context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>, index) -> tensor<!ciphertext>
+  %r = cheddar.hrot %ctx, %evk, %ct, %d0, %d <level = 4 : i64> : (!context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>, index) -> tensor<!ciphertext>
   return %r : tensor<!ciphertext>
 }
 
@@ -291,7 +291,7 @@ func.func @boot(%ctx: !boot_context, %ct: tensor<!ciphertext>, %evk: !evk_map) -
 // CHECK: emitc.verbatim "}"
 func.func @eval_poly(%ctx: !context, %enc: !encoder, %ct: tensor<!ciphertext>, %evk: !evk_map) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
-  %r = cheddar.eval_poly %ctx, %ct, %evk, %d0 {coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64} : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
+  %r = cheddar.eval_poly %ctx, %ct, %evk, %d0 <coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64> : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %r : tensor<!ciphertext>
 }
 
@@ -300,7 +300,7 @@ func.func @eval_poly(%ctx: !context, %enc: !encoder, %ct: tensor<!ciphertext>, %
 // CHECK: emitc.verbatim "_ep.Evaluate(_ep_cp, {}, {}, MultKeySelector<word>({}, KeyMode::kDefault));"
 func.func @eval_poly_level_key(%ctx: !context, %ct: tensor<!ciphertext>, %evk: !evk_map) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
-  %r = cheddar.eval_poly %ctx, %ct, %evk, %d0 {coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64, selectMultKeyAtUseLevel} : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
+  %r = cheddar.eval_poly %ctx, %ct, %evk, %d0 <coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64, selectMultKeyAtUseLevel> : (!context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %r : tensor<!ciphertext>
 }
 
@@ -318,8 +318,8 @@ func.func @linear_transform(
     %diagonals: tensor<4x4xf64>) -> tensor<1x!ciphertext> {
   %out = tensor.empty() : tensor<1x!ciphertext>
   %result = cheddar.linear_transform %ctx, %ct, %evk, %diagonals, %out
-      {diagonal_indices = array<i32: 0, 1>, source_row_indices = array<i32: 1, 3>, level = 1 : i64,
-       bs = 2 : i64, gs = 1 : i64}
+      <diagonal_indices = [0, 1], source_row_indices = [1, 3], level = 1 : i64,
+       bs = 2 : i64, gs = 1 : i64>
       : (!context, tensor<1x!ciphertext>, !evk_map, tensor<4x4xf64>,
          tensor<1x!ciphertext>) -> tensor<1x!ciphertext>
   return %result : tensor<1x!ciphertext>
@@ -332,8 +332,8 @@ func.func @linear_transform_min_ks(
     %diagonals: tensor<4x4xf64>) -> tensor<1x!ciphertext> {
   %out = tensor.empty() : tensor<1x!ciphertext>
   %result = cheddar.linear_transform %ctx, %ct, %evk, %diagonals, %out
-      {diagonal_indices = array<i32: 0, 1, 2, 3>, source_row_indices = array<i32: 0, 1, 2, 3>,
-       level = 1 : i64, bs = 2 : i64, gs = 2 : i64, min_ks = true}
+      <diagonal_indices = [0, 1, 2, 3], source_row_indices = [0, 1, 2, 3],
+       level = 1 : i64, bs = 2 : i64, gs = 2 : i64, min_ks = true>
       : (!context, tensor<1x!ciphertext>, !evk_map, tensor<4x4xf64>,
          tensor<1x!ciphertext>) -> tensor<1x!ciphertext>
   return %result : tensor<1x!ciphertext>
@@ -350,8 +350,8 @@ func.func @linear_transform_compact_pt(
     %diagonals: tensor<4x4xf64>) -> tensor<1x!ciphertext> {
   %out = tensor.empty() : tensor<1x!ciphertext>
   %result = cheddar.linear_transform %ctx, %ct, %evk, %diagonals, %out
-      {diagonal_indices = array<i32: 0, 1>, source_row_indices = array<i32: 1, 3>, level = 1 : i64,
-       bs = 2 : i64, gs = 1 : i64, log_pt_size_per_prime = 3 : i64}
+      <diagonal_indices = [0, 1], source_row_indices = [1, 3], level = 1 : i64,
+       bs = 2 : i64, gs = 1 : i64, log_pt_size_per_prime = 3 : i64>
       : (!context, tensor<1x!ciphertext>, !evk_map, tensor<4x4xf64>,
          tensor<1x!ciphertext>) -> tensor<1x!ciphertext>
   return %result : tensor<1x!ciphertext>
@@ -363,8 +363,8 @@ func.func @prepare_linear_transform(
     %ctx: !context, %diagonals: tensor<2x4xf64>) -> tensor<!linear_transform> {
   %out = tensor.empty() : tensor<!linear_transform>
   %result = cheddar.prepare_linear_transform %ctx, %diagonals, %out
-      {diagonal_indices = array<i32: 0, 1>, width = 4 : i64, level = 1 : i64,
-       bs = 2 : i64, gs = 1 : i64}
+      <diagonal_indices = [0, 1], width = 4 : i64, level = 1 : i64,
+       bs = 2 : i64, gs = 1 : i64>
       : (!context, tensor<2x4xf64>, tensor<!linear_transform>)
       -> tensor<!linear_transform>
   return %result : tensor<!linear_transform>
@@ -376,8 +376,8 @@ func.func @prepare_linear_transform_compact_pt(
     %ctx: !context, %diagonals: tensor<2x4xf64>) -> tensor<!linear_transform> {
   %out = tensor.empty() : tensor<!linear_transform>
   %result = cheddar.prepare_linear_transform %ctx, %diagonals, %out
-      {diagonal_indices = array<i32: 0, 1>, width = 4 : i64, level = 1 : i64,
-       bs = 2 : i64, gs = 1 : i64, log_pt_size_per_prime = 3 : i64}
+      <diagonal_indices = [0, 1], width = 4 : i64, level = 1 : i64,
+       bs = 2 : i64, gs = 1 : i64, log_pt_size_per_prime = 3 : i64>
       : (!context, tensor<2x4xf64>, tensor<!linear_transform>)
       -> tensor<!linear_transform>
   return %result : tensor<!linear_transform>
@@ -404,7 +404,7 @@ func.func @apply_prepared_linear_transform_min_ks(
     %transform: tensor<!linear_transform>) -> tensor<1x!ciphertext> {
   %out = tensor.empty() : tensor<1x!ciphertext>
   %result = cheddar.apply_prepared_linear_transform
-      %ctx, %ct, %evk, %transform, %out {min_ks = true}
+      %ctx, %ct, %evk, %transform, %out <min_ks = true>
       : (!context, tensor<1x!ciphertext>, !evk_map,
          tensor<!linear_transform>, tensor<1x!ciphertext>)
       -> tensor<1x!ciphertext>

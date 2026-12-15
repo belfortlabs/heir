@@ -13,7 +13,7 @@ module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN =
   // CHECK: error: 'kernel.linear_transform' op scale-snu CHEDDAR linear transforms require an input level above zero
   func.func @level_zero(%ct: !ct) -> !ct {
     %diagonals = arith.constant dense<1.0> : tensor<2x8xf64>
-    %0 = kernel.linear_transform %ct, %diagonals {diagonal_indices = array<i64: 0, 1>} : !ct, tensor<2x8xf64> -> !ct
+    %0 = kernel.linear_transform %ct, %diagonals <diagonal_indices = [0, 1]> : !ct, tensor<2x8xf64> -> !ct
     return %0 : !ct
   }
 }

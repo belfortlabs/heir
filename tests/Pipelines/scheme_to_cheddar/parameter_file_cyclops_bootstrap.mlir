@@ -13,12 +13,12 @@
 // 35-bit scale: floor(14.8 - 2) = 12.
 
 // CHECK: func.func @bootstrap__server_setup
-// CHECK: cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 16, logScale = 35
+// CHECK: cheddar.make_parameter <parameterSet = <logN = 16, logScale = 35
 // CHECK-SAME: wordBits = 32
 // CHECK-SAME: defaultEncryptionLevel = 14
 // CHECK-SAME: sparseHammingWeight = 32>
 // CHECK: cheddar.create_boot_context
-// CHECK-SAME: config = #cheddar.bootstrap_config<numCtsLevels = 5, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 12, evalMod = <type = "cos_hk_even", degree = 26, interval = 16, logIntervalReduction = 3, invDegree = 0>>
+// CHECK-SAME: config = <numCtsLevels = 5, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 12, evalMod = <type = "cos_hk_even", degree = 26, interval = 16, logIntervalReduction = 3, invDegree = 0>>
 // CHECK: func.func @bootstrap__setup
 // CHECK-SAME: cheddar.evaluation_keys = array<i64:
 // CHECK-SAME: 1, 0,

@@ -17,10 +17,10 @@ module attributes {
   func.func @missing_level(%input: tensor<4xf64>) -> !pt {
     // expected-error @below {{failed to legalize operation 'lwe.rlwe_encode'}}
     // expected-error @below {{cannot lower to cheddar.encode without an explicit level}}
-    %0 = lwe.rlwe_encode %input {
+    %0 = lwe.rlwe_encode %input <
       encoding = #encoding,
       ring = #ring_f64
-    } : tensor<4xf64> -> !pt
+    > : tensor<4xf64> -> !pt
     return %0 : !pt
   }
 }

@@ -22,7 +22,7 @@ module attributes {
 } {
   func.func @main(%ctx: !boot_context, %ui: !ui, %ct: tensor<!ciphertext>, %evk: !evk_map) -> tensor<!ciphertext> {
     %rotDest = bufferization.alloc_tensor() : tensor<!ciphertext>
-    %rotated = cheddar.hrot %ctx, %evk, %ct, %rotDest {level = 1 : i64, static_distance = 7 : i64} : (!boot_context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
+    %rotated = cheddar.hrot %ctx, %evk, %ct, %rotDest <level = 1 : i64, static_distance = 7 : i64> : (!boot_context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
     %dest = bufferization.alloc_tensor() : tensor<!ciphertext>
     %result = cheddar.boot %ctx, %rotated, %evk, %dest : (!boot_context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
     return %result : tensor<!ciphertext>
@@ -35,9 +35,9 @@ module attributes {
 // CHECK-SAME: cheddar.word_bits = 32 : i64
 // CHECK-NOT: cheddar.parameter_set
 // CHECK: func.func @main__server_setup
-// CHECK: cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 16, logScale = 35, mainPrimes = [969146369, 1172439041, 958136321], auxPrimes = [964558849, 974258177], terminalPrimes = [30539777, 32899073], levelConfig = [0, 2, 2, 1, 3, 1], wordBits = 32, defaultEncryptionLevel = 1, defaultNumAux = 1, levelSpecificKs = true, maxKeySwitchAux = 2, maxLogPq = 1.730000e+03 : f64, denseHammingWeight = 1024, sparseHammingWeight = 32>
+// CHECK: cheddar.make_parameter <parameterSet = <logN = 16, logScale = 35, mainPrimes = [969146369, 1172439041, 958136321], auxPrimes = [964558849, 974258177], terminalPrimes = [30539777, 32899073], levelConfig = [0, 2, 2, 1, 3, 1], wordBits = 32, defaultEncryptionLevel = 1, defaultNumAux = 1, levelSpecificKs = true, maxKeySwitchAux = 2, maxLogPq = 1.730000e+03 : f64, denseHammingWeight = 1024, sparseHammingWeight = 32>
 // CHECK: cheddar.create_boot_context
-// CHECK-SAME: config = #cheddar.bootstrap_config<numCtsLevels = 1, numStcLevels = 0, numEvalModLevels = 0, evalMod = <type = "cos_hk_even", degree = 26>>
+// CHECK-SAME: config = <numCtsLevels = 1, numStcLevels = 0, numEvalModLevels = 0, evalMod = <type = "cos_hk_even", degree = 26>>
 // CHECK: cheddar.prepare_bootstrap_context
 // CHECK-SAME: numSlots = 256
 // CHECK: func.func @main__setup

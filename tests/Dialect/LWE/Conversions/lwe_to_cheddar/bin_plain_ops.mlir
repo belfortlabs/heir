@@ -27,7 +27,7 @@ module attributes {scheme.ckks, ckks.schemeParam = #ckks.scheme_param<logN = 16,
     // CHECK: cheddar.encode
     // CHECK-SAME: level = 7
     // CHECK-SAME: logScale = 40
-    %0 = lwe.rlwe_encode %input {encoding = #inverse_canonical_encoding, level = 7 : i64, ring = #ring_f64_1_x65536, scale = 40 : i64} : tensor<4xf64> -> !pt
+    %0 = lwe.rlwe_encode %input <encoding = #inverse_canonical_encoding, level = 7, ring = #ring_f64_1_x65536, scale = 40> : tensor<4xf64> -> !pt
     return %0 : !pt
   }
 
@@ -35,10 +35,10 @@ module attributes {scheme.ckks, ckks.schemeParam = #ckks.scheme_param<logN = 16,
   // CKKS spelling while the ring dimension is still present in the type.
   // CHECK: func @negative_rotation
   // CHECK: cheddar.hrot
-  // CHECK-SAME: level = 10
   // CHECK-SAME: static_distance = 32767
+  // CHECK-SAME: level = 10
   func.func @negative_rotation(%ct: !ct_L10) -> !ct_L10 {
-    %0 = ckks.rotate %ct {static_shift = -1 : i32} : !ct_L10
+    %0 = ckks.rotate %ct <static_shift = -1 : i32> : !ct_L10
     return %0 : !ct_L10
   }
 
@@ -47,7 +47,7 @@ module attributes {scheme.ckks, ckks.schemeParam = #ckks.scheme_param<logN = 16,
   // CHECK-NOT: cheddar.hrot
   // CHECK: return
   func.func @identity_rotation(%ct: !ct_L10) -> !ct_L10 {
-    %0 = ckks.rotate %ct {static_shift = 32768 : i32} : !ct_L10
+    %0 = ckks.rotate %ct <static_shift = 32768 : i32> : !ct_L10
     return %0 : !ct_L10
   }
 

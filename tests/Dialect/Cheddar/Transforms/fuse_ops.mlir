@@ -58,7 +58,7 @@ func.func @fuse_rotation_and_conjugation(
   // CHECK-SAME: level = 3
   // CHECK: cheddar.hconj_add
   %r0 = bufferization.alloc_tensor() : tensor<!ct>
-  %rotated = cheddar.hrot %ctx, %evk, %input, %r0 {level = 3 : i64, static_distance = 3 : i64} : (!cheddar.context, !cheddar.evk_map, tensor<!ct>, tensor<!ct>) -> tensor<!ct>
+  %rotated = cheddar.hrot %ctx, %evk, %input, %r0 <level = 3 : i64, static_distance = 3 : i64> : (!cheddar.context, !cheddar.evk_map, tensor<!ct>, tensor<!ct>) -> tensor<!ct>
   %r1 = bufferization.alloc_tensor() : tensor<!ct>
   %rotated_sum = cheddar.add %ctx, %rotated, %other, %r1 : (!cheddar.context, tensor<!ct>, tensor<!ct>, tensor<!ct>) -> tensor<!ct>
   %c0 = bufferization.alloc_tensor() : tensor<!ct>
@@ -96,7 +96,7 @@ func.func @do_not_fuse_different_contexts(
   // CHECK: cheddar.add
   // CHECK-NOT: cheddar.hrot_add
   %d0 = bufferization.alloc_tensor() : tensor<!ct>
-  %rotated = cheddar.hrot %ctx0, %evk, %input, %d0 {level = 2 : i64, static_distance = 2 : i64} : (!cheddar.context, !cheddar.evk_map, tensor<!ct>, tensor<!ct>) -> tensor<!ct>
+  %rotated = cheddar.hrot %ctx0, %evk, %input, %d0 <level = 2 : i64, static_distance = 2 : i64> : (!cheddar.context, !cheddar.evk_map, tensor<!ct>, tensor<!ct>) -> tensor<!ct>
   %d1 = bufferization.alloc_tensor() : tensor<!ct>
   %result = cheddar.add %ctx1, %rotated, %other, %d1 : (!cheddar.context, tensor<!ct>, tensor<!ct>, tensor<!ct>) -> tensor<!ct>
   return %result : tensor<!ct>

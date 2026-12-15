@@ -55,8 +55,8 @@ module attributes {
   // CYCLOPS-SAME: level = 1
   // CYCLOPS: cheddar.hrot %[[CTX]], %[[MAP]],
   func.func private @relinearize_rotate(%ct: !ct3) -> !ct {
-    %0 = ckks.relinearize %ct {from_basis = array<i32: 0, 1, 2>, to_basis = array<i32: 0, 1>} : (!ct3) -> !ct
-    %1 = ckks.rotate %0 {static_shift = 1 : i32} : !ct
+    %0 = ckks.relinearize %ct <from_basis = [0, 1, 2], to_basis = [0, 1]> : (!ct3) -> !ct
+    %1 = ckks.rotate %0 <static_shift = 1 : i32> : !ct
     return %1 : !ct
   }
   // CHEDDAR: func.func @forward_keys(%[[CTX:[^:]+]]: !context {cheddar.support = "context"}, %[[KEY:[^:]+]]: !eval_key {cheddar.support = "eval_key"}, %[[MAP:[^:]+]]: !evk_map {cheddar.support = "evk_map"}, %[[CT:[^:]+]]: tensor<!ciphertext>)

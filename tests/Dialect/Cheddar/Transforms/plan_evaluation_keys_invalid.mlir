@@ -47,6 +47,6 @@ func.func @wide_bootstrap_integer() attributes {cheddar.rotation_keys = array<i6
 
 func.func @empty_aux_primes() attributes {cheddar.rotation_keys = array<i64>, heir.interface = {roles = ["client.setup"]}} {
   // expected-error@+1 {{requires at least one auxiliary prime for Cyclops key planning}}
-  %params = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 30, mainPrimes = [65537], auxPrimes = []>} : !cheddar.parameter
+  %params = cheddar.make_parameter <parameterSet = <logN = 14, logScale = 30, mainPrimes = [65537], auxPrimes = []>> : !cheddar.parameter
   return
 }

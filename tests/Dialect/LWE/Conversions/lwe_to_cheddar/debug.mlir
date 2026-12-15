@@ -32,7 +32,7 @@ module attributes {scheme.ckks, ckks.schemeParam = #ckks.scheme_param<logN = 16,
     // CHECK: call @__heir_debug_0
     // CHECK-SAME: debug.name = "val0"
     %ct_0 = lwe.radd %ct, %ct : (!ct_L1, !ct_L1) -> !ct_L1
-    debug.validate %ct_0 {name = "val0"} : !ct_L1
+    debug.validate %ct_0 <name = "val0"> : !ct_L1
     return %ct_0 : !ct_L1
   }
 }

@@ -8,8 +8,8 @@
 
 // CHECK: @test_make_parameter
 func.func @test_make_parameter() -> !cheddar.parameter {
-  // CHECK: cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5]>
-  %p = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5]>} : !cheddar.parameter
+  // CHECK: cheddar.make_parameter <parameterSet = <logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5]>
+  %p = cheddar.make_parameter <parameterSet = <logN = 14, logScale = 45, mainPrimes = [1, 2, 3], auxPrimes = [4, 5]>> : !cheddar.parameter
   return %p : !cheddar.parameter
 }
 
@@ -17,8 +17,8 @@ func.func @test_make_parameter() -> !cheddar.parameter {
 // in and out, and the runtime's key-switching policy and hamming weights.
 // CHECK: @test_make_parameter_layout
 func.func @test_make_parameter_layout() -> !cheddar.parameter {
-  // CHECK: cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 13, logScale = 35, mainPrimes = [969146369, 1172439041, 958136321, 1070727169], auxPrimes = [964558849, 974258177], terminalPrimes = [30539777, 32899073], levelConfig = [0, 2, 2, 1, 4, 0], wordBits = 32, defaultEncryptionLevel = 1, additionalBase = [0, 1], defaultNumAux = 1, levelSpecificKs = true, maxKeySwitchAux = 2, maxLogPq = 2.162500e+02 : f64, denseHammingWeight = 128, sparseHammingWeight = 32>
-  %p = cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 13, logScale = 35, mainPrimes = [969146369, 1172439041, 958136321, 1070727169], auxPrimes = [964558849, 974258177], terminalPrimes = [30539777, 32899073], levelConfig = [0, 2, 2, 1, 4, 0], wordBits = 32, defaultEncryptionLevel = 1, additionalBase = [0, 1], defaultNumAux = 1, levelSpecificKs = true, maxKeySwitchAux = 2, maxLogPq = 216.25 : f64, denseHammingWeight = 128, sparseHammingWeight = 32>} : !cheddar.parameter
+  // CHECK: cheddar.make_parameter <parameterSet = <logN = 13, logScale = 35, mainPrimes = [969146369, 1172439041, 958136321, 1070727169], auxPrimes = [964558849, 974258177], terminalPrimes = [30539777, 32899073], levelConfig = [0, 2, 2, 1, 4, 0], wordBits = 32, defaultEncryptionLevel = 1, additionalBase = [0, 1], defaultNumAux = 1, levelSpecificKs = true, maxKeySwitchAux = 2, maxLogPq = 2.162500e+02 : f64, denseHammingWeight = 128, sparseHammingWeight = 32>
+  %p = cheddar.make_parameter <parameterSet = <logN = 13, logScale = 35, mainPrimes = [969146369, 1172439041, 958136321, 1070727169], auxPrimes = [964558849, 974258177], terminalPrimes = [30539777, 32899073], levelConfig = [0, 2, 2, 1, 4, 0], wordBits = 32, defaultEncryptionLevel = 1, additionalBase = [0, 1], defaultNumAux = 1, levelSpecificKs = true, maxKeySwitchAux = 2, maxLogPq = 216.25 : f64, denseHammingWeight = 128, sparseHammingWeight = 32>> : !cheddar.parameter
   return %p : !cheddar.parameter
 }
 
@@ -28,18 +28,18 @@ func.func @test_make_parameter_layout() -> !cheddar.parameter {
 func.func @test_relinearize_from_map(%ctx: !cheddar.context, %evk: !cheddar.evk_map, %a: tensor<!cheddar.ciphertext>, %b: tensor<!cheddar.ciphertext>, %out: tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext> {
   // CHECK: cheddar.hmult
   // CHECK-SAME: level = 2
-  %0 = cheddar.hmult %ctx, %a, %b, %evk, %out {level = 2 : i64, rescale = true} : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %0 = cheddar.hmult %ctx, %a, %b, %evk, %out <level = 2 : i64, rescale = true> : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   // CHECK: cheddar.relinearize
   // CHECK-SAME: level = 1
-  %1 = cheddar.relinearize %ctx, %0, %evk, %out {level = 1 : i64} : (!cheddar.context, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %1 = cheddar.relinearize %ctx, %0, %evk, %out <level = 1 : i64> : (!cheddar.context, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %1 : tensor<!cheddar.ciphertext>
 }
 
 // CHECK: @test_create_boot_context
 func.func @test_create_boot_context(%params: !cheddar.parameter, %init: tensor<!cheddar.boot_context>) -> tensor<!cheddar.boot_context> {
   // CHECK: cheddar.create_boot_context
-  // CHECK-SAME: config = #cheddar.bootstrap_config<numCtsLevels = 5, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 7, evalMod = <type = "cos_hk_even", degree = 26, interval = 16, logIntervalReduction = 3, invDegree = 3, invType = "cheby", invInterval = 2.500000e-01 : f64>>
-  %ctx = cheddar.create_boot_context %params, %init {config = #cheddar.bootstrap_config<numCtsLevels = 5, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 7, evalMod = #cheddar.eval_mod<type = "cos_hk_even", degree = 26, interval = 16, logIntervalReduction = 3, invDegree = 3, invType = "cheby", invInterval = 0.25 : f64>>} : (!cheddar.parameter, tensor<!cheddar.boot_context>) -> tensor<!cheddar.boot_context>
+  // CHECK-SAME: config = <numCtsLevels = 5, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 7, evalMod = <type = "cos_hk_even", degree = 26, interval = 16, logIntervalReduction = 3, invDegree = 3, invType = "cheby", invInterval = 2.500000e-01 : f64>>
+  %ctx = cheddar.create_boot_context %params, %init <config = <numCtsLevels = 5, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 7, evalMod = <type = "cos_hk_even", degree = 26, interval = 16, logIntervalReduction = 3, invDegree = 3, invType = "cheby", invInterval = 0.25 : f64>>> : (!cheddar.parameter, tensor<!cheddar.boot_context>) -> tensor<!cheddar.boot_context>
   return %ctx : tensor<!cheddar.boot_context>
 }
 
@@ -90,7 +90,7 @@ func.func @test_prepare_rot_key(%ui: tensor<!cheddar.user_interface>) -> tensor<
   // CHECK: cheddar.prepare_rot_key
   // CHECK-SAME: distance = 3
   // CHECK-SAME: maxLevel = 10
-  %ui2 = cheddar.prepare_rot_key %ui {distance = 3 : i64, maxLevel = 10 : i64} : (tensor<!cheddar.user_interface>) -> tensor<!cheddar.user_interface>
+  %ui2 = cheddar.prepare_rot_key %ui <distance = 3 : i64, maxLevel = 10 : i64> : (tensor<!cheddar.user_interface>) -> tensor<!cheddar.user_interface>
   return %ui2 : tensor<!cheddar.user_interface>
 }
 
@@ -99,17 +99,17 @@ func.func @test_prepare_rot_key(%ui: tensor<!cheddar.user_interface>) -> tensor<
 func.func @test_prepare_rot_key_with_context(%ctx: tensor<!cheddar.context>, %ui: tensor<!cheddar.user_interface>) -> tensor<!cheddar.user_interface> {
   // CHECK: cheddar.prepare_rot_key
   // CHECK-SAME: distance = 3
-  %ui2 = cheddar.prepare_rot_key %ctx, %ui {distance = 3 : i64, maxLevel = 10 : i64} : (tensor<!cheddar.context>, tensor<!cheddar.user_interface>) -> tensor<!cheddar.user_interface>
+  %ui2 = cheddar.prepare_rot_key %ctx, %ui <distance = 3 : i64, maxLevel = 10 : i64> : (tensor<!cheddar.context>, tensor<!cheddar.user_interface>) -> tensor<!cheddar.user_interface>
   return %ui2 : tensor<!cheddar.user_interface>
 }
 
 // CHECK: @test_prepare_linear_transform_keys
 func.func @test_prepare_linear_transform_keys(%ctx: tensor<!cheddar.context>, %ui: tensor<!cheddar.user_interface>) -> tensor<!cheddar.user_interface> {
   // CHECK: cheddar.prepare_linear_transform_keys
-  // CHECK-SAME: diagonal_indices = array<i32: 0, 3>
-  // CHECK-SAME: level = 1
+  // CHECK-SAME: diagonal_indices = [0, 3]
   // CHECK-SAME: width = 8
-  %ui2 = cheddar.prepare_linear_transform_keys %ctx, %ui {diagonal_indices = array<i32: 0, 3>, width = 8 : i64, level = 1 : i64} : (tensor<!cheddar.context>, tensor<!cheddar.user_interface>) -> tensor<!cheddar.user_interface>
+  // CHECK-SAME: level = 1
+  %ui2 = cheddar.prepare_linear_transform_keys %ctx, %ui <diagonal_indices = [0, 3], width = 8 : i64, level = 1 : i64> : (tensor<!cheddar.context>, tensor<!cheddar.user_interface>) -> tensor<!cheddar.user_interface>
   return %ui2 : tensor<!cheddar.user_interface>
 }
 
@@ -122,7 +122,7 @@ func.func @test_encode(
     %out: tensor<!cheddar.plaintext>) -> tensor<!cheddar.plaintext> {
   // CHECK: cheddar.encode
   // CHECK-SAME: level = 5
-  %pt = cheddar.encode %enc, %msg, %out {level = 5 : i64, logScale = 37 : i64} : (!cheddar.encoder, tensor<4xf64>, tensor<!cheddar.plaintext>) -> tensor<!cheddar.plaintext>
+  %pt = cheddar.encode %enc, %msg, %out <level = 5 : i64, logScale = 37 : i64> : (!cheddar.encoder, tensor<4xf64>, tensor<!cheddar.plaintext>) -> tensor<!cheddar.plaintext>
   return %pt : tensor<!cheddar.plaintext>
 }
 
@@ -133,7 +133,7 @@ func.func @test_encode_constant(
     %out: tensor<!cheddar.constant>) -> tensor<!cheddar.constant> {
   // CHECK: cheddar.encode_constant
   // CHECK-SAME: level = 3
-  %c = cheddar.encode_constant %enc, %val, %out {level = 3 : i64} : (!cheddar.encoder, f64, tensor<!cheddar.constant>) -> tensor<!cheddar.constant>
+  %c = cheddar.encode_constant %enc, %val, %out <level = 3 : i64> : (!cheddar.encoder, f64, tensor<!cheddar.constant>) -> tensor<!cheddar.constant>
   return %c : tensor<!cheddar.constant>
 }
 
@@ -288,7 +288,7 @@ func.func @test_level_down(
     %out: tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext> {
   // CHECK: cheddar.level_down
   // CHECK-SAME: targetLevel = 3
-  %result = cheddar.level_down %ctx, %ct, %out {targetLevel = 3 : i64} : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %result = cheddar.level_down %ctx, %ct, %out <targetLevel = 3 : i64> : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
 
@@ -326,7 +326,7 @@ func.func @test_hmult(
     %key: !cheddar.eval_key,
     %out: tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext> {
   // CHECK: cheddar.hmult
-  %result = cheddar.hmult %ctx, %ct0, %ct1, %key, %out {rescale = true} : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, !cheddar.eval_key, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %result = cheddar.hmult %ctx, %ct0, %ct1, %key, %out <rescale = true> : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, !cheddar.eval_key, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
 
@@ -339,7 +339,7 @@ func.func @test_hmult_no_rescale(
     %out: tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext> {
   // CHECK: cheddar.hmult
   // CHECK-SAME: rescale = false
-  %result = cheddar.hmult %ctx, %ct0, %ct1, %key, %out {rescale = false} : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, !cheddar.eval_key, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %result = cheddar.hmult %ctx, %ct0, %ct1, %key, %out <rescale = false> : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, !cheddar.eval_key, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
 
@@ -351,7 +351,7 @@ func.func @test_hrot_static(
     %out: tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext> {
   // CHECK: cheddar.hrot
   // CHECK-SAME: static_distance = 5
-  %result = cheddar.hrot %ctx, %evk, %ct, %out {level = 8 : i64, static_distance = 5 : i64} : (!cheddar.context, !cheddar.evk_map, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %result = cheddar.hrot %ctx, %evk, %ct, %out <level = 8 : i64, static_distance = 5 : i64> : (!cheddar.context, !cheddar.evk_map, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
 
@@ -363,7 +363,7 @@ func.func @test_hrot_dynamic(
     %out: tensor<!cheddar.ciphertext>,
     %dist: index) -> tensor<!cheddar.ciphertext> {
   // CHECK: cheddar.hrot
-  %result = cheddar.hrot %ctx, %evk, %ct, %out, %dist {level = 7 : i64} : (!cheddar.context, !cheddar.evk_map, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, index) -> tensor<!cheddar.ciphertext>
+  %result = cheddar.hrot %ctx, %evk, %ct, %out, %dist <level = 7 : i64> : (!cheddar.context, !cheddar.evk_map, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, index) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
 
@@ -376,7 +376,7 @@ func.func @test_hrot_add(
     %out: tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext> {
   // CHECK: cheddar.hrot_add
   // CHECK-SAME: distance = 3
-  %result = cheddar.hrot_add %ctx, %evk, %ct0, %ct1, %out {distance = 3 : i64, level = 6 : i64} : (!cheddar.context, !cheddar.evk_map, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %result = cheddar.hrot_add %ctx, %evk, %ct0, %ct1, %out <distance = 3 : i64, level = 6 : i64> : (!cheddar.context, !cheddar.evk_map, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
 
@@ -435,12 +435,12 @@ func.func @test_linear_transform(
     %diags: tensor<4x4xf64>,
     %out: tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext> {
   // CHECK: cheddar.linear_transform
-  // CHECK-SAME: bs = 2
-  // CHECK-SAME: diagonal_indices = array<i32: 0, 1>
-  // CHECK-SAME: gs = 1
+  // CHECK-SAME: diagonal_indices = [0, 1]
+  // CHECK-SAME: source_row_indices = [1, 3]
   // CHECK-SAME: level = 5
-  // CHECK-SAME: source_row_indices = array<i32: 1, 3>
-  %result = cheddar.linear_transform %ctx, %ct, %evk, %diags, %out {diagonal_indices = array<i32: 0, 1>, source_row_indices = array<i32: 1, 3>, level = 5 : i64, bs = 2 : i64, gs = 1 : i64} : (!cheddar.context, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<4x4xf64>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  // CHECK-SAME: bs = 2
+  // CHECK-SAME: gs = 1
+  %result = cheddar.linear_transform %ctx, %ct, %evk, %diags, %out <diagonal_indices = [0, 1], source_row_indices = [1, 3], level = 5 : i64, bs = 2 : i64, gs = 1 : i64> : (!cheddar.context, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<4x4xf64>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
 
@@ -453,7 +453,7 @@ func.func @test_eval_poly(
   // CHECK: cheddar.eval_poly
   // CHECK-SAME: coefficients = [1.000000e+00, 2.000000e+00, 3.000000e+00]
   // CHECK-SAME: levelConsumption = 2
-  %result = cheddar.eval_poly %ctx, %ct, %evk, %out {coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64} : (!cheddar.context, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %result = cheddar.eval_poly %ctx, %ct, %evk, %out <coefficients = [1.0 : f64, 2.0 : f64, 3.0 : f64], levelConsumption = 2 : i64> : (!cheddar.context, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
   return %result : tensor<!cheddar.ciphertext>
 }
 
