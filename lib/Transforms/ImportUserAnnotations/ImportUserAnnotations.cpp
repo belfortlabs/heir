@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 
 #include "llvm/include/llvm/ADT/DenseMap.h"              // from @llvm-project
+#include "llvm/include/llvm/ADT/STLExtras.h"             // from @llvm-project
+#include "llvm/include/llvm/ADT/STLFunctionalExtras.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
@@ -11,6 +14,7 @@
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"      // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinTypes.h"           // from @llvm-project
+#include "mlir/include/mlir/IR/Diagnostics.h"            // from @llvm-project
 #include "mlir/include/mlir/IR/Matchers.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/Value.h"                  // from @llvm-project
 #include "mlir/include/mlir/IR/Visitors.h"               // from @llvm-project
@@ -32,12 +36,35 @@ struct Range {
   double upper;
 };
 
-// The range an annotation gives, if it has both bounds.
-std::optional<Range> rangeOf(DictionaryAttr annotation) {
-  auto lower = annotation.getAs<FloatAttr>(kDomainLower);
-  auto upper = annotation.getAs<FloatAttr>(kDomainUpper);
-  if (!lower || !upper) return std::nullopt;
-  return Range{lower.getValueAsDouble(), upper.getValueAsDouble()};
+// The value of a bound, if it is a number.
+std::optional<double> boundOf(Attribute bound) {
+  if (auto value = dyn_cast<FloatAttr>(bound)) return value.getValueAsDouble();
+  if (auto value = dyn_cast<IntegerAttr>(bound))
+    return value.getValue().roundToDouble(!value.getType().isUnsignedInteger());
+  return std::nullopt;
+}
+
+// The range an annotation gives, if it gives one. An annotation with only one
+// bound, or with a bound that is not a number, is an error. `emitError`
+// starts the error message with the annotation it is about.
+FailureOr<std::optional<Range>> rangeOf(
+    DictionaryAttr annotation,
+    llvm::function_ref<InFlightDiagnostic()> emitError) {
+  Attribute lower = annotation.get(kDomainLower);
+  Attribute upper = annotation.get(kDomainUpper);
+  if (!lower && !upper) return std::optional<Range>();
+  if (!lower || !upper) {
+    emitError() << " to have both " << kDomainLower << " and " << kDomainUpper;
+    return failure();
+  }
+  std::optional<double> lowerValue = boundOf(lower);
+  std::optional<double> upperValue = boundOf(upper);
+  if (!lowerValue || !upperValue) {
+    emitError() << " to have a number as " << kDomainLower << " and as "
+                << kDomainUpper;
+    return failure();
+  }
+  return std::optional<Range>(Range{*lowerValue, *upperValue});
 }
 
 // The value a scalar of a generic's body has in every iteration, if it is a
@@ -193,15 +220,18 @@ struct ImportUserAnnotations
                << "expected the " << kUserAttr << " attribute of argument " << i
                << " to be a dictionary";
       }
+      FailureOr<std::optional<Range>> range = rangeOf(annotation, [&] {
+        return func.emitOpError() << "expected the " << kUserAttr
+                                  << " attribute of argument " << i;
+      });
+      if (failed(range)) return failure();
       for (NamedAttribute entry : annotation) {
         StringRef name = entry.getName().getValue();
         if (name == kDomainLower || name == kDomainUpper) continue;
         func.setArgAttr(i, entry.getName(), entry.getValue());
       }
-      if (!func.isExternal()) {
-        if (std::optional<Range> range = rangeOf(annotation))
-          ranges.insert({func.getArgument(i), *range});
-      }
+      if (*range && !func.isExternal())
+        ranges.insert({func.getArgument(i), **range});
       func.removeArgAttr(i, builder.getStringAttr(kUserAttr));
     }
 
@@ -229,9 +259,16 @@ struct ImportUserAnnotations
         return;
       }
       for (unsigned i = 0; i < annotations.size(); ++i) {
-        if (std::optional<Range> range =
-                rangeOf(cast<DictionaryAttr>(annotations[i])))
-          ranges.insert({op->getResult(i), *range});
+        FailureOr<std::optional<Range>> range =
+            rangeOf(cast<DictionaryAttr>(annotations[i]), [&] {
+              return op->emitOpError() << "expected the " << kUserAttr
+                                       << " attribute of result " << i;
+            });
+        if (failed(range)) {
+          result = failure();
+          return;
+        }
+        if (*range) ranges.insert({op->getResult(i), **range});
       }
       op->removeAttr(kUserAttr);
     });

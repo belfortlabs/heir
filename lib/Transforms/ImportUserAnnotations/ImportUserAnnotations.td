@@ -13,11 +13,13 @@ def ImportUserAnnotations : Pass<"import-user-annotations", "ModuleOp"> {
     This pass moves the entries of an argument's dictionary to attributes of
     the argument, so that `{mlir.user = {secret.secret}}` becomes
     `{secret.secret}`. The entries `domain_lower` and `domain_upper` give the
-    range of a value. They are set on each linalg operation that takes the
-    value as an operand, which is where the passes that approximate a function
-    read the domain of its input. An operation with several annotated operands
-    gets the smallest range that contains all of them, and one that already
-    has a domain keeps it. All `mlir.user` attributes are removed.
+    range of a value. Each is a float or an integer, and an annotation with
+    only one of them is an error. They are set on each linalg operation that
+    takes the value as an operand, which is where the passes that approximate
+    a function read the domain of its input. An operation with several
+    annotated operands gets the smallest range that contains all of them, and
+    one that already has a domain keeps it. All `mlir.user` attributes are
+    removed.
 
     Later passes copy the domain of a `linalg.generic` or `linalg.map` to the
     operations in its body. Such an operation therefore gets no domain if an
