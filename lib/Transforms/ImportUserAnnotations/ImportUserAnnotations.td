@@ -19,6 +19,13 @@ def ImportUserAnnotations : Pass<"import-user-annotations", "ModuleOp"> {
     gets the smallest range that contains all of them, and one that already
     has a domain keeps it. All `mlir.user` attributes are removed.
 
+    Later passes copy the domain of a `linalg.generic` or `linalg.map` to the
+    operations in its body. Such an operation therefore gets no domain if an
+    operation in its body other than an addition, subtraction or
+    multiplication reads a value that is not an annotated input or a
+    constant. An example is the `tanh` of a GELU, which reads a polynomial of
+    the input and not the input.
+
     torch-mlir exports a clamp as a maximum with a constant followed by a
     minimum with a constant, and only the input of the first is a value the
     user can annotate. The result of a maximum or minimum of an annotated

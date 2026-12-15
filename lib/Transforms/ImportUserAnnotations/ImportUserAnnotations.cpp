@@ -10,8 +10,10 @@
 #include "mlir/include/mlir/IR/Attributes.h"             // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"      // from @llvm-project
+#include "mlir/include/mlir/IR/BuiltinTypes.h"           // from @llvm-project
 #include "mlir/include/mlir/IR/Matchers.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/Value.h"                  // from @llvm-project
+#include "mlir/include/mlir/IR/Visitors.h"               // from @llvm-project
 
 namespace mlir {
 namespace heir {
@@ -131,6 +133,43 @@ std::optional<Range> clampedRange(linalg::GenericOp generic,
   return std::nullopt;
 }
 
+// Whether a scalar of a linalg operation's body is in the range of the
+// operation's annotated inputs: an input with a range, an input that is a
+// constant, or a constant.
+bool isInputOrConstant(linalg::LinalgOp op, Value scalar,
+                       const llvm::DenseMap<Value, Range>& ranges) {
+  if (auto arg = dyn_cast<BlockArgument>(scalar)) {
+    if (arg.getOwner() != op.getBlock() ||
+        arg.getArgNumber() >= op.getNumDpsInputs())
+      return false;
+    Value input = op.getDpsInputOperand(arg.getArgNumber())->get();
+    return ranges.contains(input) || matchPattern(input, m_Constant());
+  }
+  return matchPattern(scalar, m_Constant());
+}
+
+// Whether the range of a linalg operation's inputs is a domain for every
+// operation in its body that reads a domain. Passes such as
+// LinalgCanonicalizations and ActivationCanonicalizations copy the domain of a
+// generic to the operations in its body. An operation that reads a value the
+// body computes, such as the tanh of a GELU, must not get the range of the
+// generic's inputs. Additions, subtractions and multiplications read no domain.
+bool isDomainOfBody(linalg::LinalgOp op,
+                    const llvm::DenseMap<Value, Range>& ranges) {
+  WalkResult result = op.getBlock()->walk([&](Operation* inner) {
+    if (isa<linalg::YieldOp, arith::ConstantOp, arith::AddFOp, arith::SubFOp,
+            arith::MulFOp, arith::NegFOp>(inner))
+      return WalkResult::advance();
+    for (Value operand : inner->getOperands()) {
+      if (isa<FloatType>(operand.getType()) &&
+          !isInputOrConstant(op, operand, ranges))
+        return WalkResult::interrupt();
+    }
+    return WalkResult::advance();
+  });
+  return !result.wasInterrupted();
+}
+
 struct ImportUserAnnotations
     : impl::ImportUserAnnotationsBase<ImportUserAnnotations> {
   using ImportUserAnnotationsBase::ImportUserAnnotationsBase;
@@ -203,8 +242,14 @@ struct ImportUserAnnotations
   // operands.
   void setDomain(Operation* op, const llvm::DenseMap<Value, Range>& ranges,
                  Builder& builder) {
-    if (!isa<linalg::LinalgOp>(op)) return;
+    auto linalgOp = dyn_cast<linalg::LinalgOp>(op);
+    if (!linalgOp) return;
     if (op->hasAttr(kDomainLower) || op->hasAttr(kDomainUpper)) return;
+    // Only these operations give their domain to the operations in their
+    // body.
+    if (isa<linalg::GenericOp, linalg::MapOp>(op) &&
+        !isDomainOfBody(linalgOp, ranges))
+      return;
     std::optional<Range> domain;
     for (Value operand : op->getOperands()) {
       auto it = ranges.find(operand);
