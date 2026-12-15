@@ -747,12 +747,19 @@ def Cheddar_BootOp : Cheddar_DpsOp<"boot", [ResetsMulDepthOpInterface]> {
     Requires a `!cheddar.boot_context` (not a plain `!cheddar.context`): `Boot`
     is a BootContext method, so this op statically guarantees the context it
     runs on is a BootContext and the emitter needs no downcast.
+
+    With `level` (Cyclops only), the bootstrap lands at that level, below the
+    context's own output level, through the context's lower-output-level
+    profile: boot_ctx->GetOutputLevelProfile(level)->Boot(res, input,
+    evk_map). The parameter set must come from a Cyclops bootstrap family
+    that has a profile for the level.
   }];
   let arguments = (ins
     Cheddar_BootContext:$ctx,
     Cheddar_CtLike:$input,
     Cheddar_EvkMap:$evkMap,
-    Cheddar_CtLike:$output
+    Cheddar_CtLike:$output,
+    OptionalAttr<I64Attr>:$level
   );
   let results = (outs Cheddar_CtResult:$result);
 }

@@ -463,11 +463,16 @@ struct ConvertCKKSLevelReduceOp
 };
 
 struct ConvertCKKSBootstrapOp : public OpConversionPattern<ckks::BootstrapOp> {
-  using OpConversionPattern::OpConversionPattern;
+  ConvertCKKSBootstrapOp(const TypeConverter& converter, MLIRContext* context,
+                         bool useCyclopsRuntime)
+      : OpConversionPattern(converter, context),
+        useCyclopsRuntime(useCyclopsRuntime) {}
+
   LogicalResult matchAndRewrite(
       ckks::BootstrapOp op, OpAdaptor adaptor,
       ConversionPatternRewriter& rewriter) const override {
-    if (op.getTargetLevel())
+    // Only Cyclops bootstraps to a level below its profile's output level.
+    if (op.getTargetLevel() && !useCyclopsRuntime)
       return rewriter.notifyMatchFailure(
           op,
           "bootstrap target levels must be resolved before CHEDDAR lowering");
@@ -478,12 +483,15 @@ struct ConvertCKKSBootstrapOp : public OpConversionPattern<ckks::BootstrapOp> {
     Type resultTy = typeConverter->convertType(op.getOutput().getType());
     Value dest =
         makeReusableDest(rewriter, op.getLoc(), resultTy, adaptor.getInput());
-    auto result =
-        cheddar::BootOp::create(rewriter, op.getLoc(), resultTy, ctx.value(),
-                                adaptor.getInput(), evkMap.value(), dest);
+    auto result = cheddar::BootOp::create(
+        rewriter, op.getLoc(), resultTy, ctx.value(), adaptor.getInput(),
+        evkMap.value(), dest, op.getTargetLevelAttr());
     rewriter.replaceOp(op, result);
     return success();
   }
+
+ private:
+  bool useCyclopsRuntime;
 };
 
 // Encode at the level and logarithmic scale chosen by the upstream CKKS scale
@@ -1529,13 +1537,14 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
     patterns.add<ConvertDebugFuncDecl, ConvertDebugCall>(typeConverter, context,
                                                          useCyclopsRuntime);
 
-    patterns.add<ConvertCKKSAddOp, ConvertCKKSSubOp, ConvertCKKSMulOp,
-                 ConvertCKKSAddPlainOp, ConvertCKKSSubPlainOp,
-                 ConvertCKKSMulPlainOp, ConvertCKKSNegateOp,
-                 ConvertCKKSRescaleOp, ConvertCKKSRotateOp,
-                 ConvertCKKSLevelReduceOp, ConvertCKKSBootstrapOp>(
-        typeConverter, context);
-    patterns.add<ConvertCKKSRelinOp>(typeConverter, context, useCyclopsRuntime);
+    patterns
+        .add<ConvertCKKSAddOp, ConvertCKKSSubOp, ConvertCKKSMulOp,
+             ConvertCKKSAddPlainOp, ConvertCKKSSubPlainOp,
+             ConvertCKKSMulPlainOp, ConvertCKKSNegateOp, ConvertCKKSRescaleOp,
+             ConvertCKKSRotateOp, ConvertCKKSLevelReduceOp>(typeConverter,
+                                                            context);
+    patterns.add<ConvertCKKSRelinOp, ConvertCKKSBootstrapOp>(
+        typeConverter, context, useCyclopsRuntime);
     patterns.add<ConvertRAddOp, ConvertRSubOp, ConvertRMulOp, ConvertRNegateOp,
                  ConvertRAddPlainOp, ConvertRSubPlainOp, ConvertRMulPlainOp>(
         typeConverter, context);

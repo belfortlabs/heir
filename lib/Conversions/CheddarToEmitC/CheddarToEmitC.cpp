@@ -671,6 +671,33 @@ struct ConvertCreateBootContext
   }
 };
 
+// cheddar.boot: the context's own bootstrap, or with a level the bootstrap
+// of its profile landing at that level, which Cyclops builds once and caches.
+struct ConvertBoot : public OpConversionPattern<cheddar::BootOp> {
+  using OpConversionPattern::OpConversionPattern;
+  LogicalResult matchAndRewrite(
+      cheddar::BootOp op, OpAdaptor adaptor,
+      ConversionPatternRewriter& rewriter) const override {
+    if (!op.getLevel()) {
+      emitOutParamCall(rewriter, op.getLoc(), adaptor.getCtx(), "Boot",
+                       adaptor.getOutput(),
+                       ValueRange{adaptor.getInput(), adaptor.getEvkMap()});
+      rewriter.eraseOp(op);
+      return success();
+    }
+    markDestination(
+        VerbatimOp::create(rewriter, op.getLoc(),
+                           "{}->GetOutputLevelProfile(" +
+                               std::to_string(*op.getLevel()) +
+                               ")->Boot({}, {}, {});",
+                           ValueRange{adaptor.getCtx(), adaptor.getOutput(),
+                                      adaptor.getInput(), adaptor.getEvkMap()}),
+        1);
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
 struct ConvertPrepareBootstrap
     : public OpConversionPattern<cheddar::PrepareBootstrapOp> {
   using OpConversionPattern::OpConversionPattern;
@@ -2128,9 +2155,9 @@ struct CheddarToEmitCDialectInterface : public ConvertToEmitCPatternInterface {
 
     patterns.add<
         ConvertMakeParameter, ConvertPrepareRotKey, ConvertCreateBootContext,
-        ConvertPrepareBootstrap, ConvertPrepareBootstrapContext, ConvertEncode,
-        ConvertEncodeConstant, ConvertDecode, ConvertHRot, ConvertHRotAdd,
-        ConvertHConj, ConvertHConjAdd, ConvertLinearTransform,
+        ConvertBoot, ConvertPrepareBootstrap, ConvertPrepareBootstrapContext,
+        ConvertEncode, ConvertEncodeConstant, ConvertDecode, ConvertHRot,
+        ConvertHRotAdd, ConvertHConj, ConvertHConjAdd, ConvertLinearTransform,
         ConvertPrepareLinearTransform, ConvertApplyPreparedLinearTransform,
         ConvertEvalPoly, ConvertPrepareMaxPool, ConvertPrepareMaxPool2d,
         ConvertApplyPreparedMaxPool, ConvertPrepareLinearTransformKeys,
@@ -2171,7 +2198,6 @@ struct CheddarToEmitCDialectInterface : public ConvertToEmitCPatternInterface {
     addDps("Encrypt", cheddar::EncryptOp{});
     addDps("Decrypt", cheddar::DecryptOp{});
     addDps("MadUnsafe", cheddar::MadUnsafeOp{});
-    addDps("Boot", cheddar::BootOp{});
     addDps("LevelDown", cheddar::LevelDownOp{}, [](cheddar::LevelDownOp op) {
       return intLit(op.getTargetLevelAttr());
     });
