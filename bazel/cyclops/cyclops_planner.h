@@ -1,10 +1,9 @@
 #ifndef BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 #define BAZEL_CYCLOPS_CYCLOPS_PLANNER_H_
 
-// The functions of Cyclops' planner/include/cyclops_planner.h (on branch
-// mdgrs/maxpool2d-capi, which adds the MaxPool2d functions to Cyclops main
-// e4207998), and the constants HEIR uses, for loading the planner at run time.
-// Pin a Cyclops main commit when the branch is merged.
+// The functions of Cyclops' planner/include/cyclops_planner.h at Cyclops main
+// 6caea7b8, which adds the MaxPool2d functions, and the constants HEIR uses,
+// for loading the planner at run time.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
 

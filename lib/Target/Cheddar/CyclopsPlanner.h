@@ -34,7 +34,7 @@ namespace cheddar {
 
 // The MaxPool functions, which only a planner with MaxPool support has. Only a
 // program with a max pool needs them. The key function takes the bootstrap
-// circuit since Cyclops branch mdgrs/maxpool2d-capi; an older planner has
+// circuit since Cyclops main 6caea7b8; an older planner has
 // cyclops_add_max_pool_required_keys instead, and HEIR does not load it.
 #define CYCLOPS_PLANNER_MAX_POOL_FUNCTIONS(X) \
   X(cyclops_default_max_pool_config) \
