@@ -1,6 +1,7 @@
 #include "lib/Transforms/ImportUserAnnotations/ImportUserAnnotations.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <optional>
 #include <utility>
@@ -67,6 +68,14 @@ FailureOr<std::optional<Range>> rangeOf(
     return failure();
   }
   return std::optional<Range>(Range{*lowerValue, *upperValue});
+}
+
+// Whether a function is an activation that InlineActivations inlines. That
+// pass copies the attributes of a call to the operations of the activation.
+bool isActivation(StringRef name) {
+  if (name == "relu") return true;
+  return name.consume_front("relu_") && !name.empty() &&
+         llvm::all_of(name, ::isdigit);
 }
 
 // The value of all elements of a constant, if they have the same value.
@@ -358,13 +367,14 @@ struct ImportUserAnnotations
     return success();
   }
 
-  // Sets the domain of a linalg operation to the range of its annotated
-  // operands.
+  // Sets the domain of a linalg operation, or of a call to an activation, to
+  // the range of its annotated operands.
   void setDomain(Operation* op, const llvm::DenseMap<Value, Range>& ranges,
                  Builder& builder) {
-    auto linalgOp = dyn_cast<linalg::LinalgOp>(op);
-    if (!linalgOp) return;
     if (op->hasAttr(kDomainLower) || op->hasAttr(kDomainUpper)) return;
+    auto call = dyn_cast<func::CallOp>(op);
+    if (!isa<linalg::LinalgOp>(op) && !(call && isActivation(call.getCallee())))
+      return;
     std::optional<Range> domain;
     for (Value operand : op->getOperands()) {
       auto it = ranges.find(operand);
@@ -380,7 +390,7 @@ struct ImportUserAnnotations
     // Only these operations give their domain to the operations in their
     // body.
     if (isa<linalg::GenericOp, linalg::MapOp>(op) &&
-        !isDomainOfBody(linalgOp, *domain, ranges))
+        !isDomainOfBody(cast<linalg::LinalgOp>(op), *domain, ranges))
       return;
     op->setAttr(kDomainLower, builder.getF64FloatAttr(domain->lower));
     op->setAttr(kDomainUpper, builder.getF64FloatAttr(domain->upper));
