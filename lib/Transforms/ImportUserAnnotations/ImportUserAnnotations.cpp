@@ -9,9 +9,11 @@
 #include "llvm/include/llvm/ADT/DenseMap.h"              // from @llvm-project
 #include "llvm/include/llvm/ADT/STLExtras.h"             // from @llvm-project
 #include "llvm/include/llvm/ADT/STLFunctionalExtras.h"   // from @llvm-project
+#include "llvm/include/llvm/ADT/SmallPtrSet.h"           // from @llvm-project
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Math/IR/Math.h"      // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Attributes.h"             // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
@@ -186,6 +188,9 @@ std::optional<Range> rangeInBody(linalg::LinalgOp linalgOp, Value scalar,
   }
   Operation* op = scalar.getDefiningOp();
   if (!op || op->getBlock() != linalgOp.getBlock()) return std::nullopt;
+  // A conversion between float types keeps the value.
+  if (isa<arith::ExtFOp, arith::TruncFOp>(op))
+    return rangeInBody(linalgOp, op->getOperand(0), ranges);
   std::optional<MaxOrMin> clamp = matchMaxOrMin(op);
   if (!clamp) return std::nullopt;
 
@@ -261,25 +266,73 @@ std::optional<Range> derivedRange(Operation* op,
   return std::nullopt;
 }
 
+// A sigmoid as torch-mlir exports it: 1 / (1 + exp(-x)).
+// ActivationCanonicalizations replaces the division by math_ext.sigmoid(x),
+// which reads x and not the value the exponential reads.
+struct Sigmoid {
+  Value input;
+  Operation* exp;
+};
+
+std::optional<Sigmoid> matchSigmoid(Operation* op) {
+  auto div = dyn_cast<arith::DivFOp>(op);
+  if (!div || !matchPattern(div.getLhs(), m_OneFloat())) return std::nullopt;
+  auto add = div.getRhs().getDefiningOp<arith::AddFOp>();
+  if (!add || !matchPattern(add.getRhs(), m_OneFloat())) return std::nullopt;
+  auto exp = add.getLhs().getDefiningOp<math::ExpOp>();
+  // An exponential with another use stays in the body after the rewrite.
+  if (!exp || !exp->hasOneUse()) return std::nullopt;
+  auto neg = exp.getOperand().getDefiningOp<arith::NegFOp>();
+  if (!neg) return std::nullopt;
+  return Sigmoid{neg.getOperand(), exp.getOperation()};
+}
+
+// Whether a scalar is the running value of a reduction: an output of the
+// linalg operation.
+bool isAccumulator(linalg::LinalgOp op, Value scalar) {
+  auto arg = dyn_cast<BlockArgument>(scalar);
+  return arg && arg.getOwner() == op.getBlock() &&
+         arg.getArgNumber() >= op.getNumDpsInputs();
+}
+
 // Whether a domain contains every scalar that an operation in the body of a
 // linalg operation reads, if that operation can read a domain. Passes such as
 // LinalgCanonicalizations and ActivationCanonicalizations copy the domain of a
 // generic to the operations in its body. An operation that reads a value the
 // body computes, such as the tanh of a GELU, must not get the range of the
-// generic's inputs. The exception is the result of a clamp whose range is in
-// the domain. Additions, subtractions and multiplications read no domain.
+// generic's inputs. The exceptions are the result of a clamp or of a float
+// conversion whose range is in the domain, a sigmoid, which is read as one
+// function of its input, and the running value of a maximum or minimum
+// reduction, which is its initial value or an element of the input.
+// Additions, subtractions and multiplications read no domain.
 bool isDomainOfBody(linalg::LinalgOp op, Range domain,
                     const llvm::DenseMap<Value, Range>& ranges) {
+  auto inDomain = [&](Value scalar) {
+    if (constantAttrOf(op, scalar)) return true;
+    std::optional<Range> range = rangeInBody(op, scalar, ranges);
+    return range && range->lower >= domain.lower &&
+           range->upper <= domain.upper;
+  };
+  // The exponential of a sigmoid comes before its division.
+  llvm::SmallPtrSet<Operation*, 4> sigmoidExps;
+  op.getBlock()->walk([&](Operation* inner) {
+    if (std::optional<Sigmoid> sigmoid = matchSigmoid(inner))
+      sigmoidExps.insert(sigmoid->exp);
+  });
   WalkResult result = op.getBlock()->walk([&](Operation* inner) {
     if (isa<linalg::YieldOp, arith::ConstantOp, arith::AddFOp, arith::SubFOp,
-            arith::MulFOp, arith::NegFOp>(inner))
+            arith::MulFOp, arith::NegFOp>(inner) ||
+        sigmoidExps.contains(inner))
       return WalkResult::advance();
+    if (std::optional<Sigmoid> sigmoid = matchSigmoid(inner)) {
+      return inDomain(sigmoid->input) ? WalkResult::advance()
+                                      : WalkResult::interrupt();
+    }
+    bool isMaxOrMin = isa<arith::CmpFOp>(inner) || matchMaxOrMin(inner);
     for (Value operand : inner->getOperands()) {
-      if (!isa<FloatType>(operand.getType()) || constantAttrOf(op, operand))
-        continue;
-      std::optional<Range> range = rangeInBody(op, operand, ranges);
-      if (!range || range->lower < domain.lower || range->upper > domain.upper)
-        return WalkResult::interrupt();
+      if (!isa<FloatType>(operand.getType())) continue;
+      if (isMaxOrMin && isAccumulator(op, operand)) continue;
+      if (!inDomain(operand)) return WalkResult::interrupt();
     }
     return WalkResult::advance();
   });
@@ -390,8 +443,13 @@ struct ImportUserAnnotations
     // Only these operations give their domain to the operations in their
     // body.
     if (isa<linalg::GenericOp, linalg::MapOp>(op) &&
-        !isDomainOfBody(cast<linalg::LinalgOp>(op), *domain, ranges))
+        !isDomainOfBody(cast<linalg::LinalgOp>(op), *domain, ranges)) {
+      // Without a domain a function is approximated on a default interval.
+      op->emitWarning() << "the range of the annotated operands is not the "
+                           "domain of every operation in the body, so the "
+                           "operation gets no domain";
       return;
+    }
     op->setAttr(kDomainLower, builder.getF64FloatAttr(domain->lower));
     op->setAttr(kDomainUpper, builder.getF64FloatAttr(domain->upper));
   }

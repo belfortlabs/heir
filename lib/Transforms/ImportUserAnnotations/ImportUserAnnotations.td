@@ -27,8 +27,13 @@ def ImportUserAnnotations : Pass<"import-user-annotations", "ModuleOp"> {
     operations in its body. Such an operation therefore gets no domain if an
     operation in its body other than an addition, subtraction or
     multiplication reads a value that is not an annotated input, a constant,
-    or the result of a clamp whose range is in the domain. An example is the
-    `tanh` of a GELU, which reads a polynomial of the input and not the input.
+    or the result of a clamp or float conversion whose range is in the domain.
+    An example is the `tanh` of a GELU, which reads a polynomial of the input
+    and not the input. The pass emits a warning for such an operation. Two
+    bodies keep their domain: a sigmoid `1 / (1 + exp(-x))` of a value in the
+    domain, which ActivationCanonicalizations replaces by one function of
+    `x`, and a maximum or minimum reduction, whose running value is its
+    initial value or an element of the input.
 
     torch-mlir exports a clamp as a maximum with a constant followed by a
     minimum with a constant, in one generic or in two, and only the input of
