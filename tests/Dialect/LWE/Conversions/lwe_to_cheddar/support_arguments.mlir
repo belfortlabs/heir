@@ -19,8 +19,8 @@ module attributes {
   // CYCLOPS: cheddar.encode %[[CTX]], %[[ENC]]
   // CHECK: cheddar.encode %[[ENC]]
   func.func private @encode(%input: tensor<4xf64>) -> !pt {
-    %0 = lwe.rlwe_encode %input {encoding = #encoding, ring = #ring_f64,
-      level = 1 : i64, scale = 40 : i64} : tensor<4xf64> -> !pt
+    %0 = lwe.rlwe_encode %input <encoding = #encoding, ring = #ring_f64,
+      level = 1, scale = 40> : tensor<4xf64> -> !pt
     return %0 : !pt
   }
   // CYCLOPS: func.func private @forward(%[[CTX:[a-zA-Z0-9_]+]]: !client_context {cheddar.support = "client_context"}, %[[ENC:[a-zA-Z0-9_]+]]: !encoder {cheddar.support = "encoder"},
@@ -43,8 +43,8 @@ module attributes {
   // CHECK: func.func private @encode_existing(%[[ENC:[a-zA-Z0-9_]+]]: !encoder {cheddar.support = "encoder"}, %{{[^:]+}}: tensor<4xf64>)
   // CYCLOPS: func.func private @encode_existing(%[[CTX:[a-zA-Z0-9_]+]]: !client_context {cheddar.support = "client_context"}, %[[ENC:[a-zA-Z0-9_]+]]: !encoder {cheddar.support = "encoder"}, %{{[^:]+}}: tensor<4xf64>)
   func.func private @encode_existing(%encoder: !cheddar.encoder, %input: tensor<4xf64>) -> !pt {
-    %0 = lwe.rlwe_encode %input {encoding = #encoding, ring = #ring_f64,
-      level = 1 : i64, scale = 40 : i64} : tensor<4xf64> -> !pt
+    %0 = lwe.rlwe_encode %input <encoding = #encoding, ring = #ring_f64,
+      level = 1, scale = 40> : tensor<4xf64> -> !pt
     return %0 : !pt
   }
   // CHECK: func.func @forward_existing(%[[ENC:[a-zA-Z0-9_]+]]: !encoder {cheddar.support = "encoder"}, %[[INPUT:[a-zA-Z0-9_]+]]: tensor<4xf64>)

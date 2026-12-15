@@ -16,7 +16,7 @@ module attributes {
 } {
   func.func @main(%ctx: !boot_context, %ui: !ui, %ct: tensor<!ciphertext>, %evk: !evk_map) -> tensor<!ciphertext> {
     %rotDest = bufferization.alloc_tensor() : tensor<!ciphertext>
-    %rotated = cheddar.hrot %ctx, %evk, %ct, %rotDest {level = 13 : i64, static_distance = 7 : i64} : (!boot_context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
+    %rotated = cheddar.hrot %ctx, %evk, %ct, %rotDest <level = 13 : i64, static_distance = 7 : i64> : (!boot_context, !evk_map, tensor<!ciphertext>, tensor<!ciphertext>) -> tensor<!ciphertext>
     %dest = bufferization.alloc_tensor() : tensor<!ciphertext>
     %result = cheddar.boot %ctx, %rotated, %evk, %dest : (!boot_context, tensor<!ciphertext>, !evk_map, tensor<!ciphertext>) -> tensor<!ciphertext>
     return %result : tensor<!ciphertext>
@@ -29,7 +29,7 @@ module attributes {
 // CONFIG-SAME: denseHammingWeight = 32768
 // CONFIG-SAME: sparseHammingWeight = 32
 // CONFIG: cheddar.create_boot_context
-// CONFIG-SAME: config = #cheddar.bootstrap_config<numCtsLevels = 4, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 8>
+// CONFIG-SAME: config = <numCtsLevels = 4, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 8>
 // CONFIG: func.func @main__keygen
 // CONFIG: cheddar.create_user_interface
 // CONFIG: cheddar.prepare_rot_key

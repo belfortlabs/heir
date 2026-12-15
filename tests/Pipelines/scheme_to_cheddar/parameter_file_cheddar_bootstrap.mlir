@@ -8,12 +8,12 @@
 // BootContext requires, and the message ratio is derived from the file's
 // q0 headroom (floor(15.0 - 2) = 13).
 
-// CHECK: cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 16, logScale = 35
+// CHECK: cheddar.make_parameter <parameterSet = <logN = 16, logScale = 35
 // CHECK-SAME: wordBits = 32
 // CHECK-SAME: defaultEncryptionLevel = 19
 // CHECK-SAME: sparseHammingWeight = 32>
 // CHECK: cheddar.create_boot_context
-// CHECK-SAME: config = #cheddar.bootstrap_config<numCtsLevels = 4, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 13>
+// CHECK-SAME: config = <numCtsLevels = 4, numStcLevels = 3, numEvalModLevels = 8, logMessageRatio = 13>
 
 // SOURCE: using word = std::uint32_t;
 // SOURCE: BootContext<word>::Create(cheddar_param, BootParameter(cheddar_param.max_level_, 4, 3, 13));

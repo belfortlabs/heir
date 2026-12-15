@@ -26,9 +26,9 @@ module attributes {backend.cheddar, cheddar.P = array<i64: 1152921504606994433>,
     %cst = arith.constant dense<2.000000e+00> : tensor<1024xf32>
     %cst_0 = arith.constant dense<5.000000e-01> : tensor<1024xf32>
     %d_pt = tensor.empty() : tensor<!plaintext>
-    %pt = cheddar.encode %encoder, %cst, %d_pt {level = 1 : i64} : (!encoder, tensor<1024xf32>, tensor<!plaintext>) -> tensor<!plaintext>
+    %pt = cheddar.encode %encoder, %cst, %d_pt <level = 1 : i64> : (!encoder, tensor<1024xf32>, tensor<!plaintext>) -> tensor<!plaintext>
     %d_pt_0 = tensor.empty() : tensor<!plaintext>
-    %pt_1 = cheddar.encode %encoder, %cst_0, %d_pt_0 {level = 0 : i64} : (!encoder, tensor<1024xf32>, tensor<!plaintext>) -> tensor<!plaintext>
+    %pt_1 = cheddar.encode %encoder, %cst_0, %d_pt_0 <level = 0 : i64> : (!encoder, tensor<1024xf32>, tensor<!plaintext>) -> tensor<!plaintext>
     %e0 = tensor.empty() : tensor<1x!plaintext>
     %from_elements = tensor.insert_slice %pt_1 into %e0[0] [1] [1] : tensor<!plaintext> into tensor<1x!plaintext>
     %e1 = tensor.empty() : tensor<1x!plaintext>
@@ -73,7 +73,7 @@ module attributes {backend.cheddar, cheddar.P = array<i64: 1152921504606994433>,
     }
     %extracted_slice = tensor.extract_slice %0[0, 0] [1, 1024] [1, 1] : tensor<1x1024xf32> to tensor<1024xf32>
     %d_pt = tensor.empty() : tensor<!plaintext>
-    %pt = cheddar.encode %encoder, %extracted_slice, %d_pt {level = 1 : i64} : (!encoder, tensor<1024xf32>, tensor<!plaintext>) -> tensor<!plaintext>
+    %pt = cheddar.encode %encoder, %extracted_slice, %d_pt <level = 1 : i64> : (!encoder, tensor<1024xf32>, tensor<!plaintext>) -> tensor<!plaintext>
     %d_ct = tensor.empty() : tensor<!ciphertext>
     %ct = cheddar.encrypt %ui, %pt, %d_ct : (!user_interface, tensor<!plaintext>, tensor<!ciphertext>) -> tensor<!ciphertext>
     %e = tensor.empty() : tensor<1x!ciphertext>
@@ -94,7 +94,7 @@ module attributes {backend.cheddar, cheddar.P = array<i64: 1152921504606994433>,
     }
     %extracted_slice = tensor.extract_slice %0[0, 0] [1, 1024] [1, 1] : tensor<1x1024xf32> to tensor<1024xf32>
     %d_pt = tensor.empty() : tensor<!plaintext>
-    %pt = cheddar.encode %encoder, %extracted_slice, %d_pt {level = 1 : i64} : (!encoder, tensor<1024xf32>, tensor<!plaintext>) -> tensor<!plaintext>
+    %pt = cheddar.encode %encoder, %extracted_slice, %d_pt <level = 1 : i64> : (!encoder, tensor<1024xf32>, tensor<!plaintext>) -> tensor<!plaintext>
     %d_ct = tensor.empty() : tensor<!ciphertext>
     %ct = cheddar.encrypt %ui, %pt, %d_ct : (!user_interface, tensor<!plaintext>, tensor<!ciphertext>) -> tensor<!ciphertext>
     %e = tensor.empty() : tensor<1x!ciphertext>

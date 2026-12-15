@@ -58,7 +58,7 @@ func.func @outer_temporary(%ctx: !cheddar.context {cheddar.support = "context"},
 // CHECK: emitc.verbatim "{} = std::move({});"
 func.func @dead_local_plaintext(%enc: !cheddar.encoder, %msg: memref<4xf64>, %dst: memref<!cheddar.plaintext>) {
   %tmp = memref.alloc() : memref<!cheddar.plaintext>
-  cheddar.encode %enc, %msg, %tmp {level = 1 : i64} : (!cheddar.encoder, memref<4xf64>, memref<!cheddar.plaintext>) -> ()
+  cheddar.encode %enc, %msg, %tmp <level = 1 : i64> : (!cheddar.encoder, memref<4xf64>, memref<!cheddar.plaintext>) -> ()
   memref.copy %tmp, %dst : memref<!cheddar.plaintext> to memref<!cheddar.plaintext>
   return
 }

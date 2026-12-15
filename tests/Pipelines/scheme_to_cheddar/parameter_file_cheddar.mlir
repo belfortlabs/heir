@@ -8,7 +8,7 @@
 
 // CHECK: module attributes
 // CHECK-SAME: cheddar.word_bits = 32 : i64
-// CHECK: cheddar.make_parameter {parameterSet = #cheddar.parameter_set<logN = 16, logScale = 35
+// CHECK: cheddar.make_parameter <parameterSet = <logN = 16, logScale = 35
 // CHECK-SAME: terminalPrimes = [30539777, 37224449, 33292289, 32899073, 35389441]
 // CHECK-SAME: levelConfig = [0, 2, 2, 1, 4, 0, 1, 5, 3, 4, 5, 3, 7, 2, 9, 1, 11, 0, 8, 5, 10, 4, 12, 3, 14, 2, 16, 1, 18, 0, 15, 5, 17, 4, 19, 3, 21, 2, 23, 1, 25, 1, 27, 1, 29, 1, 31, 1, 33, 1, 35, 1, 37, 1, 39, 1, 41, 1, 43, 1, 43, 3, 43, 5]
 // CHECK-SAME: wordBits = 32

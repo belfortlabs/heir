@@ -65,7 +65,7 @@
 func.func @half_planned_grid(%ctx: !context, %ct: tensor<!ciphertext>, %evk: !evk_map, %diagonals: tensor<2x8xf32>) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
   // expected-error@below {{bs and gs must be positive, or both zero to let the runtime plan the split}}
-  %0 = cheddar.linear_transform %ctx, %ct, %evk, %diagonals, %d0 {diagonal_indices = array<i32: 0, 1>, level = 1 : i64, bs = 0 : i64, gs = 2 : i64} : (!context, tensor<!ciphertext>, !evk_map, tensor<2x8xf32>, tensor<!ciphertext>) -> tensor<!ciphertext>
+  %0 = cheddar.linear_transform %ctx, %ct, %evk, %diagonals, %d0 <diagonal_indices = [0, 1], level = 1 : i64, bs = 0 : i64, gs = 2 : i64> : (!context, tensor<!ciphertext>, !evk_map, tensor<2x8xf32>, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %0 : tensor<!ciphertext>
 }
 
@@ -80,7 +80,7 @@ func.func @half_planned_grid(%ctx: !context, %ct: tensor<!ciphertext>, %evk: !ev
 func.func @planned_grid_with_min_ks(%ctx: !context, %ct: tensor<!ciphertext>, %evk: !evk_map, %diagonals: tensor<2x8xf32>) -> tensor<!ciphertext> {
   %d0 = tensor.empty() : tensor<!ciphertext>
   // expected-error@below {{min_ks needs a known baby/giant split}}
-  %0 = cheddar.linear_transform %ctx, %ct, %evk, %diagonals, %d0 {diagonal_indices = array<i32: 0, 1>, level = 1 : i64, bs = 0 : i64, gs = 0 : i64, min_ks = true} : (!context, tensor<!ciphertext>, !evk_map, tensor<2x8xf32>, tensor<!ciphertext>) -> tensor<!ciphertext>
+  %0 = cheddar.linear_transform %ctx, %ct, %evk, %diagonals, %d0 <diagonal_indices = [0, 1], level = 1 : i64, bs = 0 : i64, gs = 0 : i64, min_ks = true> : (!context, tensor<!ciphertext>, !evk_map, tensor<2x8xf32>, tensor<!ciphertext>) -> tensor<!ciphertext>
   return %0 : tensor<!ciphertext>
 }
 
@@ -91,7 +91,7 @@ func.func @planned_grid_with_min_ks(%ctx: !context, %ct: tensor<!ciphertext>, %e
 
 func.func @transform_keys_bad_width(%ctx: tensor<!context>, %ui: tensor<!ui>) -> tensor<!ui> {
   // expected-error@below {{width must be a positive power of two}}
-  %0 = cheddar.prepare_linear_transform_keys %ctx, %ui {diagonal_indices = array<i32: 0, 3>, width = 6 : i64, level = 1 : i64} : (tensor<!context>, tensor<!ui>) -> tensor<!ui>
+  %0 = cheddar.prepare_linear_transform_keys %ctx, %ui <diagonal_indices = [0, 3], width = 6 : i64, level = 1 : i64> : (tensor<!context>, tensor<!ui>) -> tensor<!ui>
   return %0 : tensor<!ui>
 }
 
@@ -102,7 +102,7 @@ func.func @transform_keys_bad_width(%ctx: tensor<!context>, %ui: tensor<!ui>) ->
 
 func.func @transform_keys_duplicate_diagonal(%ctx: tensor<!context>, %ui: tensor<!ui>) -> tensor<!ui> {
   // expected-error@below {{duplicate normalized diagonal index 3}}
-  %0 = cheddar.prepare_linear_transform_keys %ctx, %ui {diagonal_indices = array<i32: 3, 11>, width = 8 : i64, level = 1 : i64} : (tensor<!context>, tensor<!ui>) -> tensor<!ui>
+  %0 = cheddar.prepare_linear_transform_keys %ctx, %ui <diagonal_indices = [3, 11], width = 8 : i64, level = 1 : i64> : (tensor<!context>, tensor<!ui>) -> tensor<!ui>
   return %0 : tensor<!ui>
 }
 
