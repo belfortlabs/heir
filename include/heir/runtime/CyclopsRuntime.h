@@ -377,22 +377,12 @@ std::vector<::cyclops::GaloisKeyPlan<Word>> galoisKeyPlans(
 }
 
 // A request without the rotation keys, which the Galois key upload carries:
-// KeyGen generates the rest.
+// KeyGen generates the rest. AbsorbConjAndMult copies every request but the
+// plain rotations, raised rotation and subring switching keys included.
 inline EvaluationKeyRequest withoutRotationKeys(
     const EvaluationKeyRequest& request) {
   EvaluationKeyRequest result;
-  for (const auto& [key, count] : request.ConjugationRequests())
-    for (int i = 0; i < count; ++i)
-      result.RequestConjugationKey(key.level, key.key_mode,
-                                   key.required_num_aux);
-  for (const auto& [key, count] : request.MultiplicationRequests())
-    for (int i = 0; i < count; ++i)
-      result.RequestMultiplicationKey(key.level, key.key_mode,
-                                      key.required_num_aux);
-  for (const auto& [key, count] : request.RotatedMultiplicationRequests())
-    for (int i = 0; i < count; ++i)
-      result.RequestRotatedMultiplicationKey(
-          key.rot_idx, key.level, key.key_mode, key.required_num_aux);
+  result.AbsorbConjAndMult(request);
   return result;
 }
 
