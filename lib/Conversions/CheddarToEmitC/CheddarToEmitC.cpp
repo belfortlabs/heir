@@ -446,6 +446,37 @@ struct ConvertMakeParameter
       ConversionPatternRewriter& rewriter) const override {
     Type resultType = typeConverter->convertType(op.getResult().getType());
     cheddar::ParameterSetAttr set = op.getParameterSet();
+    StringRef name = "cheddar_param";
+    if (cheddar::ParameterFamilyAttr family = op.getFamilyAttr()) {
+      // Cyclops' loader binds the family's profile and the lower profiles the
+      // program bootstraps through, and records the bound family in the
+      // Parameter for BootContext::GetOutputLevelProfile.
+      StringRef definition = family.getDefinition().getValue();
+      constexpr StringLiteral kDelimiter = "heir_family";
+      if (definition.contains((")" + kDelimiter + "\"").str()))
+        return op.emitOpError()
+               << "bootstrap family text contains the raw string delimiter";
+      std::string profiles = "{GetBootstrapProfile(\"" +
+                             family.getProfile().getValue().str() + "\")";
+      for (int64_t level : family.getOutputLevels().asArrayRef())
+        profiles += ", GetBootstrapProfile(\"" +
+                    cheddar::bootstrapProfileName(level) + "\")";
+      profiles += "}";
+      VerbatimOp::create(
+          rewriter, op.getLoc(),
+          ("static Parameter<word> " + name +
+           " = ParseParameter<word>(bootstrap_layout::BindProfiles("
+           "nlohmann::json::parse(R\"" +
+           kDelimiter + "(" + definition + ")" + kDelimiter +
+           "\", nullptr, true, true), " + profiles + "), \"" +
+           family.getProfile().getValue() + "\").parameter;")
+              .str(),
+          ValueRange{});
+      rewriter.replaceOp(
+          op, emitc::LiteralOp::create(rewriter, op.getLoc(), resultType, name)
+                  .getResult());
+      return success();
+    }
 
     std::string levels = "std::vector<std::pair<int, int>>{";
     for (auto [index, level] : llvm::enumerate(set.getLevelPairs())) {
@@ -499,7 +530,6 @@ struct ConvertMakeParameter
       args += arguments[i];
     }
 
-    StringRef name = "cheddar_param";
     auto statement = [&](const Twine& text) {
       VerbatimOp::create(rewriter, op.getLoc(), text.str(), ValueRange{});
     };
@@ -750,6 +780,16 @@ struct ConvertPrepareBootstrapContext
                            intLit(op.getNumSlotsAttr()) +
                            ", BootVariant::kImaginaryRemoving);",
                        ValueRange{adaptor.getCtx()});
+    // GetOutputLevelProfile builds and caches the profile landing at the
+    // level and prepares its EvalMod; its DFT is prepared as the context's.
+    if (DenseI64ArrayAttr levels = op.getOutputLevelsAttr())
+      for (int64_t level : levels.asArrayRef())
+        VerbatimOp::create(
+            rewriter, op.getLoc(),
+            "{}->GetOutputLevelProfile(" + std::to_string(level) +
+                ")->PrepareHomomorphicDFT(" + intLit(op.getNumSlotsAttr()) +
+                ", BootVariant::kImaginaryRemoving);",
+            ValueRange{adaptor.getCtx()});
     rewriter.eraseOp(op);
     return success();
   }

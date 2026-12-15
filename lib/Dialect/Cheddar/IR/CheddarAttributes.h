@@ -43,6 +43,12 @@ inline std::string bootstrapProfileName(int64_t level) {
 // recorded by cheddar-configure-crypto-context for the EmitC entry interface.
 constexpr ::llvm::StringLiteral kWordBitsAttrName = "cheddar.word_bits";
 
+// Unit module attribute cheddar-configure-crypto-context records when the
+// generated Parameter is loaded from a Cyclops bootstrap family, so that the
+// EmitC entry interface includes Cyclops' parameter loader.
+constexpr ::llvm::StringLiteral kUsesParameterLoaderAttrName =
+    "cheddar.uses_parameter_loader";
+
 // The EvalMod approximation names a parameter file may use.
 constexpr ::llvm::StringLiteral kEvalModTypes[] = {
     "cos_hk", "cos_hk_even", "cos_cheby", "sin_cheby", "exp_complex"};

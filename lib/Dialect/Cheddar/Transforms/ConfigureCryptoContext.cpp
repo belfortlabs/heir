@@ -15,6 +15,7 @@
 #include "lib/Dialect/ModuleAttributes.h"
 #include "lib/Utils/TransformUtils.h"
 #include "llvm/include/llvm/ADT/DenseMap.h"              // from @llvm-project
+#include "llvm/include/llvm/ADT/STLExtras.h"             // from @llvm-project
 #include "llvm/include/llvm/ADT/SmallVector.h"           // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
@@ -168,8 +169,11 @@ SmallVector<int64_t> collectMultiplicationKeyLevels(ModuleOp moduleOp) {
 // key request) instead of a plain Context: the entry then takes a
 // `!cheddar.boot_context`. `bootstrapNumSlots` is the number of slots used to
 // prepare the bootstrap.
+// `family`, when set, is the Cyclops bootstrap family whose profiles of
+// `family.outputLevels` the program's level-carrying bootstraps land through.
 void buildConfigureFuncs(ModuleOp moduleOp, func::FuncOp entry,
                          ParameterSetAttr parameterSet,
+                         ParameterFamilyAttr family,
                          ArrayRef<std::pair<int64_t, int64_t>> rotationKeys,
                          BootstrapConfigAttr bootstrap,
                          int64_t bootstrapNumSlots, bool useCyclopsRuntime,
@@ -203,7 +207,7 @@ void buildConfigureFuncs(ModuleOp moduleOp, func::FuncOp entry,
 
   auto i64 = [&](int64_t v) { return builder.getI64IntegerAttr(v); };
   Value params = MakeParameterOp::create(builder, loc, ParameterType::get(ctx),
-                                         parameterSet)
+                                         parameterSet, family)
                      .getParams();
   // Shape-only DPS destinations. Cheddar bufferization connects these to the
   // caller-provided result destinations before One-Shot Bufferize.
@@ -219,8 +223,9 @@ void buildConfigureFuncs(ModuleOp moduleOp, func::FuncOp entry,
                 ->getResult(0);
   if (useCyclopsRuntime && bootstraps) {
     context =
-        PrepareBootstrapContextOp::create(builder, loc, TypeRange{ctxTensor},
-                                          context, i64(bootstrapNumSlots))
+        PrepareBootstrapContextOp::create(
+            builder, loc, TypeRange{ctxTensor}, context, i64(bootstrapNumSlots),
+            family ? family.getOutputLevels() : DenseI64ArrayAttr())
             ->getResult(0);
   }
   func::ReturnOp::create(builder, loc, context);
@@ -569,6 +574,48 @@ struct CheddarConfigureCryptoContext
     int64_t defaultEncLevel =
         parameterSet->getDefaultEncryptionLevelOrDefault();
 
+    // The levels bootstraps land at below the profile's output level, each
+    // through its own profile of the module's Cyclops bootstrap family.
+    llvm::SmallVector<int64_t> outputLevels;
+    WalkResult levelsResult =
+        moduleOp.walk([&](BootOp boot) {
+          std::optional<int64_t> level = boot.getLevel();
+          if (!level) return WalkResult::advance();
+          auto moduleFamily = moduleOp->getAttrOfType<ParameterFamilyAttr>(
+              kParameterFamilyAttrName);
+          if (!useCyclopsRuntime || !moduleFamily) {
+            boot.emitOpError()
+                << "lands at level " << *level
+                << ", which needs the Cyclops runtime and a Cyclops bootstrap "
+                   "family parameter file";
+            return WalkResult::interrupt();
+          }
+          if (!llvm::is_contained(moduleFamily.getOutputLevels().asArrayRef(),
+                                  *level)) {
+            boot.emitOpError()
+                << "lands at level " << *level
+                << ", for which the bootstrap family has no profile";
+            return WalkResult::interrupt();
+          }
+          outputLevels.push_back(*level);
+          return WalkResult::advance();
+        });
+    if (levelsResult.wasInterrupted()) {
+      signalPassFailure();
+      return;
+    }
+    llvm::sort(outputLevels);
+    outputLevels.erase(std::unique(outputLevels.begin(), outputLevels.end()),
+                       outputLevels.end());
+    ParameterFamilyAttr family;
+    if (!outputLevels.empty()) {
+      auto moduleFamily = moduleOp->getAttrOfType<ParameterFamilyAttr>(
+          kParameterFamilyAttrName);
+      family = ParameterFamilyAttr::get(
+          ctx, moduleFamily.getDefinition(), moduleFamily.getProfile(),
+          DenseI64ArrayAttr::get(ctx, outputLevels));
+    }
+
     SmallVector<std::pair<int64_t, int64_t>> rotationKeys;
     if (prepareRotationKeysAtUseLevels) {
       WalkResult result = moduleOp.walk([&](RotationOpInterface rotationOp) {
@@ -608,12 +655,14 @@ struct CheddarConfigureCryptoContext
                       i64Attr(parameterSet->getLogScale()));
     moduleOp->setAttr(kWordBitsAttrName,
                       i64Attr(parameterSet->getWordBitsOrDefault()));
+    if (family)
+      moduleOp->setAttr(kUsesParameterLoaderAttrName, UnitAttr::get(ctx));
     if (schemeParamAttr) {
       moduleOp->setAttr("cheddar.Q", schemeParamAttr.getQ());
       moduleOp->setAttr("cheddar.P", schemeParamAttr.getP());
     }
-    buildConfigureFuncs(moduleOp, entry, *parameterSet, rotationKeys, bootstrap,
-                        bootstrapNumSlots, useCyclopsRuntime,
+    buildConfigureFuncs(moduleOp, entry, *parameterSet, family, rotationKeys,
+                        bootstrap, bootstrapNumSlots, useCyclopsRuntime,
                         collectLinearTransformKeyShapes(moduleOp),
                         collectMaxPoolKeyShapes(moduleOp));
 
@@ -628,6 +677,7 @@ struct CheddarConfigureCryptoContext
     moduleOp->removeAttr("scheme.ckks");
     moduleOp->removeAttr(kParameterSetAttrName);
     moduleOp->removeAttr(kBootstrapConfigAttrName);
+    moduleOp->removeAttr(kParameterFamilyAttrName);
   }
 };
 

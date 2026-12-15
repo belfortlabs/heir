@@ -915,7 +915,8 @@ void addKeyRequestDefinition(OpBuilder& builder, Location loc,
 LogicalResult buildInterface(ModuleOp module, EntryFunctions functions,
                              StringRef runtimeNamespace, StringRef wordType,
                              ArrayRef<StringRef> extensionIncludes,
-                             InterfaceSide side = InterfaceSide::Combined) {
+                             InterfaceSide side = InterfaceSide::Combined,
+                             bool usesParameterLoader = false) {
   Location loc = functions.setup.getLoc();
   MLIRContext* ctx = module.getContext();
   std::string runtimeNamespaceName = runtimeNamespace.str();
@@ -999,6 +1000,10 @@ LogicalResult buildInterface(ModuleOp module, EntryFunctions functions,
   emitInclude(builder, loc, "core/Encode.h", false);
   emitInclude(builder, loc, "core/Parameter.h", false);
   if (split) emitInclude(builder, loc, "heir/runtime/CyclopsRuntime.h", false);
+  if (usesParameterLoader) {
+    emitInclude(builder, loc, "core/BootstrapLayout.h", false);
+    emitInclude(builder, loc, "core/ParameterLoader.h", false);
+  }
   if (server)
     for (StringRef include : extensionIncludes)
       emitInclude(builder, loc, include, false);
@@ -1226,9 +1231,12 @@ struct CheddarEmitCEntryInterfacePass
           "extension/boot/standard/BootContext.h", "extension/poly/EvalPoly.h",
           "extension/linalg/LinearTransform.h", "extension/max/MaxPool.h"};
     }
+    bool usesParameterLoader =
+        module->hasAttr(cheddar::kUsesParameterLoaderAttrName);
+    module->removeAttr(cheddar::kUsesParameterLoaderAttrName);
     for (InterfaceSide side : sides)
       if (failed(buildInterface(module, *functions, runtime, wordType,
-                                extensionIncludes, side)))
+                                extensionIncludes, side, usesParameterLoader)))
         return signalPassFailure();
     // Only the files remain; whatever no public function reaches is dropped.
     for (Operation& op :
