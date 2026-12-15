@@ -32,8 +32,8 @@ def ImportUserAnnotations : Pass<"import-user-annotations", "ModuleOp"> {
     minimum with a constant, in one generic or in two, and only the input of
     the first is a value the user can annotate. The result of a generic that
     computes a chain of maximums and minimums of an annotated value and
-    constants therefore gets the clamped range of that value. A constant can
-    be a resource.
+    constants therefore gets the clamped range of that value, unless an
+    annotation gives the result a range. A constant can be a resource.
 
     The pass has to run before any pass that replaces the annotated
     operations.

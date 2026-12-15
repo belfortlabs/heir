@@ -211,6 +211,15 @@ std::optional<Range> clampedRange(linalg::GenericOp generic,
   return range;
 }
 
+// The range of the single result of an operation, as it follows from the
+// ranges of its operands.
+std::optional<Range> derivedRange(Operation* op,
+                                  const llvm::DenseMap<Value, Range>& ranges) {
+  if (auto generic = dyn_cast<linalg::GenericOp>(op))
+    return clampedRange(generic, ranges);
+  return std::nullopt;
+}
+
 // Whether a domain contains every scalar that an operation in the body of a
 // linalg operation reads, if that operation can read a domain. Passes such as
 // LinalgCanonicalizations and ActivationCanonicalizations copy the domain of a
@@ -274,44 +283,47 @@ struct ImportUserAnnotations
       func.removeArgAttr(i, builder.getStringAttr(kUserAttr));
     }
 
-    LogicalResult result = success();
-    func.walk([&](Operation* op) {
-      if (failed(result)) return;
+    WalkResult result = func.walk([&](Operation* op) {
       // The operation reads its operands before it defines its results.
       setDomain(op, ranges, builder);
-      Attribute attr = op->getAttr(kUserAttr);
-      if (!attr) {
-        if (auto generic = dyn_cast<linalg::GenericOp>(op)) {
-          if (std::optional<Range> range = clampedRange(generic, ranges))
-            ranges.insert({generic->getResult(0), *range});
-        }
-        return;
+      if (failed(importResults(op, ranges))) return WalkResult::interrupt();
+      // A result with no annotated range gets the range that follows from
+      // the ranges of the operands.
+      if (op->getNumResults() == 1 && !ranges.contains(op->getResult(0))) {
+        if (std::optional<Range> range = derivedRange(op, ranges))
+          ranges.insert({op->getResult(0), *range});
       }
-      auto annotations = dyn_cast<ArrayAttr>(attr);
-      if (!annotations || annotations.size() > op->getNumResults() ||
-          !llvm::all_of(annotations, [](Attribute annotation) {
-            return isa<DictionaryAttr>(annotation);
-          })) {
-        result = op->emitOpError()
-                 << "expected the " << kUserAttr
-                 << " attribute to be an array with a dictionary per result";
-        return;
-      }
-      for (unsigned i = 0; i < annotations.size(); ++i) {
-        FailureOr<std::optional<Range>> range =
-            rangeOf(cast<DictionaryAttr>(annotations[i]), [&] {
-              return op->emitOpError() << "expected the " << kUserAttr
-                                       << " attribute of result " << i;
-            });
-        if (failed(range)) {
-          result = failure();
-          return;
-        }
-        if (*range) ranges.insert({op->getResult(i), **range});
-      }
-      op->removeAttr(kUserAttr);
+      return WalkResult::advance();
     });
-    return result;
+    return failure(result.wasInterrupted());
+  }
+
+  // Records the ranges that the annotation of an operation gives its results,
+  // and removes the annotation.
+  LogicalResult importResults(Operation* op,
+                              llvm::DenseMap<Value, Range>& ranges) {
+    Attribute attr = op->getAttr(kUserAttr);
+    if (!attr) return success();
+    auto annotations = dyn_cast<ArrayAttr>(attr);
+    if (!annotations || annotations.size() > op->getNumResults() ||
+        !llvm::all_of(annotations, [](Attribute annotation) {
+          return isa<DictionaryAttr>(annotation);
+        })) {
+      return op->emitOpError()
+             << "expected the " << kUserAttr
+             << " attribute to be an array with a dictionary per result";
+    }
+    for (unsigned i = 0; i < annotations.size(); ++i) {
+      FailureOr<std::optional<Range>> range =
+          rangeOf(cast<DictionaryAttr>(annotations[i]), [&] {
+            return op->emitOpError() << "expected the " << kUserAttr
+                                     << " attribute of result " << i;
+          });
+      if (failed(range)) return failure();
+      if (*range) ranges.insert({op->getResult(i), **range});
+    }
+    op->removeAttr(kUserAttr);
+    return success();
   }
 
   // Sets the domain of a linalg operation to the range of its annotated
