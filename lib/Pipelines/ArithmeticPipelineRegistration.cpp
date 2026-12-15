@@ -9,6 +9,7 @@
 #include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
 #include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
 #include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
+#include "lib/Dialect/Cheddar/Transforms/FoldBootstrapTargetLevel.h"
 #include "lib/Dialect/Cheddar/Transforms/FuseOps.h"
 #include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
 #include "lib/Dialect/Debug/Transforms/ValidateNames.h"
@@ -770,6 +771,9 @@ BackendPipelineBuilder toLattigoPipelineBuilder() {
 CheddarBackendPipelineBuilder toCheddarPipelineBuilder() {
   return [](OpPassManager& pm, const CheddarBackendOptions& options) {
     bool useCyclops = options.runtime == CheddarRuntime::Cyclops;
+    // Only Cyclops can bootstrap to a level below its profile's output level.
+    if (useCyclops)
+      pm.addPass(cheddar::createCheddarFoldBootstrapTargetLevel());
     pm.addPass(ckks::createCKKSToLWE());
 
     lwe::AddDebugPortOptions debugOptions{

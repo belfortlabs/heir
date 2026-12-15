@@ -97,6 +97,22 @@ cc_library(
 )
 
 cc_library(
+    name = "FoldBootstrapTargetLevel",
+    srcs = ["FoldBootstrapTargetLevel.cpp"],
+    hdrs = ["FoldBootstrapTargetLevel.h"],
+    deps = [
+        ":fold_bootstrap_target_level_inc_gen",
+        "@heir//lib/Dialect/CKKS/IR:Dialect",
+        "@heir//lib/Dialect/Cheddar/IR:Dialect",
+        "@heir//lib/Dialect/LWE/IR:Dialect",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:Pass",
+        "@llvm-project//mlir:Support",
+    ],
+)
+
+cc_library(
     name = "FuseOps",
     srcs = ["FuseOps.cpp"],
     hdrs = ["FuseOps.h"],
@@ -131,6 +147,13 @@ add_heir_transforms(
     header_filename = "PlanEvaluationKeys.h.inc",
     pass_name = "CheddarPlanEvaluationKeys",
     td_file = "PlanEvaluationKeys.td",
+)
+
+add_heir_transforms(
+    generated_target_name = "fold_bootstrap_target_level_inc_gen",
+    header_filename = "FoldBootstrapTargetLevel.h.inc",
+    pass_name = "CheddarFoldBootstrapTargetLevel",
+    td_file = "FoldBootstrapTargetLevel.td",
 )
 
 add_heir_transforms(
