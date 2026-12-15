@@ -52,7 +52,7 @@ the same as for the 1-D models.
 - A CUDA GPU for the server. The client needs no GPU.
 - A checkout of Cyclops branch mdgrs/maxpool2d-capi, which adds the MaxPool2d
   functions of the planner's C API, and the `*_circuit_required_keys` key
-  functions that HEIR calls for each pool, to Cyclops main fa442b37. A checkout
+  functions that HEIR calls for each pool, to Cyclops main e4207998. A checkout
   of Cyclops main without this branch has no pool that HEIR can plan keys for.
   `MAX_POOL_MODELS` selects the models to run, for example
   `MAX_POOL_MODELS="max_pool aligned_max_pool"`. Cyclops clears the pool input

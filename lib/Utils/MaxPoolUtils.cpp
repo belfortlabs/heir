@@ -101,19 +101,6 @@ tensor::PadOp getFoldedMaxPool2dPad(linalg::PoolingNchwMaxOp op) {
   // give.
   auto strides = op.getStrides().getValues<int64_t>();
   auto dilations = op.getDilations().getValues<int64_t>();
-  MaxPool2dShape kernelShape{/*numSlots=*/1,
-                             /*channels=*/1,
-                             sourceType.getDimSize(rank - 2),
-                             sourceType.getDimSize(rank - 1),
-                             windowType.getDimSize(0),
-                             windowType.getDimSize(1),
-                             strides[0],
-                             padding,
-                             dilations[0],
-                             /*valueBound=*/1.0};
-  if (strides[0] != strides[1] || dilations[0] != dilations[1] ||
-      !kernelShape.hasPaddingInKernel())
-    return nullptr;
   for (int64_t spatial : {0, 1}) {
     int64_t size = sourceType.getDimSize(rank - 2 + spatial);
     if (!everyMaxPoolWindowReadsRange(

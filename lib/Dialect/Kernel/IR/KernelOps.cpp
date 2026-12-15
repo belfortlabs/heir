@@ -285,9 +285,6 @@ static LogicalResult verifyMaxPool2dShape(Operation* op,
                         shape.stride, shape.padding, shape.dilation})
     if (value > kMaxInt)
       return op->emitOpError("the shape attributes must fit a 32-bit integer");
-  if (!shape.hasPaddingInKernel())
-    return op->emitOpError(
-        "padding must be at most half the dilated kernel size");
   if (shape.getOutputHeight() < 1 || shape.getOutputWidth() < 1)
     return op->emitOpError("the kernel is larger than the padded image");
   // The input and the output must each fit the ciphertext.
@@ -296,6 +293,11 @@ static LogicalResult verifyMaxPool2dShape(Operation* op,
           shape.numSlots)
     return op->emitOpError("the input and the output must fit num_slots (")
            << shape.numSlots << ")";
+  // A window of only padding would give the padding value, not PyTorch's -inf.
+  // The output fits num_slots, so this check visits few windows.
+  if (!shape.everyWindowReadsImage())
+    return op->emitOpError(
+        "each window must read at least one value of the image");
   if (!std::isfinite(shape.valueBound) || !(shape.valueBound > 0.0))
     return op->emitOpError("value_bound must be positive and finite, but got ")
            << shape.valueBound;

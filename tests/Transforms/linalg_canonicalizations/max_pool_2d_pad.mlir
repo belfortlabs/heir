@@ -53,16 +53,17 @@ func.func @padded_after(%x: tensor<1x1x4x4xf32>) -> tensor<1x1x2x2xf32> {
 
 // -----
 
-// kernel.max_pool_2d takes at most half the dilated kernel as padding, so the
-// padding of MaxPool2d(2, stride=2, padding=1) stays in the input: a zero pad
-// plus a constant that holds the domain's lower bound.
+// PyTorch's MaxPool2d(2, stride=2, padding=1): each window reads one row and
+// one column of the image, so kernel.max_pool_2d takes the pad as its padding.
 
-// CHECK: func.func @padding_over_half_kernel
+// CHECK: func.func @even_kernel_half_padding
+// CHECK: [[neg_inf:%.*]] = arith.constant 0xFF800000 : f32
 // CHECK: [[padded:%.*]] = tensor.pad
-// CHECK: [[shifted:%.*]] = arith.addf [[padded]], {{%.*}} : tensor<1x1x6x6xf32>
+// CHECK: tensor.yield [[neg_inf]] : f32
+// CHECK-NOT: arith.addf
 // CHECK: linalg.pooling_nchw_max
-// CHECK-SAME: ins([[shifted]],
-func.func @padding_over_half_kernel(%x: tensor<1x1x4x4xf32>) -> tensor<1x1x3x3xf32> {
+// CHECK-SAME: ins([[padded]],
+func.func @even_kernel_half_padding(%x: tensor<1x1x4x4xf32>) -> tensor<1x1x3x3xf32> {
   %neg_inf = arith.constant 0xFF800000 : f32
   %padded = tensor.pad %x low[0, 0, 1, 1] high[0, 0, 1, 1] {
   ^bb0(%i: index, %j: index, %k: index, %l: index):

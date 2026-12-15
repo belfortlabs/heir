@@ -311,7 +311,9 @@ struct PlanEvaluationKeysPass
         auto field = [&](StringRef name) -> IntegerAttr {
           return shape ? shape.getAs<IntegerAttr>(name) : nullptr;
         };
-        if (field("kernel_height")) {
+        // runOnOperation checked the kind.
+        if (shape.getAs<StringAttr>(kMaxPoolKindFieldName).getValue() ==
+            kMaxPool2dKind) {
           // `failed` is the planner-call lambda here.
           if (mlir::failed(planMaxPool2dKeys(setup, api, request.get(),
                                              params.get(), bootstrapConfig,
@@ -433,6 +435,20 @@ struct PlanEvaluationKeysPass
     if (setup->hasAttr(kMaxPoolKeysAttrName) && !maxPools) {
       setup.emitOpError() << kMaxPoolKeysAttrName << " must be an array";
       return signalPassFailure();
+    }
+    for (auto [index, attr] : llvm::enumerate(
+             maxPools ? maxPools.getValue() : ArrayRef<Attribute>{})) {
+      auto shape = dyn_cast<DictionaryAttr>(attr);
+      auto kind =
+          shape ? shape.getAs<StringAttr>(kMaxPoolKindFieldName) : nullptr;
+      if (!kind || (kind.getValue() != kMaxPoolKind &&
+                    kind.getValue() != kMaxPool2dKind)) {
+        setup.emitOpError()
+            << kMaxPoolKeysAttrName << " entry " << index << " has no "
+            << kMaxPoolKindFieldName << " " << kMaxPoolKind << " or "
+            << kMaxPool2dKind << "; run cheddar-configure-crypto-context first";
+        return signalPassFailure();
+      }
     }
     auto bootstrapSlots =
         setup->getAttrOfType<IntegerAttr>(kBootstrapSlotsAttrName);

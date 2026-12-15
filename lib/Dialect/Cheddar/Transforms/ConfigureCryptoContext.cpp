@@ -79,13 +79,14 @@ SmallVector<LinearTransformKeyShape> collectLinearTransformKeyShapes(
 }
 
 // One distinct prepared max pool, for Cyclops' MaxPool and MaxPool2d key
-// planners. A 2-D shape has the kernel_height field.
+// planners (see kMaxPoolKeysAttrName).
 SmallVector<DictionaryAttr> collectMaxPoolKeyShapes(ModuleOp moduleOp) {
   SmallVector<DictionaryAttr> shapes;
   llvm::SmallDenseSet<Attribute> seen;
   moduleOp->walk([&](PrepareMaxPool2dOp op) {
     Builder b(op.getContext());
     auto shape = b.getDictionaryAttr({
+        b.getNamedAttr(kMaxPoolKindFieldName, b.getStringAttr(kMaxPool2dKind)),
         b.getNamedAttr("num_slots", op.getNumSlotsAttr()),
         b.getNamedAttr("channels", op.getChannelsAttr()),
         b.getNamedAttr("height", op.getHeightAttr()),
@@ -104,6 +105,7 @@ SmallVector<DictionaryAttr> collectMaxPoolKeyShapes(ModuleOp moduleOp) {
   moduleOp->walk([&](PrepareMaxPoolOp op) {
     Builder b(op.getContext());
     auto shape = b.getDictionaryAttr({
+        b.getNamedAttr(kMaxPoolKindFieldName, b.getStringAttr(kMaxPoolKind)),
         b.getNamedAttr("num_slots", op.getNumSlotsAttr()),
         b.getNamedAttr("input_length", op.getInputLengthAttr()),
         b.getNamedAttr("window_size", op.getWindowSizeAttr()),

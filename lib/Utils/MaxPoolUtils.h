@@ -99,11 +99,15 @@ struct MaxPool2dShape {
     return (width + 2 * padding - dilation * (kernelWidth - 1) - 1) / stride +
            1;
   }
-  // Whether the padding is at most half the dilated kernel, so that a window
-  // holds at least one value of the image. kernel.max_pool_2d requires it.
-  bool hasPaddingInKernel() const {
-    return 2 * padding <= dilation * (kernelHeight - 1) &&
-           2 * padding <= dilation * (kernelWidth - 1);
+  // Whether each window reads at least one value of the image, so that no
+  // maximum is only padding. kernel.max_pool_2d requires it. PyTorch's
+  // MaxPool2d padding rules (p <= k / 2 and p <= (d * (k - 1) + 1) / 2) imply
+  // it for every output of at least one value.
+  bool everyWindowReadsImage() const {
+    return everyMaxPoolWindowReadsRange(getOutputHeight(), kernelHeight, stride,
+                                        dilation, padding, padding + height) &&
+           everyMaxPoolWindowReadsRange(getOutputWidth(), kernelWidth, stride,
+                                        dilation, padding, padding + width);
   }
 };
 
@@ -154,10 +158,9 @@ FailureOr<SupportedMaxPool2d> getSupportedMaxPool2d(linalg::PoolingNchwMaxOp op,
 // torch-mlir lowers MaxPool2d(padding=p) to a pool over a -inf pad of p on
 // each side of the images. The pad must be static, have only the pool as its
 // user, and pad only the two spatial dimensions, with the same amount p > 0 on
-// all four sides. Each window must read a real value, and p must be at most
-// half the dilated kernel (MaxPool2dShape::hasPaddingInKernel). A chain of
-// single-use reshapes (tensor.collapse_shape, tensor.expand_shape, tensor.cast)
-// can be between the pad and the pool: DropUnitDims puts one around the pad.
+// all four sides. Each window must read a real value. A chain of single-use
+// reshapes (tensor.collapse_shape, tensor.expand_shape, tensor.cast) can be
+// between the pad and the pool: DropUnitDims puts one around the pad.
 // Layout propagation looks for this pad and sets kMaxPoolFoldedPaddingAttrName.
 tensor::PadOp getFoldedMaxPool2dPad(linalg::PoolingNchwMaxOp op);
 

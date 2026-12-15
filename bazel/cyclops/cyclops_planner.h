@@ -3,7 +3,7 @@
 
 // The functions of Cyclops' planner/include/cyclops_planner.h (on branch
 // mdgrs/maxpool2d-capi, which adds the MaxPool2d functions to Cyclops main
-// fa442b37), and the constants HEIR uses, for loading the planner at run time.
+// e4207998), and the constants HEIR uses, for loading the planner at run time.
 // Pin a Cyclops main commit when the branch is merged.
 // The constants keep Cyclops' values; the structs keep its layout.
 // header_check.py checks this copy against a Cyclops checkout or release.
@@ -125,6 +125,19 @@ int cyclops_add_mod1_required_keys(cyclops_evk_request* request,
                                    const cyclops_mod1* mod1, int level,
                                    int log_message_ratio, int key_mode,
                                    char** error);
+
+// The secret of a ring_chain profile. HEIR does not call the function below.
+typedef struct {
+  int log_degree;
+  int hamming_weight;
+  double max_log_pq;
+} cyclops_ring_profile;
+
+int cyclops_min_ring_switch_log_degree(const cyclops_params* params, int level,
+                                       int min_log_degree,
+                                       const cyclops_ring_profile* profiles,
+                                       size_t num_profiles, int* log_degree,
+                                       char** error);
 int cyclops_expand_parameter_set(const char* parameter_set,
                                  const char* bootstrap_profile, char** expanded,
                                  char** error);
