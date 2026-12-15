@@ -15,10 +15,9 @@
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinOps.h"             // from @llvm-project
 #include "mlir/include/mlir/IR/Matchers.h"               // from @llvm-project
-#include "mlir/include/mlir/Interfaces/DestinationStyleOpInterface.h"  // from @llvm-project
-#include "mlir/include/mlir/Pass/Pass.h"          // from @llvm-project
-#include "mlir/include/mlir/Pass/PassManager.h"   // from @llvm-project
-#include "mlir/include/mlir/Transforms/Passes.h"  // from @llvm-project
+#include "mlir/include/mlir/Pass/Pass.h"                 // from @llvm-project
+#include "mlir/include/mlir/Pass/PassManager.h"          // from @llvm-project
+#include "mlir/include/mlir/Transforms/Passes.h"         // from @llvm-project
 
 namespace mlir {
 namespace heir {
@@ -26,12 +25,13 @@ namespace cheddar {
 
 namespace {
 
-// CSE can share an empty tensor between independent destination-style
-// operations. Give each operation its own undefined destination before
-// empty-tensor elimination threads that destination back to its producer.
-// Otherwise One-Shot must copy the produced payloads to preserve the separate
-// tensor results, and its analysis time grows faster than quadratically in the
-// number of operations that share one destination.
+// CSE can share an empty tensor between independent users: the destinations of
+// destination-style operations and the initial values of loop-carried tensors.
+// Give each use its own undefined tensor before empty-tensor elimination
+// threads that destination back to its producer. Otherwise One-Shot must copy
+// the produced payloads to preserve the separate tensor results, and its
+// analysis time grows faster than quadratically in the number of users that
+// share one tensor.
 struct SeparateEmptyDestinations
     : PassWrapper<SeparateEmptyDestinations, OperationPass<ModuleOp>> {
   MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(SeparateEmptyDestinations)
@@ -41,17 +41,20 @@ struct SeparateEmptyDestinations
   }
 
   void runOnOperation() override {
-    getOperation().walk([](Operation* op) {
-      auto dps = dyn_cast<DestinationStyleOpInterface>(op);
-      if (!dps) return;
-      for (OpOperand& init : dps.getDpsInitsMutable()) {
-        auto empty = init.get().getDefiningOp<tensor::EmptyOp>();
-        if (!empty || empty->hasOneUse()) continue;
-        OpBuilder builder(op);
-        auto separate = cast<tensor::EmptyOp>(builder.clone(*empty));
-        init.set(separate.getResult());
-      }
+    SmallVector<tensor::EmptyOp> shared;
+    getOperation().walk([&](tensor::EmptyOp empty) {
+      if (!empty->hasOneUse() && !empty->use_empty()) shared.push_back(empty);
     });
+    for (tensor::EmptyOp empty : shared) {
+      SmallVector<OpOperand*> uses;
+      for (OpOperand& use : empty->getUses()) uses.push_back(&use);
+      // The first use keeps the original.
+      for (OpOperand* use : ArrayRef<OpOperand*>(uses).drop_front()) {
+        OpBuilder builder(use->getOwner());
+        auto separate = cast<tensor::EmptyOp>(builder.clone(*empty));
+        use->set(separate.getResult());
+      }
+    }
   }
 };
 
