@@ -85,6 +85,11 @@ side waits for a file (default 3600 seconds).
 
 ## Known issues
 
+- HEIR lowers each max pool to one Cyclops call on one ciphertext, so the input
+  of the pool must fit in one ciphertext. HEIR does not split a larger input
+  over several ciphertexts yet, so for example ResNet-18's stem pool
+  (64x112x112) does not compile. Cyclops' `MaxPoolTiles` and `MaxPool2dTiles`
+  give such a split, with whole channels in each tile.
 - The server builds for `CUDA_ARCHITECTURES` (default `native`). With several
   GPUs in the host, `native` also targets the others, and the link fails when a
   Cyclops dependency (cuPQC) does not support one of them, for example sm_75.

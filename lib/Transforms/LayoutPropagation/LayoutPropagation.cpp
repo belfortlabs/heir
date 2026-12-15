@@ -1289,7 +1289,8 @@ LogicalResult LayoutPropagation::visitOperation(PoolingNcwMaxOp op) {
     return op->emitOpError(
         "requires a backend with a max pool kernel (has_kernel_max_pool)");
   }
-  // One Cyclops call pools one ciphertext.
+  // One Cyclops call pools one ciphertext, so the input must fit in one
+  // ciphertext.
   if (failed(requireSlots(op, pool->channels * pool->length))) {
     return failure();
   }
@@ -1341,7 +1342,8 @@ LogicalResult LayoutPropagation::visitOperation(PoolingNchwMaxOp op) {
     return op->emitOpError(
         "requires a backend with a max pool kernel (has_kernel_max_pool)");
   }
-  // One Cyclops call pools one ciphertext.
+  // One Cyclops call pools one ciphertext, so the input must fit in one
+  // ciphertext.
   if (failed(requireSlots(op, pool->channels * pool->height * pool->width))) {
     return failure();
   }
