@@ -24,15 +24,16 @@ def ImportUserAnnotations : Pass<"import-user-annotations", "ModuleOp"> {
     Later passes copy the domain of a `linalg.generic` or `linalg.map` to the
     operations in its body. Such an operation therefore gets no domain if an
     operation in its body other than an addition, subtraction or
-    multiplication reads a value that is not an annotated input or a
-    constant. An example is the `tanh` of a GELU, which reads a polynomial of
-    the input and not the input.
+    multiplication reads a value that is not an annotated input, a constant,
+    or the result of a clamp whose range is in the domain. An example is the
+    `tanh` of a GELU, which reads a polynomial of the input and not the input.
 
     torch-mlir exports a clamp as a maximum with a constant followed by a
-    minimum with a constant, and only the input of the first is a value the
-    user can annotate. The result of a maximum or minimum of an annotated
-    value and a constant therefore gets the clamped range of that value. A
-    constant can be a resource.
+    minimum with a constant, in one generic or in two, and only the input of
+    the first is a value the user can annotate. The result of a generic that
+    computes a chain of maximums and minimums of an annotated value and
+    constants therefore gets the clamped range of that value. A constant can
+    be a resource.
 
     The pass has to run before any pass that replaces the annotated
     operations.

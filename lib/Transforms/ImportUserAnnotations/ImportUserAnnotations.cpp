@@ -91,40 +91,47 @@ std::optional<double> uniformValueOf(Attribute constant) {
   return first.convertToDouble();
 }
 
-// The value a scalar of a generic's body has in every iteration, if it is a
-// constant: a constant outside the generic, or the element of a constant
-// input whose elements all have the same value.
-std::optional<double> constantOf(linalg::GenericOp generic, Value scalar) {
+// The constant that a scalar of a linalg operation's body is: a constant, or
+// the element of a constant input.
+Attribute constantAttrOf(linalg::LinalgOp op, Value scalar) {
   Attribute constant;
   if (auto arg = dyn_cast<BlockArgument>(scalar)) {
-    if (arg.getOwner() != generic.getBody() ||
-        arg.getArgNumber() >= generic.getNumDpsInputs())
-      return std::nullopt;
-    if (!matchPattern(generic.getDpsInputOperand(arg.getArgNumber())->get(),
-                      m_Constant(&constant)))
-      return std::nullopt;
-  } else if (!matchPattern(scalar, m_Constant(&constant))) {
-    return std::nullopt;
+    if (arg.getOwner() != op.getBlock() ||
+        arg.getArgNumber() >= op.getNumDpsInputs())
+      return {};
+    scalar = op.getDpsInputOperand(arg.getArgNumber())->get();
   }
+  if (!matchPattern(scalar, m_Constant(&constant))) return {};
+  return constant;
+}
+
+// The value a scalar of a linalg operation's body has in every iteration, if
+// it is a constant: a constant outside the body, or the element of a
+// constant input whose elements all have the same value.
+std::optional<double> constantOf(linalg::LinalgOp op, Value scalar) {
+  Attribute constant = constantAttrOf(op, scalar);
+  if (!constant) return std::nullopt;
   return uniformValueOf(constant);
 }
 
-// The range of the result of a generic that computes the maximum or minimum
-// of an input and a constant, as torch-mlir exports each side of a clamp:
-// a comparison of the two and a select between them. An activation such as
-// ReLU6 is exported as two of these, and only the input of the first is a
-// value the user could annotate.
-std::optional<Range> clampedRange(linalg::GenericOp generic,
-                                  const llvm::DenseMap<Value, Range>& ranges) {
-  if (generic.getNumDpsInits() != 1 || generic.getNumReductionLoops() != 0)
-    return std::nullopt;
-  Block* body = generic.getBody();
-  auto select =
-      body->getTerminator()->getOperand(0).getDefiningOp<arith::SelectOp>();
-  if (!select || select->getBlock() != body) return std::nullopt;
-  auto cmp = select.getCondition().getDefiningOp<arith::CmpFOp>();
-  if (!cmp || cmp->getBlock() != body) return std::nullopt;
+// A maximum or minimum of two scalars. torch-mlir exports one as a comparison
+// of the two and a select between them.
+struct MaxOrMin {
+  bool isMax;
+  Value lhs;
+  Value rhs;
+};
 
+std::optional<MaxOrMin> matchMaxOrMin(Operation* op) {
+  if (isa<arith::MaximumFOp, arith::MaxNumFOp>(op))
+    return MaxOrMin{true, op->getOperand(0), op->getOperand(1)};
+  if (isa<arith::MinimumFOp, arith::MinNumFOp>(op))
+    return MaxOrMin{false, op->getOperand(0), op->getOperand(1)};
+
+  auto select = dyn_cast<arith::SelectOp>(op);
+  if (!select) return std::nullopt;
+  auto cmp = select.getCondition().getDefiningOp<arith::CmpFOp>();
+  if (!cmp) return std::nullopt;
   bool keepsLhsIfGreater;
   switch (cmp.getPredicate()) {
     case arith::CmpFPredicate::UGT:
@@ -142,74 +149,86 @@ std::optional<Range> clampedRange(linalg::GenericOp generic,
     default:
       return std::nullopt;
   }
-  bool isMax;
   if (select.getTrueValue() == cmp.getLhs() &&
-      select.getFalseValue() == cmp.getRhs()) {
-    isMax = keepsLhsIfGreater;
-  } else if (select.getTrueValue() == cmp.getRhs() &&
-             select.getFalseValue() == cmp.getLhs()) {
-    isMax = !keepsLhsIfGreater;
-  } else {
-    return std::nullopt;
-  }
+      select.getFalseValue() == cmp.getRhs())
+    return MaxOrMin{keepsLhsIfGreater, cmp.getLhs(), cmp.getRhs()};
+  if (select.getTrueValue() == cmp.getRhs() &&
+      select.getFalseValue() == cmp.getLhs())
+    return MaxOrMin{!keepsLhsIfGreater, cmp.getLhs(), cmp.getRhs()};
+  return std::nullopt;
+}
 
-  // One side is a constant and the other an input with a known range.
-  for (auto [variable, bound] :
-       {std::pair<Value, Value>{cmp.getLhs(), cmp.getRhs()},
-        std::pair<Value, Value>{cmp.getRhs(), cmp.getLhs()}}) {
-    std::optional<double> constant = constantOf(generic, bound);
-    auto arg = dyn_cast<BlockArgument>(variable);
-    if (!constant || !arg || arg.getOwner() != body ||
-        arg.getArgNumber() >= generic.getNumDpsInputs())
-      continue;
+// The range of a scalar of a linalg operation's body: the range of an input,
+// or the clamped range of a chain of maximums and minimums of such a scalar
+// and constants. torch-mlir exports a clamp such as ReLU6 or hardtanh as two
+// of these, in one generic or in two.
+std::optional<Range> rangeInBody(linalg::LinalgOp linalgOp, Value scalar,
+                                 const llvm::DenseMap<Value, Range>& ranges) {
+  if (auto arg = dyn_cast<BlockArgument>(scalar)) {
+    if (arg.getOwner() != linalgOp.getBlock() ||
+        arg.getArgNumber() >= linalgOp.getNumDpsInputs())
+      return std::nullopt;
     auto it =
-        ranges.find(generic.getDpsInputOperand(arg.getArgNumber())->get());
-    if (it == ranges.end()) continue;
-    Range range = it->second;
-    if (isMax) {
-      range.lower = std::max(range.lower, *constant);
-      range.upper = std::max(range.upper, *constant);
+        ranges.find(linalgOp.getDpsInputOperand(arg.getArgNumber())->get());
+    if (it == ranges.end()) return std::nullopt;
+    return it->second;
+  }
+  Operation* op = scalar.getDefiningOp();
+  if (!op || op->getBlock() != linalgOp.getBlock()) return std::nullopt;
+  std::optional<MaxOrMin> clamp = matchMaxOrMin(op);
+  if (!clamp) return std::nullopt;
+
+  // One side is a constant and the other a scalar with a known range.
+  for (auto [variable, bound] :
+       {std::pair<Value, Value>{clamp->lhs, clamp->rhs},
+        std::pair<Value, Value>{clamp->rhs, clamp->lhs}}) {
+    std::optional<double> constant = constantOf(linalgOp, bound);
+    if (!constant) continue;
+    std::optional<Range> range = rangeInBody(linalgOp, variable, ranges);
+    if (!range) continue;
+    if (clamp->isMax) {
+      range->lower = std::max(range->lower, *constant);
+      range->upper = std::max(range->upper, *constant);
     } else {
-      range.lower = std::min(range.lower, *constant);
-      range.upper = std::min(range.upper, *constant);
+      range->lower = std::min(range->lower, *constant);
+      range->upper = std::min(range->upper, *constant);
     }
-    // A range of one point is no domain to approximate a function on.
-    if (range.lower < range.upper) return range;
-    return std::nullopt;
+    return range;
   }
   return std::nullopt;
 }
 
-// Whether a scalar of a linalg operation's body is in the range of the
-// operation's annotated inputs: an input with a range, an input that is a
-// constant, or a constant.
-bool isInputOrConstant(linalg::LinalgOp op, Value scalar,
-                       const llvm::DenseMap<Value, Range>& ranges) {
-  if (auto arg = dyn_cast<BlockArgument>(scalar)) {
-    if (arg.getOwner() != op.getBlock() ||
-        arg.getArgNumber() >= op.getNumDpsInputs())
-      return false;
-    Value input = op.getDpsInputOperand(arg.getArgNumber())->get();
-    return ranges.contains(input) || matchPattern(input, m_Constant());
-  }
-  return matchPattern(scalar, m_Constant());
+// The range of the result of a generic that computes an elementwise clamp of
+// an input with a known range.
+std::optional<Range> clampedRange(linalg::GenericOp generic,
+                                  const llvm::DenseMap<Value, Range>& ranges) {
+  if (generic.getNumDpsInits() != 1 || generic.getNumReductionLoops() != 0)
+    return std::nullopt;
+  std::optional<Range> range = rangeInBody(
+      generic, generic.getBody()->getTerminator()->getOperand(0), ranges);
+  // A range of one point is no domain to approximate a function on.
+  if (!range || range->lower >= range->upper) return std::nullopt;
+  return range;
 }
 
-// Whether the range of a linalg operation's inputs is a domain for every
-// operation in its body that reads a domain. Passes such as
+// Whether a domain contains every scalar that an operation in the body of a
+// linalg operation reads, if that operation can read a domain. Passes such as
 // LinalgCanonicalizations and ActivationCanonicalizations copy the domain of a
 // generic to the operations in its body. An operation that reads a value the
 // body computes, such as the tanh of a GELU, must not get the range of the
-// generic's inputs. Additions, subtractions and multiplications read no domain.
-bool isDomainOfBody(linalg::LinalgOp op,
+// generic's inputs. The exception is the result of a clamp whose range is in
+// the domain. Additions, subtractions and multiplications read no domain.
+bool isDomainOfBody(linalg::LinalgOp op, Range domain,
                     const llvm::DenseMap<Value, Range>& ranges) {
   WalkResult result = op.getBlock()->walk([&](Operation* inner) {
     if (isa<linalg::YieldOp, arith::ConstantOp, arith::AddFOp, arith::SubFOp,
             arith::MulFOp, arith::NegFOp>(inner))
       return WalkResult::advance();
     for (Value operand : inner->getOperands()) {
-      if (isa<FloatType>(operand.getType()) &&
-          !isInputOrConstant(op, operand, ranges))
+      if (!isa<FloatType>(operand.getType()) || constantAttrOf(op, operand))
+        continue;
+      std::optional<Range> range = rangeInBody(op, operand, ranges);
+      if (!range || range->lower < domain.lower || range->upper > domain.upper)
         return WalkResult::interrupt();
     }
     return WalkResult::advance();
@@ -302,11 +321,6 @@ struct ImportUserAnnotations
     auto linalgOp = dyn_cast<linalg::LinalgOp>(op);
     if (!linalgOp) return;
     if (op->hasAttr(kDomainLower) || op->hasAttr(kDomainUpper)) return;
-    // Only these operations give their domain to the operations in their
-    // body.
-    if (isa<linalg::GenericOp, linalg::MapOp>(op) &&
-        !isDomainOfBody(linalgOp, ranges))
-      return;
     std::optional<Range> domain;
     for (Value operand : op->getOperands()) {
       auto it = ranges.find(operand);
@@ -319,6 +333,11 @@ struct ImportUserAnnotations
       domain->upper = std::max(domain->upper, it->second.upper);
     }
     if (!domain) return;
+    // Only these operations give their domain to the operations in their
+    // body.
+    if (isa<linalg::GenericOp, linalg::MapOp>(op) &&
+        !isDomainOfBody(linalgOp, *domain, ranges))
+      return;
     op->setAttr(kDomainLower, builder.getF64FloatAttr(domain->lower));
     op->setAttr(kDomainUpper, builder.getF64FloatAttr(domain->upper));
   }
