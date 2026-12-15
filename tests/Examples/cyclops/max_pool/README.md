@@ -38,9 +38,10 @@ The 2-D models lower to one `kernel.max_pool_2d`, which calls Cyclops'
   `[-3, 5]`, compiled for 256 slots, which the input fills.
 - `max_pool_2d_padded.mlir` is ResNet's `MaxPool2d(3, stride=2, padding=1)` over
   the same input, in the form that torch-mlir produces: a `-inf` pad, then
-  `linalg.pooling_nchw_max`. Its windows overlap. As for the 1-D pool,
-  `--linalg-canonicalizations` replaces the `-inf` pad with the domain's lower
-  bound, and HEIR lays out the padded 10x10 images.
+  `linalg.pooling_nchw_max`. Its windows overlap. `kernel.max_pool_2d` takes the
+  `-inf` pad as its own padding, and Cyclops pads with `-value_bound`. Thus the
+  ciphertext holds the 8x8 images in 256 slots, and HEIR adds no layout
+  conversion.
 
 Their client, `client_main_2d.cpp`, encrypts uniform values and compares the
 result with a cleartext `MaxPool2d`, with the same tolerance, 0.1. The server is

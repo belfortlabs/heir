@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
 #include "lib/Transforms/LinalgCanonicalizations/ConvPoolFusion.h"
@@ -1462,22 +1463,6 @@ static bool everyPoolWindowReadsSource(linalg::PoolingNcwMaxOp poolOp,
   return true;
 }
 
-// Returns true if, along one spatial dimension of a max pool, each window reads
-// at least one position in [sourceBegin, sourceEnd).
-static bool everyWindowReadsRange(int64_t outputSize, int64_t window,
-                                  int64_t stride, int64_t dilation,
-                                  int64_t sourceBegin, int64_t sourceEnd) {
-  for (int64_t o = 0; o < outputSize; ++o) {
-    bool readsSource = false;
-    for (int64_t j = 0; j < window && !readsSource; ++j) {
-      int64_t position = o * stride + j * dilation;
-      readsSource = position >= sourceBegin && position < sourceEnd;
-    }
-    if (!readsSource) return false;
-  }
-  return true;
-}
-
 // The NCHW version of everyPoolWindowReadsSource. A 2-D window reads the source
 // when one of its rows and one of its columns do, so each spatial dimension
 // can be checked alone.
@@ -1500,9 +1485,9 @@ static bool everyPoolWindowReadsSource(linalg::PoolingNchwMaxOp poolOp,
     int64_t dim = spatial + 2;
     int64_t sourceBegin = low[dim];
     int64_t sourceEnd = sourceBegin + padOp.getSourceType().getDimSize(dim);
-    if (!everyWindowReadsRange(outputType.getDimSize(dim),
-                               windowType.getDimSize(spatial), strides[spatial],
-                               dilations[spatial], sourceBegin, sourceEnd))
+    if (!everyMaxPoolWindowReadsRange(
+            outputType.getDimSize(dim), windowType.getDimSize(spatial),
+            strides[spatial], dilations[spatial], sourceBegin, sourceEnd))
       return false;
   }
   return true;
@@ -1525,7 +1510,10 @@ static bool everyPoolWindowReadsSource(linalg::PoolingNchwMaxOp poolOp,
 // zero or more, the zero pad alone is correct, because zero is less than or
 // equal to each real element.
 //
-// The same holds for a 2-D pool (linalg.pooling_nchw_max).
+// The same holds for a 2-D pool (linalg.pooling_nchw_max), but the pattern
+// keeps a -inf pad of the same amount on each side of the images
+// (getFoldedMaxPool2dPad): kernel.max_pool_2d takes it as its own padding, and
+// Cyclops pads with -value_bound. Then the layout holds only the images.
 template <typename PoolOp>
 struct ReplaceMaxPoolNegativeInfinityPad : public OpRewritePattern<PoolOp> {
  public:
@@ -1550,6 +1538,11 @@ struct ReplaceMaxPoolNegativeInfinityPad : public OpRewritePattern<PoolOp> {
     if (!everyPoolWindowReadsSource(poolOp, padOp))
       return rewriter.notifyMatchFailure(
           poolOp, "a window reads only padding, so its maximum is -inf");
+    if constexpr (std::is_same_v<PoolOp, linalg::PoolingNchwMaxOp>) {
+      if (getFoldedMaxPool2dPad(poolOp) == padOp)
+        return rewriter.notifyMatchFailure(
+            poolOp, "kernel.max_pool_2d takes the pad as its own padding");
+    }
 
     Location loc = padOp.getLoc();
     auto elementType = cast<FloatType>(paddedType.getElementType());

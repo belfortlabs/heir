@@ -1330,7 +1330,22 @@ LogicalResult LayoutPropagation::visitOperation(PoolingNcwMaxOp op) {
 // no window reads, so the input can repeat after the data (row major) or hold
 // zeros there (compact). Any other input layout is converted to row major. The
 // output is compact.
+//
+// A -inf pad of the same amount on each side of the images becomes the
+// kernel's own padding (see getFoldedMaxPool2dPad). The pad visitor gave the
+// padded input the row-major layout of the unpadded images, so the layout
+// holds only the images, and the kernel pads.
 LogicalResult LayoutPropagation::visitOperation(PoolingNchwMaxOp op) {
+  tensor::PadOp foldedPad = getFoldedMaxPool2dPad(op);
+  if (foldedPad) {
+    auto padding = IntegerAttr::get(IntegerType::get(&getContext(), 64),
+                                    foldedPad.getStaticLow().back());
+    op->setAttr(kMaxPoolFoldedPaddingAttrName, padding);
+    foldedPad->setAttr(kMaxPoolFoldedPaddingAttrName, padding);
+  } else {
+    op->removeAttr(kMaxPoolFoldedPaddingAttrName);
+  }
+
   std::string reason;
   FailureOr<SupportedMaxPool2d> pool = getSupportedMaxPool2d(op, reason);
   if (failed(pool)) {
@@ -1353,11 +1368,36 @@ LogicalResult LayoutPropagation::visitOperation(PoolingNchwMaxOp op) {
   Value data = op.getInputs().front();
   auto dataType = cast<RankedTensorType>(data.getType());
   LayoutAttr dataLayout = getComposedLayoutAttr(data);
-  IntegerRelation rowMajor = getRowMajorLayoutRelation(dataType, minSlotCount);
-  if (!isRelationEqual(dataLayout.getIntegerRelation(), rowMajor) &&
-      !isRelationEqual(
-          dataLayout.getIntegerRelation(),
-          getCompactRowMajorLayoutRelation(dataType, minSlotCount))) {
+  if (foldedPad) {
+    // The padded input holds the unpadded images in row-major order, with
+    // each spatial index shifted by the padding. A conversion would put the
+    // -inf padding in the layout, which no ciphertext can hold.
+    RankedTensorType imagesType =
+        RankedTensorType::get({1, pool->channels, pool->height, pool->width},
+                              dataType.getElementType());
+    auto shifted = [&](IntegerRelation relation) {
+      unsigned domainOffset =
+          relation.getVarKindOffset(presburger::VarKind::Domain);
+      for (int64_t dim : {2, 3})
+        relation = shiftVar(relation, domainOffset + dim, pool->padding);
+      return relation;
+    };
+    if (!isRelationEqual(
+            dataLayout.getIntegerRelation(),
+            shifted(getRowMajorLayoutRelation(imagesType, minSlotCount))) &&
+        !isRelationEqual(dataLayout.getIntegerRelation(),
+                         shifted(getCompactRowMajorLayoutRelation(
+                             imagesType, minSlotCount)))) {
+      return op->emitOpError()
+             << "takes its -inf padding as the kernel's padding, but its "
+                "input does not hold the images in row-major order";
+    }
+  } else if (IntegerRelation rowMajor =
+                 getRowMajorLayoutRelation(dataType, minSlotCount);
+             !isRelationEqual(dataLayout.getIntegerRelation(), rowMajor) &&
+             !isRelationEqual(
+                 dataLayout.getIntegerRelation(),
+                 getCompactRowMajorLayoutRelation(dataType, minSlotCount))) {
     LLVM_DEBUG(llvm::dbgs() << "2-D max pool input is not row major, "
                                "inserting layout conversion.\n");
     auto [toReplace, newDataLayoutAttr] =
@@ -2192,14 +2232,49 @@ LogicalResult LayoutPropagation::visitOperation(tensor::PadOp op) {
            << "Only static padding is supported for layout propagation";
   }
 
+  bool foldsIntoMaxPool = isFoldedMaxPool2dPad(op);
   Value padValue = op.getConstantPaddingValue();
-  if (!padValue || !isZeroScalarOrSplat(padValue)) {
+  if (!foldsIntoMaxPool && (!padValue || !isZeroScalarOrSplat(padValue))) {
     return op->emitError()
            << "layout propagation only supports zero-padding tensor.pad";
   }
 
   RankedTensorType paddedType = op.getResultType();
   LayoutAttr sourceLayout = getComposedLayoutAttr(op.getSource());
+
+  // A -inf pad that a 2-D max pool takes as its own padding is never
+  // materialized (see getFoldedMaxPool2dPad). It leaves the images in place,
+  // and the pool reads them in row-major order. Thus the source must be row
+  // major, and the result layout is the source layout with each spatial index
+  // shifted by the padding. The pool visitor checks this layout and marks the
+  // pad.
+  if (foldsIntoMaxPool) {
+    RankedTensorType sourceType = op.getSourceType();
+    IntegerRelation rowMajor =
+        getRowMajorLayoutRelation(sourceType, minSlotCount);
+    if (!isRelationEqual(sourceLayout.getIntegerRelation(), rowMajor) &&
+        !isRelationEqual(
+            sourceLayout.getIntegerRelation(),
+            getCompactRowMajorLayoutRelation(sourceType, minSlotCount))) {
+      mlir::IRRewriter builder(op.getContext());
+      auto [converted, convertedLayout] = convertToLayout(
+          op.getContext(), builder, op, op.getSource(), sourceLayout, rowMajor);
+      debugAssignLayout(converted, convertedLayout);
+      assignedLayouts.insert({converted, convertedLayout});
+      sourceLayout = convertedLayout;
+    }
+    IntegerRelation padRelation = getPaddingRelation(
+        paddedType, sourceType, llvm::to_vector(op.getStaticLow()));
+    padRelation.compose(sourceLayout.getIntegerRelation());
+    LayoutAttr outputLayout =
+        LayoutAttr::getFromIntegerRelation(op.getContext(), padRelation);
+    assignedLayouts.insert({op.getResult(), outputLayout});
+    debugAssignLayout(op.getResult(), outputLayout);
+    setResultLayoutAttr(
+        op, makeUngappedKernelInfoAttr(op.getContext(), paddedType.getShape()));
+    return success();
+  }
+
   Attribute kernelInfoAttr =
       layoutPreservingKernelInfo(op.getSource(), paddedType.getShape());
   std::optional<KernelInfo> info =

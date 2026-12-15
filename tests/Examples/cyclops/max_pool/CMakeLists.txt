@@ -126,5 +126,6 @@ add_max_pool_model(max_pool 4096 4 61 8 -3.0 5.0)
 add_max_pool_model(aligned_max_pool 64 4 8 2 0.0 1.0)
 # A MaxPool2d(2) over 4 channels of 8x8 values.
 add_max_pool_2d_model(max_pool_2d 256 4 8 2 2 0 -3.0 5.0)
-# ResNet's MaxPool2d(3, stride=2, padding=1), whose windows overlap.
-add_max_pool_2d_model(max_pool_2d_padded 1024 4 8 3 2 1 -3.0 5.0)
+# ResNet's MaxPool2d(3, stride=2, padding=1), whose windows overlap. The kernel
+# pads, so the 8x8 images fill 256 slots.
+add_max_pool_2d_model(max_pool_2d_padded 256 4 8 3 2 1 -3.0 5.0)

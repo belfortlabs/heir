@@ -285,9 +285,7 @@ static LogicalResult verifyMaxPool2dShape(Operation* op,
                         shape.stride, shape.padding, shape.dilation})
     if (value > kMaxInt)
       return op->emitOpError("the shape attributes must fit a 32-bit integer");
-  // A window must hold at least one value of the image.
-  if (2 * shape.padding > shape.dilation * (shape.kernelHeight - 1) ||
-      2 * shape.padding > shape.dilation * (shape.kernelWidth - 1))
+  if (!shape.hasPaddingInKernel())
     return op->emitOpError(
         "padding must be at most half the dilated kernel size");
   if (shape.getOutputHeight() < 1 || shape.getOutputWidth() < 1)
