@@ -1,6 +1,7 @@
 #include "lib/Transforms/ImportUserAnnotations/ImportUserAnnotations.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -10,6 +11,7 @@
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Linalg/IR/Linalg.h"  // from @llvm-project
+#include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Attributes.h"             // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
 #include "mlir/include/mlir/IR/BuiltinAttributes.h"      // from @llvm-project
@@ -211,12 +213,42 @@ std::optional<Range> clampedRange(linalg::GenericOp generic,
   return range;
 }
 
+// The range of the result of a pad of a tensor with a known range.
+std::optional<Range> paddedRange(tensor::PadOp pad,
+                                 const llvm::DenseMap<Value, Range>& ranges) {
+  auto it = ranges.find(pad.getSource());
+  if (it == ranges.end()) return std::nullopt;
+  Value padding = pad.getConstantPaddingValue();
+  FloatAttr paddingAttr;
+  if (!padding || !matchPattern(padding, m_Constant(&paddingAttr)))
+    return std::nullopt;
+  double value = paddingAttr.getValueAsDouble();
+  // torch-mlir pads the input of a padded or ceil-mode max pool with -inf.
+  // ReplaceMaxPoolNegativeInfinityPad replaces that padding by the lower
+  // bound of the pool's domain, which therefore must be the range of the
+  // real elements.
+  if (std::isinf(value) && value < 0) return it->second;
+  if (!std::isfinite(value)) return std::nullopt;
+  return Range{std::min(it->second.lower, value),
+               std::max(it->second.upper, value)};
+}
+
 // The range of the single result of an operation, as it follows from the
 // ranges of its operands.
 std::optional<Range> derivedRange(Operation* op,
                                   const llvm::DenseMap<Value, Range>& ranges) {
   if (auto generic = dyn_cast<linalg::GenericOp>(op))
     return clampedRange(generic, ranges);
+  if (auto pad = dyn_cast<tensor::PadOp>(op)) return paddedRange(pad, ranges);
+  // These operations only move elements of their first operand, or a subset
+  // of them.
+  if (isa<tensor::CastOp, tensor::CollapseShapeOp, tensor::ExpandShapeOp,
+          tensor::ExtractSliceOp, tensor::ReshapeOp, linalg::BroadcastOp,
+          linalg::TransposeOp>(op)) {
+    auto it = ranges.find(op->getOperand(0));
+    if (it == ranges.end()) return std::nullopt;
+    return it->second;
+  }
   return std::nullopt;
 }
 

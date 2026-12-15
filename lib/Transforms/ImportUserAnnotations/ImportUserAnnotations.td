@@ -35,6 +35,14 @@ def ImportUserAnnotations : Pass<"import-user-annotations", "ModuleOp"> {
     constants therefore gets the clamped range of that value, unless an
     annotation gives the result a range. A constant can be a resource.
 
+    The range of a value also passes through operations that only move
+    elements: `tensor.cast`, `tensor.collapse_shape`, `tensor.expand_shape`,
+    `tensor.extract_slice`, `tensor.reshape`, `linalg.broadcast` and
+    `linalg.transpose`. A `tensor.pad` with a constant padding value widens
+    the range to include that value. A padding value of -inf, which torch-mlir
+    puts in front of a padded or ceil-mode max pool, keeps the range of the
+    real elements.
+
     The pass has to run before any pass that replaces the annotated
     operations.
 
