@@ -47,12 +47,23 @@ rm -rf "$exchange"
 mkdir -p "$exchange"
 trap 'rm -rf "$exchange"' EXIT
 
-# The client needs no GPU.
+# The client needs no GPU. Each side waits for the other's files, so when one
+# fails, the other is stopped instead of waiting out the exchange timeout.
 CUDA_VISIBLE_DEVICES="" "$build/client/two_levels_client" "$exchange" &
 client=$!
-if ! "$build/server/two_levels_server" "$exchange"; then
-  kill "$client" 2>/dev/null || true
-  wait "$client" || true
+"$build/server/two_levels_server" "$exchange" &
+server=$!
+while kill -0 "$client" 2>/dev/null && kill -0 "$server" 2>/dev/null; do
+  sleep 1
+done
+if kill -0 "$server" 2>/dev/null; then
+  first=$client second=$server
+else
+  first=$server second=$client
+fi
+if ! wait "$first"; then
+  kill "$second" 2>/dev/null || true
+  wait "$second" || true
   exit 1
 fi
-wait "$client"
+wait "$second"
