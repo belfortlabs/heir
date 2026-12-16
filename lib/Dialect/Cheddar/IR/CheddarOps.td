@@ -142,8 +142,14 @@ def Cheddar_CreateClientContextOp : Cheddar_DpsOp<"create_client_context"> {
 def Cheddar_PrepareBootstrapContextOp :
     Cheddar_ReadWriteDpsOp<"prepare_bootstrap_context", [], "Ctx"> {
   let summary = "Prepare Cyclops bootstrap tables without generating keys";
+  let description = [{
+    Prepares the context's bootstrap for `numSlots` slots and, for each level
+    of `outputLevels`, the bootstrap of the context's profile landing at that
+    level (BootContext::GetOutputLevelProfile).
+  }];
   let arguments = (ins Cheddar_BootContextLike:$ctx,
-                       Builtin_IntegerAttr:$numSlots);
+                       Builtin_IntegerAttr:$numSlots,
+                       OptionalAttr<DenseI64ArrayAttr>:$outputLevels);
   let results = (outs Cheddar_BootContextResult:$result);
 }
 
@@ -331,8 +337,16 @@ def Cheddar_MakeParameterOp : Cheddar_Op<"make_parameter", [Pure]> {
     to plan the evaluation keys. This is the single setup op that produces the
     `!cheddar.parameter` consumed by `cheddar.create_context`, so a generated
     `__configure` is self-contained.
+
+    With `family` (Cyclops only), the Parameter is instead loaded by Cyclops'
+    parameter loader from the bootstrap family, with the family's profile and
+    the profiles of `family.outputLevels` bound, so that bootstraps can land
+    at those levels (see `cheddar.boot`). The parameter set must be the chain
+    the family's profile expands to; it still describes the Parameter to the
+    passes that plan keys.
   }];
-  let arguments = (ins Cheddar_ParameterSetAttr:$parameterSet);
+  let arguments = (ins Cheddar_ParameterSetAttr:$parameterSet,
+                       OptionalAttr<Cheddar_ParameterFamilyAttr>:$family);
   let results = (outs Cheddar_Parameter:$params);
   let assemblyFormat = "attr-dict `:` type($params)";
 }
@@ -747,12 +761,19 @@ def Cheddar_BootOp : Cheddar_DpsOp<"boot", [ResetsMulDepthOpInterface]> {
     Requires a `!cheddar.boot_context` (not a plain `!cheddar.context`): `Boot`
     is a BootContext method, so this op statically guarantees the context it
     runs on is a BootContext and the emitter needs no downcast.
+
+    With `level` (Cyclops only), the bootstrap lands at that level, below the
+    context's own output level, through the context's lower-output-level
+    profile: boot_ctx->GetOutputLevelProfile(level)->Boot(res, input,
+    evk_map). The parameter set must come from a Cyclops bootstrap family
+    that has a profile for the level.
   }];
   let arguments = (ins
     Cheddar_BootContext:$ctx,
     Cheddar_CtLike:$input,
     Cheddar_EvkMap:$evkMap,
-    Cheddar_CtLike:$output
+    Cheddar_CtLike:$output,
+    OptionalAttr<I64Attr>:$level
   );
   let results = (outs Cheddar_CtResult:$result);
 }

@@ -89,9 +89,18 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
       llvm::cl::desc(
           "Take the CKKS modulus chain and the Cheddar runtime parameter set "
           "from this CHEDDAR parameter file (a scale-snu/cheddar-fhe "
-          "bootparam JSON or a Cyclops multi-profile parameter set, 32-bit "
-          "or 64-bit words) instead of generating primes; Cheddar backend "
-          "only"),
+          "bootparam JSON, a Cyclops multi-profile parameter set or a Cyclops "
+          "bootstrap-family file, 32-bit or 64-bit words) instead of "
+          "generating primes; Cheddar backend "
+          "only. A Cyclops bootstrap-family file needs the planner library "
+          "and, for a bootstrapping program, cheddar-bootstrap-profile"),
+      llvm::cl::init("")};
+  PassOptions::Option<std::string> cheddarBootstrapProfile{
+      *this, "cheddar-bootstrap-profile",
+      llvm::cl::desc(
+          "The built-in Cyclops bootstrap profile (e.g. 14lvl) a "
+          "bootstrapping program uses when cheddar-parameter-file is a Cyclops "
+          "bootstrap-family file"),
       llvm::cl::init("")};
   PassOptions::Option<int> bfvModBits{
       *this, "bfv-mod-bits",

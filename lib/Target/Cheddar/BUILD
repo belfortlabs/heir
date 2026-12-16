@@ -28,6 +28,15 @@ cc_library(
     deps = ["@heir//bazel/cyclops:planner"],
 )
 
+# Cyclops bootstrap-family parameter files, expanded by the planner.
+cc_library(
+    name = "CyclopsParameterSet",
+    srcs = ["CyclopsParameterSet.cpp"],
+    hdrs = ["CyclopsParameterSet.h"],
+    implementation_deps = [":CyclopsPlanner"],
+    deps = ["@llvm-project//llvm:Support"],
+)
+
 # The Cyclops MaxPoolConfig of a kernel.max_pool.
 cc_library(
     name = "MaxPoolCyclopsConfig",

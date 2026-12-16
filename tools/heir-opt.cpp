@@ -23,6 +23,7 @@
 #include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
 #include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
 #include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
+#include "lib/Dialect/Cheddar/Transforms/FoldBootstrapTargetLevel.h"
 #include "lib/Dialect/Cheddar/Transforms/FuseOps.h"
 #include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
 #include "lib/Dialect/Comb/IR/CombDialect.h"
@@ -400,6 +401,7 @@ int main(int argc, char** argv) {
   cheddar::registerCheddarBuildEntryInterfacePasses();
   cheddar::registerCheddarConfigureCryptoContextPasses();
   cheddar::registerCheddarFuseOpsPasses();
+  cheddar::registerCheddarFoldBootstrapTargetLevelPasses();
   cheddar::registerCheddarPlanEvaluationKeysPasses();
   cggi::registerCGGIPasses();
   debug::registerDebugPasses();

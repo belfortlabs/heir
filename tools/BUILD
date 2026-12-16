@@ -54,6 +54,7 @@ cc_binary(
         "@heir//lib/Dialect/Cheddar/Transforms:BuildEntryInterface",
         "@heir//lib/Dialect/Cheddar/Transforms:CheddarBufferize",
         "@heir//lib/Dialect/Cheddar/Transforms:ConfigureCryptoContext",
+        "@heir//lib/Dialect/Cheddar/Transforms:FoldBootstrapTargetLevel",
         "@heir//lib/Dialect/Cheddar/Transforms:FuseOps",
         "@heir//lib/Dialect/Cheddar/Transforms:PlanEvaluationKeys",
         "@heir//lib/Dialect/Comb/IR:Dialect",

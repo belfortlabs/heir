@@ -113,4 +113,30 @@ def Cheddar_ParameterSetAttr
   }];
 }
 
+def Cheddar_ParameterFamilyAttr
+    : Cheddar_Attribute<"ParameterFamily", "parameter_family"> {
+  let summary = "The Cyclops bootstrap family a parameter set was expanded from";
+  let description = [{
+    A Cyclops `cyclops.bootstrap-family` parameter file holds a prime pool
+    rather than a fixed chain: each built-in bootstrap profile (named by the
+    level it lands at, e.g. `14lvl`) lays out its own chain from the pool, and
+    the profiles that land lower share the ordinary levels below their output
+    level. `definition` is the file's text, `profile` the C2S-first profile
+    the parameter set was expanded with, and `outputLevels` the lower levels a
+    bootstrap may land at through the profiles `<L>lvl`.
+
+    As the module attribute generate-param-ckks records, `outputLevels` lists
+    every level below the profile's output level whose profile the family can
+    hold. On `cheddar.make_parameter` it lists the levels the program
+    bootstraps to; the runtime Parameter binds their profiles beside
+    `profile`, so that Cyclops' `BootContext::GetOutputLevelProfile` can build
+    them.
+  }];
+  let parameters = (ins
+    "StringAttr":$definition,
+    "StringAttr":$profile,
+    "DenseI64ArrayAttr":$outputLevels
+  );
+}
+
 #endif  // LIB_DIALECT_CHEDDAR_IR_CHEDDARATTRIBUTES_TD_

@@ -9,6 +9,7 @@
 #include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
 #include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
 #include "lib/Dialect/Cheddar/Transforms/ConfigureCryptoContext.h"
+#include "lib/Dialect/Cheddar/Transforms/FoldBootstrapTargetLevel.h"
 #include "lib/Dialect/Cheddar/Transforms/FuseOps.h"
 #include "lib/Dialect/Cheddar/Transforms/PlanEvaluationKeys.h"
 #include "lib/Dialect/Debug/Transforms/ValidateNames.h"
@@ -540,6 +541,8 @@ void mlirToRLWEPipeline(OpPassManager& pm,
       generateParamOptions.minSlotCount = options.minSlotCount;
       generateParamOptions.usePublicKey = options.usePublicKey;
       generateParamOptions.cheddarParameterFile = options.cheddarParameterFile;
+      generateParamOptions.cheddarBootstrapProfile =
+          options.cheddarBootstrapProfile;
       pm.addPass(createGenerateParamCKKS(generateParamOptions));
 
       PopulateScaleCKKSOptions populateScaleCKKSOptions;
@@ -768,6 +771,12 @@ BackendPipelineBuilder toLattigoPipelineBuilder() {
 CheddarBackendPipelineBuilder toCheddarPipelineBuilder() {
   return [](OpPassManager& pm, const CheddarBackendOptions& options) {
     bool useCyclops = options.runtime == CheddarRuntime::Cyclops;
+    // Only Cyclops can bootstrap to a level below its profile's output level.
+    if (useCyclops) {
+      cheddar::CheddarFoldBootstrapTargetLevelOptions foldOptions;
+      foldOptions.logMessageRatio = options.logMessageRatio;
+      pm.addPass(cheddar::createCheddarFoldBootstrapTargetLevel(foldOptions));
+    }
     pm.addPass(ckks::createCKKSToLWE());
 
     lwe::AddDebugPortOptions debugOptions{
@@ -899,6 +908,7 @@ void torchLinalgToCkksBuilder(OpPassManager& manager,
   suboptions.scalingModBits = options.scalingModBits;
   suboptions.firstModBits = options.firstModBits;
   suboptions.cheddarParameterFile = options.cheddarParameterFile;
+  suboptions.cheddarBootstrapProfile = options.cheddarBootstrapProfile;
   suboptions.enableSplitPreprocessing = options.enableSplitPreprocessing;
   suboptions.unrollFheKernelLoops = options.unrollFheKernelLoops;
   suboptions.usePublicKey = options.usePublicKey;

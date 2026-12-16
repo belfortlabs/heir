@@ -20,6 +20,7 @@
 #include "lib/Parameters/CKKS/Params.h"
 #include "lib/Parameters/Cheddar/ParameterFile.h"
 #include "lib/Parameters/RLWEParams.h"
+#include "lib/Target/Cheddar/CyclopsParameterSet.h"
 #include "lib/Target/CompilationTarget/CompilationTarget.h"
 #include "lib/Utils/LogArithmetic.h"
 #include "llvm/include/llvm/ADT/SmallVector.h"             // from @llvm-project
@@ -27,6 +28,7 @@
 #include "llvm/include/llvm/Support/Debug.h"               // from @llvm-project
 #include "llvm/include/llvm/Support/DebugLog.h"            // from @llvm-project
 #include "llvm/include/llvm/Support/Error.h"               // from @llvm-project
+#include "llvm/include/llvm/Support/MemoryBuffer.h"        // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlow/Utils.h"     // from @llvm-project
 #include "mlir/include/mlir/Analysis/DataFlowFramework.h"  // from @llvm-project
 #include "mlir/include/mlir/IR/Builders.h"                 // from @llvm-project
@@ -175,8 +177,37 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
       return module->emitError(
           "cheddar-parameter-file requires a Cheddar backend module "
           "(annotate-module backend=cheddar)");
-    llvm::Expected<cheddar::ParameterFile> file =
-        cheddar::ParameterFile::load(cheddarParameterFile);
+    auto buffer = llvm::MemoryBuffer::getFile(cheddarParameterFile);
+    if (!buffer)
+      return module->emitError()
+             << "cannot read CHEDDAR parameter file " << cheddarParameterFile
+             << ": " << buffer.getError().message();
+    StringRef text = (*buffer)->getBuffer();
+    // A Cyclops bootstrap family is a prime pool: Cyclops' planner lays out
+    // the chain of the chosen bootstrap profile, and HEIR reads that.
+    bool family = cheddar::ParameterFile::isBootstrapFamily(text);
+    std::string expanded;
+    if (family) {
+      if (hasBootstrap && cheddarBootstrapProfile.empty())
+        return module->emitError()
+               << cheddarParameterFile
+               << " is a Cyclops bootstrap family; a bootstrapping program "
+                  "names its bootstrap profile with cheddar-bootstrap-profile "
+                  "(e.g. 14lvl)";
+      llvm::Expected<std::string> chain = cheddar::expandCyclopsParameterSet(
+          text, hasBootstrap ? StringRef(cheddarBootstrapProfile) : "normal");
+      if (!chain)
+        return module->emitError() << cheddarParameterFile << ": "
+                                   << llvm::toString(chain.takeError());
+      expanded = std::move(*chain);
+    } else if (!cheddarBootstrapProfile.empty()) {
+      return module->emitError()
+             << "cheddar-bootstrap-profile needs a Cyclops bootstrap-family "
+                "parameter file, but "
+             << cheddarParameterFile << " fixes its bootstrap schedule";
+    }
+    llvm::Expected<cheddar::ParameterFile> file = cheddar::ParameterFile::parse(
+        family ? StringRef(expanded) : text, cheddarParameterFile);
     if (!file) return module->emitError() << llvm::toString(file.takeError());
     if (scalingModBits != 0 && scalingModBits != file->logDefaultScale)
       return module->emitError()
@@ -341,11 +372,18 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
     if (!hasBootstrap) return success();
 
     const cheddar::BootstrapConfig& boot = *file->boot;
-    int64_t logMessageRatio = boot.logMessageRatio;
-    if (logMessageRatio <= 0) {
+    // A family's profile is Cyclops' own: without a stated ratio Cyclops
+    // builds its bootstrap with the default, and so does the emitted context
+    // when the config gives none. The profiles a bootstrap lands at below
+    // run with their own ratio, so only those with the same one are offered.
+    std::optional<int64_t> logMessageRatio;
+    if (boot.logMessageRatio > 0) logMessageRatio = boot.logMessageRatio;
+    int64_t familyRatio =
+        logMessageRatio.value_or(cheddar::kCyclopsDefaultLogMessageRatio);
+    if (!logMessageRatio && !family) {
       logMessageRatio =
           static_cast<int64_t>(std::floor(headroom - kLogMessageRatioMargin));
-      if (logMessageRatio <= 0)
+      if (*logMessageRatio <= 0)
         return module->emitError()
                << cheddarParameterFile << " leaves " << headroom
                << " bits between q0 and the scale, too few for a bootstrap";
@@ -370,6 +408,36 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
                     cheddar::BootstrapConfigAttr::get(
                         context, boot.numCtsLevels, boot.numStcLevels,
                         boot.numEvalModLevels, logMessageRatio, evalMod));
+    if (!family) return success();
+
+    // The lower levels a bootstrap may land at: those whose profile the
+    // family holds beside the chosen one.
+    SmallVector<int64_t> outputLevels;
+    for (int64_t level = 0; level < boot.endLevel; ++level) {
+      std::string profile = cheddar::bootstrapProfileName(level);
+      llvm::Expected<std::string> lower =
+          cheddar::expandCyclopsParameterSet(text, profile);
+      if (!lower) {
+        llvm::consumeError(lower.takeError());
+        continue;
+      }
+      llvm::Expected<cheddar::ParameterFile> lowerFile =
+          cheddar::ParameterFile::parse(*lower, profile);
+      if (!lowerFile) {
+        llvm::consumeError(lowerFile.takeError());
+        continue;
+      }
+      int64_t lowerRatio =
+          lowerFile->boot && lowerFile->boot->logMessageRatio > 0
+              ? lowerFile->boot->logMessageRatio
+              : cheddar::kCyclopsDefaultLogMessageRatio;
+      if (lowerRatio == familyRatio) outputLevels.push_back(level);
+    }
+    module->setAttr(cheddar::kParameterFamilyAttrName,
+                    cheddar::ParameterFamilyAttr::get(
+                        context, builder.getStringAttr(text),
+                        builder.getStringAttr(cheddarBootstrapProfile),
+                        builder.getDenseI64ArrayAttr(outputLevels)));
     return success();
   }
 
