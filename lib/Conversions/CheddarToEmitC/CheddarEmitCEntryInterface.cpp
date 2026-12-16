@@ -798,16 +798,13 @@ LogicalResult verifyKeyPlanningMetadata(func::FuncOp setup) {
              << "; run cheddar-plan-evaluation-keys before emitting the entry "
                 "interface";
 
+  // Absent keys are fine: the Cheddar runtime plans keys itself. Present but
+  // mistyped would emit an empty table and fail at key generation instead.
   auto keys =
       setup->getAttrOfType<DenseI64ArrayAttr>(cheddar::kEvaluationKeysAttrName);
-  if (!keys) {
-    // Absent is fine: the Cheddar runtime plans keys itself. Present but
-    // mistyped would emit an empty table and fail at key generation instead.
-    if (setup->hasAttr(cheddar::kEvaluationKeysAttrName))
-      return setup.emitOpError() << cheddar::kEvaluationKeysAttrName
-                                 << " must be a dense i64 array";
-    return success();
-  }
+  if (!keys && setup->hasAttr(cheddar::kEvaluationKeysAttrName))
+    return setup.emitOpError()
+           << cheddar::kEvaluationKeysAttrName << " must be a dense i64 array";
 
   auto verifyTuples = [&](ArrayRef<int64_t> values,
                           const Twine& what) -> LogicalResult {
@@ -838,7 +835,8 @@ LogicalResult verifyKeyPlanningMetadata(func::FuncOp setup) {
     }
     return success();
   };
-  if (failed(verifyTuples(keys.asArrayRef(), cheddar::kEvaluationKeysAttrName)))
+  if (keys &&
+      failed(verifyTuples(keys.asArrayRef(), cheddar::kEvaluationKeysAttrName)))
     return failure();
 
   if (!setup->hasAttr(cheddar::kBootstrapPlanKeysAttrName)) return success();
@@ -847,6 +845,8 @@ LogicalResult verifyKeyPlanningMetadata(func::FuncOp setup) {
   if (!plans)
     return setup.emitOpError()
            << cheddar::kBootstrapPlanKeysAttrName << " must be an array";
+  // Each level names a C++ table and request function, so it appears once.
+  llvm::SmallDenseSet<int64_t> levels;
   for (auto [index, attr] : llvm::enumerate(plans)) {
     auto plan = dyn_cast<DictionaryAttr>(attr);
     auto level = plan ? plan.getAs<IntegerAttr>("level") : nullptr;
@@ -855,6 +855,10 @@ LogicalResult verifyKeyPlanningMetadata(func::FuncOp setup) {
       return setup.emitOpError()
              << cheddar::kBootstrapPlanKeysAttrName << " entry " << index
              << " must hold a non-negative `level` and dense i64 `keys`";
+    if (!levels.insert(level.getInt()).second)
+      return setup.emitOpError()
+             << cheddar::kBootstrapPlanKeysAttrName << " entry " << index
+             << " repeats level " << level.getInt();
     if (failed(verifyTuples(
             planKeys.asArrayRef(),
             Twine(cheddar::kBootstrapPlanKeysAttrName) + " " + Twine(index))))

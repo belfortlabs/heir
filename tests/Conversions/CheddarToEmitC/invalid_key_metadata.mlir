@@ -98,3 +98,25 @@ module attributes {cheddar.runtime = "cyclops"} {
   func.func @keygen() attributes {heir.interface = {func_name = "entry", roles = ["client.keygen"]}} { return }
   func.func @server_setup() attributes {heir.interface = {func_name = "entry", roles = ["server.setup"]}} { return }
 }
+
+// -----
+
+// The bootstrap plans are checked even without a main key list.
+module attributes {cheddar.runtime = "cyclops"} {
+  func.func @entry() attributes {heir.interface = {func_name = "entry", roles = ["entry", "server.evaluate"]}} { return }
+  // expected-error@+1 {{cheddar.bootstrap_plan_keys entry 0 must hold a non-negative `level` and dense i64 `keys`}}
+  func.func @plan_without_keys() attributes {cheddar.bootstrap_plan_keys = [{level = 4 : i64}], heir.interface = {func_name = "entry", roles = ["client.setup"]}} { return }
+  func.func @keygen() attributes {heir.interface = {func_name = "entry", roles = ["client.keygen"]}} { return }
+  func.func @server_setup() attributes {heir.interface = {func_name = "entry", roles = ["server.setup"]}} { return }
+}
+
+// -----
+
+// Each plan level names a C++ table and request function.
+module attributes {cheddar.runtime = "cyclops"} {
+  func.func @entry() attributes {heir.interface = {func_name = "entry", roles = ["entry", "server.evaluate"]}} { return }
+  // expected-error@+1 {{cheddar.bootstrap_plan_keys entry 1 repeats level 4}}
+  func.func @repeated_level() attributes {cheddar.bootstrap_plan_keys = [{keys = array<i64: 0, 1, 7, 2, -1>, level = 4 : i64}, {keys = array<i64: 0, 2, 7, 2, -1>, level = 4 : i64}], cheddar.evaluation_keys = array<i64: 0, 1, 17, 2, -1>, heir.interface = {func_name = "entry", roles = ["client.setup"]}} { return }
+  func.func @keygen() attributes {heir.interface = {func_name = "entry", roles = ["client.keygen"]}} { return }
+  func.func @server_setup() attributes {heir.interface = {func_name = "entry", roles = ["server.setup"]}} { return }
+}
