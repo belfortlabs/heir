@@ -500,6 +500,20 @@ struct PlanEvaluationKeysPass
                << " levels, but the bootstrap config reserves "
                << bootstrapConfig.getNumEvalModLevels();
       }
+    }
+    // A bootstrap that lands below the profile's output level runs on its own
+    // Parameter and takes its keys from a bootstrap plan below. The program's
+    // own bootstrap keys serve the remaining bootstraps and the max pools.
+    bool usesMainBootstrap = false;
+    setup->getParentOfType<ModuleOp>().walk([&](Operation* op) {
+      auto boot = dyn_cast<BootOp>(op);
+      if ((boot && !boot.getLevel()) || isa<ApplyPreparedMaxPoolOp>(op)) {
+        usesMainBootstrap = true;
+        return WalkResult::interrupt();
+      }
+      return WalkResult::advance();
+    });
+    if (bootstrapSlots && usesMainBootstrap) {
       // The emitter hard-codes the imaginary-removing variant.
       if (failed(api.cyclops_add_bootstrap_required_rotations(
                      request.get(), params.get(),

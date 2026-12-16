@@ -9,8 +9,10 @@
 // have a profile in the family, so each bootstrap lands there directly through
 // BootContext::GetOutputLevelProfile, and the client prepares the keys of each
 // landing profile, in the levels of that profile's own chain, as a bootstrap
-// plan. The management is given explicitly: greedy management bootstraps to
-// the top of the chain and needs no level reduction after a bootstrap.
+// plan. No bootstrap stays on the 14lvl profile, so the client requests none
+// of that profile's bootstrap keys. The management is given explicitly: greedy
+// management bootstraps to the top of the chain and needs no level reduction
+// after a bootstrap.
 
 // No level reduction is left on the result of either bootstrap.
 // CHECK: func.func @two_levels(
@@ -30,7 +32,7 @@
 // CHECK-SAME: cheddar.bootstrap_plan_keys = [{keys = array<i64: 0, 1, 7, 2, 10,
 // CHECK-SAME: level = 4 : i64}, {keys = array<i64: 0, 1, 12, 2, 16,
 // CHECK-SAME: level = 9 : i64}]
-// CHECK-SAME: cheddar.evaluation_keys = array<i64: 0, 1, 17, 2, 22,
+// CHECK-SAME: cheddar.evaluation_keys = array<i64>,
 
 // SERVER: GetOutputLevelProfile(4)->Boot(
 // SERVER: GetOutputLevelProfile(9)->Boot(
@@ -40,8 +42,8 @@
 // SERVER: GetOutputLevelProfile(4)->PrepareHomomorphicDFT(32768, BootVariant::kImaginaryRemoving);
 // SERVER: GetOutputLevelProfile(9)->PrepareHomomorphicDFT(32768, BootVariant::kImaginaryRemoving);
 
-// CLIENT: constexpr std::array<KeyRequest, 102> kEvaluationKeys{{[{][{]}}{0, 1, 17, 2, 22},
-// CLIENT: constexpr std::array<KeyRequest, 111> kEvaluationKeysBoot4{{[{][{]}}{0, 1, 7, 2, 10},
+// CLIENT: struct KeyRequest
+// CLIENT-NEXT: constexpr std::array<KeyRequest, 111> kEvaluationKeysBoot4{{[{][{]}}{0, 1, 7, 2, 10},
 // CLIENT: constexpr std::array<KeyRequest, 111> kEvaluationKeysBoot9{{[{][{]}}{0, 1, 12, 2, 16},
 // CLIENT: PrepareRotationKey(GetKeyRequest(),
 // CLIENT-NEXT: PrepareBootstrapPlanKeys(ParseParameter<word>(nlohmann::json::parse({{.*}}->param_.FamilyDefinition()), "4lvl").parameter, GetBootstrapPlanKeyRequest4());
