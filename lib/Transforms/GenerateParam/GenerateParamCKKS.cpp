@@ -372,11 +372,18 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
     if (!hasBootstrap) return success();
 
     const cheddar::BootstrapConfig& boot = *file->boot;
-    int64_t logMessageRatio = boot.logMessageRatio;
-    if (logMessageRatio <= 0) {
+    // A family's profile is Cyclops' own: without a stated ratio Cyclops
+    // builds its bootstrap with the default, and so does the emitted context
+    // when the config gives none. The profiles a bootstrap lands at below
+    // run with their own ratio, so only those with the same one are offered.
+    std::optional<int64_t> logMessageRatio;
+    if (boot.logMessageRatio > 0) logMessageRatio = boot.logMessageRatio;
+    int64_t familyRatio =
+        logMessageRatio.value_or(cheddar::kCyclopsDefaultLogMessageRatio);
+    if (!logMessageRatio && !family) {
       logMessageRatio =
           static_cast<int64_t>(std::floor(headroom - kLogMessageRatioMargin));
-      if (logMessageRatio <= 0)
+      if (*logMessageRatio <= 0)
         return module->emitError()
                << cheddarParameterFile << " leaves " << headroom
                << " bits between q0 and the scale, too few for a bootstrap";
@@ -407,12 +414,24 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
     // family holds beside the chosen one.
     SmallVector<int64_t> outputLevels;
     for (int64_t level = 0; level < boot.endLevel; ++level) {
-      llvm::Expected<std::string> lower = cheddar::expandCyclopsParameterSet(
-          text, cheddar::bootstrapProfileName(level));
-      if (lower)
-        outputLevels.push_back(level);
-      else
+      std::string profile = cheddar::bootstrapProfileName(level);
+      llvm::Expected<std::string> lower =
+          cheddar::expandCyclopsParameterSet(text, profile);
+      if (!lower) {
         llvm::consumeError(lower.takeError());
+        continue;
+      }
+      llvm::Expected<cheddar::ParameterFile> lowerFile =
+          cheddar::ParameterFile::parse(*lower, profile);
+      if (!lowerFile) {
+        llvm::consumeError(lowerFile.takeError());
+        continue;
+      }
+      int64_t lowerRatio =
+          lowerFile->boot && lowerFile->boot->logMessageRatio > 0
+              ? lowerFile->boot->logMessageRatio
+              : cheddar::kCyclopsDefaultLogMessageRatio;
+      if (lowerRatio == familyRatio) outputLevels.push_back(level);
     }
     module->setAttr(cheddar::kParameterFamilyAttrName,
                     cheddar::ParameterFamilyAttr::get(

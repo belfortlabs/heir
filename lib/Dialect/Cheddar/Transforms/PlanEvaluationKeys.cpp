@@ -99,9 +99,7 @@ std::optional<cyclops_mod1> toMod1(const Planner& api,
   return mod1;
 }
 
-// Cyclops' BootParameter::kDefaultLogMessageRatio, which the emitted client
-// falls back to when the bootstrap config gives no ratio.
-constexpr int kDefaultLogMessageRatio = 5;
+constexpr int kDefaultLogMessageRatio = kCyclopsDefaultLogMessageRatio;
 
 const uint64_t* primesOf(DenseI64ArrayAttr primes) {
   return primes ? reinterpret_cast<const uint64_t*>(primes.asArrayRef().data())

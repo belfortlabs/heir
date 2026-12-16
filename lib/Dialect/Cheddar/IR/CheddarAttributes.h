@@ -39,6 +39,11 @@ inline std::string bootstrapProfileName(int64_t level) {
   return std::to_string(level) + "lvl";
 }
 
+// Cyclops' BootParameter::kDefaultLogMessageRatio: the message ratio of a
+// bootstrap whose config gives none, which is also the ratio Cyclops builds a
+// profile's bootstrap with when the profile states none.
+constexpr int64_t kCyclopsDefaultLogMessageRatio = 5;
+
 // Module attribute naming the word width of the generated C++ (32 or 64),
 // recorded by cheddar-configure-crypto-context for the EmitC entry interface.
 constexpr ::llvm::StringLiteral kWordBitsAttrName = "cheddar.word_bits";

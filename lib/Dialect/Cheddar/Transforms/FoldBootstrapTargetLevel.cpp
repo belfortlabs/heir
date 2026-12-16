@@ -34,6 +34,13 @@ struct FoldBootstrapTargetLevel
     auto family =
         module->getAttrOfType<ParameterFamilyAttr>(kParameterFamilyAttrName);
     if (!family) return;
+    if (logMessageRatio >= 0) {
+      auto config =
+          module->getAttrOfType<BootstrapConfigAttr>(kBootstrapConfigAttrName);
+      if (!config || logMessageRatio != config.getLogMessageRatio().value_or(
+                                            kCyclopsDefaultLogMessageRatio))
+        return;
+    }
     ArrayRef<int64_t> outputLevels = family.getOutputLevels().asArrayRef();
 
     SmallVector<ckks::LevelReduceOp> reductions;

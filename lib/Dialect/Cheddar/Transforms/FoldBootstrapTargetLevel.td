@@ -27,7 +27,19 @@ def CheddarFoldBootstrapTargetLevel
     level among its `outputLevels` (which are all below the level the
     family's own profile lands at). Other pairs are left as they are, and
     without the module attribute the pass changes nothing.
+
+    A folded bootstrap runs on the lower profile, with that profile's message
+    ratio, which the family's `outputLevels` match to the module's
+    `cheddar.bootstrap_config`. When `log-message-ratio` overrides that ratio
+    for the program's own bootstrap, the pass folds nothing, so that every
+    bootstrap keeps the overriding ratio.
   }];
+
+  let options = [
+    Option<"logMessageRatio", "log-message-ratio", "int64_t", /*default=*/"-1",
+           "The message ratio cheddar-configure-crypto-context gives the "
+           "program's bootstrap, or -1 to keep the bootstrap config's">,
+  ];
 
   let dependentDialects = [
     "mlir::heir::ckks::CKKSDialect",

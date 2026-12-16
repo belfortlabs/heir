@@ -772,8 +772,11 @@ CheddarBackendPipelineBuilder toCheddarPipelineBuilder() {
   return [](OpPassManager& pm, const CheddarBackendOptions& options) {
     bool useCyclops = options.runtime == CheddarRuntime::Cyclops;
     // Only Cyclops can bootstrap to a level below its profile's output level.
-    if (useCyclops)
-      pm.addPass(cheddar::createCheddarFoldBootstrapTargetLevel());
+    if (useCyclops) {
+      cheddar::CheddarFoldBootstrapTargetLevelOptions foldOptions;
+      foldOptions.logMessageRatio = options.logMessageRatio;
+      pm.addPass(cheddar::createCheddarFoldBootstrapTargetLevel(foldOptions));
+    }
     pm.addPass(ckks::createCKKSToLWE());
 
     lwe::AddDebugPortOptions debugOptions{
