@@ -8,6 +8,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -56,10 +57,16 @@ int main(int argc, char** argv) try {
   auto result = std::make_unique<api::Outputs>(
       api::Decrypt(*context, keys.secret_key, outputs));
 
+  // A value that is not finite fails the comparison: std::max would skip a
+  // NaN.
   auto worst = [](const auto& got, const auto& expected) {
     double error = 0.0;
-    for (size_t i = 0; i < got.size(); ++i)
-      error = std::max(error, std::abs(double(got[i]) - double(expected[i])));
+    for (size_t i = 0; i < got.size(); ++i) {
+      double difference = std::abs(double(got[i]) - double(expected[i]));
+      if (!std::isfinite(difference))
+        return std::numeric_limits<double>::infinity();
+      error = std::max(error, difference);
+    }
     return error;
   };
   double errors[2] = {worst(std::get<0>(*result), std::get<0>(*inputs)),
