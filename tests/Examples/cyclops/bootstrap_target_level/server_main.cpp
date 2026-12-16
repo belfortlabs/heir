@@ -37,12 +37,13 @@ int main(int argc, char** argv) try {
 
   // The model returns the bootstraps' results as they are, so their levels
   // are the levels the bootstraps landed at.
-  int levels[2] = {context->param_.NPToLevel(std::get<0>(outputs).GetNP()),
-                   context->param_.NPToLevel(std::get<1>(outputs).GetNP())};
-  std::cout << "server: the bootstraps landed at levels " << levels[0]
-            << " and " << levels[1] << "\n";
-  if (levels[0] != 4 || levels[1] != 9) {
-    std::cerr << "server: expected levels 4 and 9\n";
+  int levels[3] = {context->param_.NPToLevel(std::get<0>(outputs).GetNP()),
+                   context->param_.NPToLevel(std::get<1>(outputs).GetNP()),
+                   context->param_.NPToLevel(std::get<2>(outputs).GetNP())};
+  std::cout << "server: the bootstraps landed at levels " << levels[0] << ", "
+            << levels[1] << " and " << levels[2] << "\n";
+  if (levels[0] != 4 || levels[1] != 9 || levels[2] != 14) {
+    std::cerr << "server: expected levels 4, 9 and 14\n";
     return 1;
   }
 

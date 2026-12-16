@@ -45,6 +45,7 @@ int main(int argc, char** argv) try {
   auto inputs = std::make_unique<api::CleartextInputs>();
   for (float& v : std::get<0>(*inputs)) v = value(gen);
   for (float& v : std::get<1>(*inputs)) v = value(gen);
+  for (float& v : std::get<2>(*inputs)) v = value(gen);
   auto encrypted = api::Encrypt(*context, keys.secret_key, *inputs);
   std::stringstream inputWire;
   heir::cyclops::writeValues(context->param_, encrypted, inputWire);
@@ -69,12 +70,16 @@ int main(int argc, char** argv) try {
     }
     return error;
   };
-  double errors[2] = {worst(std::get<0>(*result), std::get<0>(*inputs)),
-                      worst(std::get<1>(*result), std::get<1>(*inputs))};
+  double errors[3] = {worst(std::get<0>(*result), std::get<0>(*inputs)),
+                      worst(std::get<1>(*result), std::get<1>(*inputs)),
+                      worst(std::get<2>(*result), std::get<2>(*inputs))};
   std::cout << "client: worst error " << errors[0] << " after the bootstrap "
-            << "to level 4, " << errors[1] << " after the bootstrap to level 9 "
-            << "(tolerance " << kTolerance << ")\n";
-  if (!(errors[0] <= kTolerance && errors[1] <= kTolerance)) {
+            << "to level 4, " << errors[1]
+            << " after the bootstrap to level 9, " << errors[2]
+            << " after the bootstrap to level 14 (tolerance " << kTolerance
+            << ")\n";
+  if (!(errors[0] <= kTolerance && errors[1] <= kTolerance &&
+        errors[2] <= kTolerance)) {
     std::cerr << "client: a bootstrap result is wrong\n";
     return 1;
   }

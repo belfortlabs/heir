@@ -1,18 +1,19 @@
 # Cyclops bootstraps to lower levels: end-to-end test
 
-`two_levels.mlir` drops two inputs to level 0 and bootstraps them on the `14lvl`
-profile of `tests/Parameters/cyclops/param_35.json`, a Cyclops bootstrap family.
-One result is level-reduced to 4 and the other to 9. Both levels have a profile
-in the family (`4lvl`, `9lvl`), so HEIR folds each level reduction into its
-bootstrap: the generated server calls
+`two_levels.mlir` drops three inputs to level 0 and bootstraps them on the
+`14lvl` profile of `tests/Parameters/cyclops/param_35.json`, a Cyclops bootstrap
+family. One result is level-reduced to 4 and another to 9. Both levels have a
+profile in the family (`4lvl`, `9lvl`), so HEIR folds each level reduction into
+its bootstrap: the generated server calls
 `BootContext::GetOutputLevelProfile(L)->Boot`, and the generated client prepares
-the keys of each profile as a bootstrap plan.
+the keys of each profile as a bootstrap plan. The third result stays at level
+14, on the program's own bootstrap and keys.
 
 The model gives its management explicitly and is compiled with
 `enable-arithmetization=false`, because greedy management bootstraps to the top
 of the chain.
 
-The server checks that its two results are at levels 4 and 9. The client
+The server checks that its results are at levels 4, 9 and 14. The client
 decrypts them and compares them with the inputs, uniform values in \[-1, 1\],
 with a tolerance of 1e-3.
 
