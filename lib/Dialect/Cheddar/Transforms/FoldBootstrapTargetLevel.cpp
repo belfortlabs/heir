@@ -50,7 +50,9 @@ struct FoldBootstrapTargetLevel
 
     for (ckks::LevelReduceOp reduce : reductions) {
       auto bootstrap = reduce.getInput().getDefiningOp<ckks::BootstrapOp>();
-      OpBuilder builder(reduce);
+      // At the bootstrap, not the reduction: a reduction inside a loop would
+      // otherwise pull the bootstrap into every iteration.
+      OpBuilder builder(bootstrap);
       auto folded = ckks::BootstrapOp::create(
           builder, bootstrap.getLoc(), reduce.getOutput().getType(),
           bootstrap.getInput(),

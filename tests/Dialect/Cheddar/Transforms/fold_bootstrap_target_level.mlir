@@ -88,6 +88,26 @@ module attributes {cheddar.parameter_family = #family} {
     %r = ckks.level_reduce %b : !ct1 -> !ct0
     return %r : !ct0
   }
+
+  // The folded bootstrap stays where the bootstrap was, outside the loop that
+  // holds the reduction.
+  // CHECK: func.func @reduce_in_loop
+  // CHECK: %[[B:.*]] = ckks.bootstrap %{{.*}} {targetLevel = 1 : i64}
+  // CHECK-NEXT: scf.for
+  // CHECK-NOT: ckks.bootstrap
+  // CHECK: ckks.add %{{.*}}, %[[B]]
+  func.func @reduce_in_loop(%x: !ct0, %init: !ct1) -> !ct1 {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    %b = ckks.bootstrap %x : !ct0 -> !ct3
+    %sum = scf.for %i = %c0 to %c4 step %c1 iter_args(%acc = %init) -> (!ct1) {
+      %r = ckks.level_reduce %b {levelToDrop = 2} : !ct3 -> !ct1
+      %s = ckks.add %acc, %r : (!ct1, !ct1) -> !ct1
+      scf.yield %s : !ct1
+    }
+    return %sum : !ct1
+  }
 }
 
 // -----
