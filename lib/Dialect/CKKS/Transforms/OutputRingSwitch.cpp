@@ -233,24 +233,32 @@ Value switchValue(OpBuilder& builder, Location loc, Value value,
   return tensor::FromElementsOp::create(builder, loc, resultType, elements);
 }
 
-// Whether every call to `func` only returns result `index`, so that
-// retypeResult can retype the result along the whole call chain. A caller
-// that uses it otherwise, such as a debug call, still expects the original
-// type.
-bool onlyReturned(ModuleOp module, func::FuncOp func, unsigned index) {
+// Whether result `index` of `func` reaches the client only through
+// `contract`: every call to `func` returns the result, and so on up to
+// `contract`, which nothing calls. retypeResult then retypes the result
+// along that chain alone. A caller that uses the result otherwise, such as a
+// debug call, still expects the original type, and another entry that
+// returns it would leave with the new type but its own record and decrypt
+// helper unchanged.
+bool onlyReturned(ModuleOp module, func::FuncOp func, unsigned index,
+                  func::FuncOp contract) {
   std::optional<SymbolTable::UseRange> uses = func.getSymbolUses(module);
-  if (!uses) return true;
-  for (const SymbolTable::SymbolUse& use : *uses) {
-    auto call = dyn_cast<func::CallOp>(use.getUser());
-    if (!call) continue;
-    for (OpOperand& operand : call.getResult(index).getUses()) {
-      if (!isa<func::ReturnOp>(operand.getOwner())) return false;
-      if (!onlyReturned(module, call->getParentOfType<func::FuncOp>(),
-                        operand.getOperandNumber()))
-        return false;
+  bool called = false;
+  if (uses) {
+    for (const SymbolTable::SymbolUse& use : *uses) {
+      auto call = dyn_cast<func::CallOp>(use.getUser());
+      if (!call) continue;
+      if (func == contract) return false;
+      called = true;
+      for (OpOperand& operand : call.getResult(index).getUses()) {
+        if (!isa<func::ReturnOp>(operand.getOwner())) return false;
+        if (!onlyReturned(module, call->getParentOfType<func::FuncOp>(),
+                          operand.getOperandNumber(), contract))
+          return false;
+      }
     }
   }
-  return true;
+  return func == contract || called;
 }
 
 // Sets result `index` of `func` to `type`, and so the results of the calls to
@@ -449,10 +457,11 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
                  << " may not fit in the level-0 modulus\n");
       return success();
     }
-    if (!onlyReturned(module, evaluate, index)) {
+    if (!onlyReturned(module, evaluate, index, entry)) {
       LLVM_DEBUG(llvm::dbgs()
                  << "result " << index << " of @" << evaluate.getSymName()
-                 << " has callers that do not only return it\n");
+                 << " is not returned only through @" << entry.getSymName()
+                 << "\n");
       return success();
     }
 
