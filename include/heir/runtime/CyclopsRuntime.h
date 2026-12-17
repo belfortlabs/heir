@@ -241,7 +241,9 @@ const Parameter<Word>& outputRingParameter(const Parameter<Word>& upper,
 // The context of that output ring. `ContextT` is the context class to build
 // (Context<word> on the server, ClientContext<word> on the client). The
 // contexts are never destroyed: a device context must not outlive the runtime
-// that static destruction may already have torn down.
+// that static destruction may already have torn down. The cache is not keyed
+// by device: like the rest of the generated code, it assumes one GPU per
+// process.
 template <typename ContextT, typename Word>
 const std::shared_ptr<ContextT>& outputRingContext(const Parameter<Word>& upper,
                                                    const OutputRing& ring) {
