@@ -552,7 +552,7 @@ LogicalResult addKeygenDefinition(OpBuilder& builder, Location loc,
       VerbatimOp::create(
           builder, loc,
           "{}.storage->PrepareRingSwitchKeys("
-          "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, "
+          "*heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, "
           "*{}.storage, " +
               *ring +
               ", true, ::cyclops::prng::Backend::kShake128, false), "

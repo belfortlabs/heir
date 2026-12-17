@@ -29,6 +29,8 @@ constexpr ::llvm::StringLiteral kBootstrapConfigAttrName =
 // The file's ring_chain profiles, an array of RingProfileAttr, one per degree:
 // the secrets of the smaller rings ckks-output-ring-switch may move results to.
 constexpr ::llvm::StringLiteral kRingProfilesAttrName = "cheddar.ring_profiles";
+// The smallest log2 ring degree the Cyclops GPU runtime has NTT kernels for.
+constexpr int64_t kMinCyclopsLogDegree = 12;
 
 // The profile of degree 2^logDegree in `op`'s module's cheddar.ring_profiles,
 // or null when the module records none for that degree.

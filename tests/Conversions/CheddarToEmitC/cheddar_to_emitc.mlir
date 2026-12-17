@@ -253,7 +253,7 @@ func.func @ring_switch(%ctx: !context, %evk: !evk_map, %ct: tensor<!ciphertext>)
 // rebuilt from the secret seed, and decodes it with that ring's encoder,
 // repeating its slots to fill the message.
 // CHECK: func.func @dec_chain_output_ring
-// CHECK: emitc.verbatim "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, *{}, ::heir::cyclops::OutputRing{{[{][{]}}13}, true, ::cyclops::prng::Backend::kShake128, false).Decrypt({}, {});"
+// CHECK: emitc.verbatim "heir::cyclops::outputRingClient<ClientContext<word>>({}->param_, *{}, ::heir::cyclops::OutputRing{{[{][{]}}13}, true, ::cyclops::prng::Backend::kShake128, false)->Decrypt({}, {});"
 // CHECK: emitc.call_opaque "heir::cyclops::outputRingEncoder<ClientContext<word>>"(%arg0) <args = [0 : index, #emitc.opaque<"::heir::cyclops::OutputRing{13}">]>
 // CHECK: emitc.verbatim "{}.DecodeSlots({}, {});"
 // CHECK: emitc.verbatim "for (size_t _i = 0; _i < 4; ++_i) {}[_i] = {}.at(_i % {}.size());"
