@@ -11,6 +11,7 @@
 #include "lib/Dialect/CKKS/IR/CKKSAttributes.h"
 #include "lib/Dialect/CKKS/IR/CKKSDialect.h"
 #include "lib/Dialect/CKKS/IR/CKKSOps.h"
+#include "lib/Dialect/Cheddar/IR/CheddarAttributes.h"
 #include "lib/Dialect/Cheddar/IR/CheddarDialect.h"
 #include "lib/Dialect/Cheddar/IR/CheddarOps.h"
 #include "lib/Dialect/Cheddar/IR/CheddarTypes.h"
@@ -516,6 +517,10 @@ struct ConvertCKKSRingSwitchOp
     auto outputCtType = cast<lwe::LWECiphertextType>(
         getElementTypeOrSelf(op.getOutput().getType()));
     int64_t logDegree = llvm::Log2_64(lwe::getRingDegree(outputCtType));
+    if (logDegree < cheddar::kMinCyclopsLogDegree)
+      return op.emitOpError()
+             << "the Cyclops runtime has no ring of degree 2^" << logDegree
+             << " (the smallest is 2^" << cheddar::kMinCyclopsLogDegree << ")";
     Type resultTy = typeConverter->convertType(op.getOutput().getType());
     // SplitToLowerRing's receivers must not alias its input.
     Value dest = makeEmptyDest(rewriter, op.getLoc(), resultTy);
