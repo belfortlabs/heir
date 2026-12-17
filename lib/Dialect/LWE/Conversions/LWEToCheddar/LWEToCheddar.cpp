@@ -504,6 +504,11 @@ struct ConvertCKKSRingSwitchOp
         !chain || chain.getCurrent() != 0)
       return op.emitOpError(
           "the Cyclops runtime switches rings only at level 0");
+    // The switch runs on the scheme's context and evaluation keys, so its
+    // input must be in the scheme's ring.
+    if (getOutputRingLogDegree(op, op.getInput().getType()))
+      return op.emitOpError(
+          "the Cyclops runtime switches rings only from the scheme's ring");
     auto ctx = getContextualContext(op.getOperation());
     if (failed(ctx)) return ctx;
     auto evkMap = getContextualArg<cheddar::EvkMapType>(op.getOperation());
