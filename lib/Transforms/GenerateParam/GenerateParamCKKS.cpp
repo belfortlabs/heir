@@ -17,6 +17,7 @@
 #include "lib/Dialect/Mgmt/IR/MgmtDialect.h"
 #include "lib/Dialect/Mgmt/Transforms/AnnotateMgmt.h"
 #include "lib/Dialect/ModuleAttributes.h"
+#include "lib/Dialect/Secret/IR/SecretOps.h"
 #include "lib/Parameters/CKKS/Params.h"
 #include "lib/Parameters/Cheddar/ParameterFile.h"
 #include "lib/Parameters/RLWEParams.h"
@@ -131,6 +132,7 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
       getOperation()->emitOpError() << "Failed to run the analysis.\n";
       signalPassFailure();
     }
+    if (moduleIsCheddar(getOperation())) recordResultRanges(solver);
 
     std::optional<double> extraBits;
 
@@ -156,6 +158,39 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
     int level0ModBits = ceil(extraBits.value()) + 2;
     LDBG() << "Decided on " << level0ModBits << " bits for level 0";
     return level0ModBits;
+  }
+
+  // Records on each function result the log2 bound range analysis gives for
+  // its cleartext, so that ckks-output-ring-switch can check that a result it
+  // reduces to level 0 fits there. A result with no bound gets none. Only
+  // that Cyclops pass reads the bound, so it is recorded on Cheddar modules,
+  // from the solver getExtraBitsForLevel0 already runs.
+  void recordResultRanges(DataFlowSolver& solver) {
+    Builder builder(&getContext());
+    getOperation()->walk([&](func::FuncOp func) {
+      if (func.isExternal()) return;
+      for (unsigned index = 0; index < func.getNumResults(); ++index) {
+        std::optional<double> bound;
+        bool known = true;
+        func.walk([&](func::ReturnOp returnOp) {
+          Value value = returnOp.getOperand(index);
+          // A secret result is the cleartext its generic yields.
+          if (auto generic = value.getDefiningOp<secret::GenericOp>())
+            value = generic.getYieldOp().getOperand(
+                cast<OpResult>(value).getResultNumber());
+          std::optional<Log2Arithmetic> range = getRange(value, &solver);
+          if (!range) {
+            known = false;
+            return;
+          }
+          bound = std::max(bound.value_or(range->getLog2Value()),
+                           range->getLog2Value());
+        });
+        if (known && bound)
+          func.setResultAttr(index, ckks::CKKSDialect::kLogRangeAttrName,
+                             builder.getF64FloatAttr(*bound));
+      }
+    });
   }
 
   // Takes the modulus chain from a CHEDDAR parameter file. The passes that

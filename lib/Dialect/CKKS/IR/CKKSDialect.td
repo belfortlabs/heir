@@ -16,6 +16,10 @@ def CKKS_Dialect : Dialect {
   let extraClassDeclaration = [{
     constexpr const static ::llvm::StringLiteral
         kSchemeParamAttrName = "ckks.schemeParam";
+    // On a function result: the log2 bound range analysis gives for the
+    // magnitude of its cleartext. Set by generate-param-ckks.
+    constexpr const static ::llvm::StringLiteral
+        kLogRangeAttrName = "ckks.log_range";
   }];
 
   let cppNamespace = "::mlir::heir::ckks";
