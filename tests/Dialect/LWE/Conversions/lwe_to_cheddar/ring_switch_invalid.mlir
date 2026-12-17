@@ -76,3 +76,27 @@ module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN =
     return %0 : !ct_2048
   }
 }
+
+// -----
+
+// The entry interface serializes each output in the ring scheme.output_rings
+// records, so an entry result in a smaller ring needs a matching record.
+
+#enc = #lwe.inverse_canonical_encoding<scaling_factor = 45>
+#key = #lwe.key<>
+#chain = #lwe.modulus_chain<elements = <36028797018652673 : i64, 35184372121601 : i64>, current = 0>
+#pt_16384 = #polynomial.ring<coefficientType = f64, polynomialModulus = <1 + x**16384>>
+#pt_8192 = #polynomial.ring<coefficientType = f64, polynomialModulus = <1 + x**8192>>
+!rns = !rns.rns<!mod_arith.int<36028797018652673 : i64>>
+#ct_16384 = #polynomial.ring<coefficientType = !rns, polynomialModulus = <1 + x**16384>>
+#ct_8192 = #polynomial.ring<coefficientType = !rns, polynomialModulus = <1 + x**8192>>
+!ct_16384 = !lwe.lwe_ciphertext<plaintext_space = <ring = #pt_16384, encoding = #enc>, ciphertext_space = <ring = #ct_16384, encryption_type = mix>, key = #key, modulus_chain = #chain>
+!ct_8192 = !lwe.lwe_ciphertext<plaintext_space = <ring = #pt_8192, encoding = #enc>, ciphertext_space = <ring = #ct_8192, encryption_type = mix>, key = #key, modulus_chain = #chain>
+
+module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN = 14, Q = [36028797018652673, 35184372121601], P = [1152921504606994433], logDefaultScale = 45, encryptionTechnique = extended>, scheme.ckks} {
+  // expected-error@+1 {{returns result 0 in the ring of log2 degree 13 (0 for the scheme's), but scheme.output_rings records 0}}
+  func.func @unrecorded(%ct: !ct_16384) -> !ct_8192 attributes {heir.interface = {func_name = "unrecorded", roles = ["entry", "server.evaluate"]}} {
+    %0 = ckks.ring_switch %ct : !ct_16384 -> !ct_8192
+    return %0 : !ct_8192
+  }
+}
