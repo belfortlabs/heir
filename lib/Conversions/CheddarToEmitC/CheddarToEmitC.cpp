@@ -923,7 +923,7 @@ struct ConvertOutputRingDecrypt
             "*{}, " +
                 *ring +
                 ", true, ::cyclops::prng::Backend::kShake128, false)"
-                ".Decrypt({}, {});",
+                "->Decrypt({}, {});",
             ValueRange{adaptor.getCtx(), adaptor.getUi(), adaptor.getOutput(),
                        adaptor.getCiphertext()}),
         2);

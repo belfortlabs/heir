@@ -266,28 +266,19 @@ decltype(auto) outputRingEncoder(const UpperContext* upper,
   return (outputRingContext<ContextT>(upper->param_, ring)->encoder_);
 }
 
-// The client of the output ring `ring` below `upperParameter`,
-// with the secret `upper` derives for that ring from its seed. `options` are
-// the UserInterface arguments between the context and the seed. Each thread
-// keeps the last client per ring, so decrypting several outputs derives the
-// secret once.
+// A client of the output ring `ring` below `upperParameter`, with the secret
+// `upper` derives for that ring from its seed. `options` are the
+// UserInterface arguments between the context and the seed. Nothing keeps the
+// client: callers use it for one key generation or decryption, so Cyclops
+// wipes the derived secret when it goes away, as it does the KeyPair's own.
 template <typename ContextT, typename UserInterfaceT, typename Word,
           typename... Options>
-UserInterfaceT& outputRingClient(const Parameter<Word>& upperParameter,
-                                 const UserInterfaceT& upper,
-                                 const OutputRing& ring, Options... options) {
-  struct Client {
-    std::remove_cvref_t<decltype(upper.GetSecretSeed())> seed;
-    std::unique_ptr<UserInterfaceT> client;
-  };
-  thread_local std::map<OutputRingKey<Word>, Client> clients;
-  const auto& seed = upper.GetSecretSeed();
-  Client& entry = clients[outputRingKey(upperParameter, ring)];
-  if (!entry.client || entry.seed.bytes != seed.bytes)
-    entry = {seed, std::make_unique<UserInterfaceT>(
-                       outputRingContext<ContextT>(upperParameter, ring),
-                       options..., seed)};
-  return *entry.client;
+std::unique_ptr<UserInterfaceT> outputRingClient(
+    const Parameter<Word>& upperParameter, const UserInterfaceT& upper,
+    const OutputRing& ring, Options... options) {
+  return std::make_unique<UserInterfaceT>(
+      outputRingContext<ContextT>(upperParameter, ring), options...,
+      upper.GetSecretSeed());
 }
 
 // Moves `input`, at level 0, to the output ring `ring` with
