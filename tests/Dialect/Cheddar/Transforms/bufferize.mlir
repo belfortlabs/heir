@@ -189,3 +189,17 @@ func.func @configure(%params: !cheddar.parameter) -> (tensor<!cheddar.context>, 
   %ctx2, %ui = func.call @keygen(%ctx) : (tensor<!cheddar.context>) -> (tensor<!cheddar.context>, tensor<!cheddar.user_interface>)
   return %ctx2, %ui : tensor<!cheddar.context>, tensor<!cheddar.user_interface>
 }
+
+// Cyclops' SplitToLowerRing receivers must not alias its input, so a ring
+// switch whose destination shares an empty with its input's producer gets a
+// buffer of its own.
+// CHECK: func.func @ring_switch_shared_empty({{.*}}, %[[OUT:[^:]*]]: memref<!ciphertext> {bufferize.result})
+// CHECK-NEXT: %[[SUM:.*]] = memref.alloc()
+// CHECK-NEXT: cheddar.add %{{[^,]*}}, %{{[^,]*}}, %{{[^,]*}}, %[[SUM]] :
+// CHECK-NEXT: cheddar.ring_switch %{{[^,]*}}, %[[SUM]], %{{[^,]*}}, %[[OUT]] {
+func.func @ring_switch_shared_empty(%ctx: !cheddar.context, %evk: !cheddar.evk_map, %x: tensor<!cheddar.ciphertext>, %y: tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext> {
+  %e = tensor.empty() : tensor<!cheddar.ciphertext>
+  %a = cheddar.add %ctx, %x, %y, %e : (!cheddar.context, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  %b = cheddar.ring_switch %ctx, %a, %evk, %e {ringLogDegree = 13 : i64} : (!cheddar.context, tensor<!cheddar.ciphertext>, !cheddar.evk_map, tensor<!cheddar.ciphertext>) -> tensor<!cheddar.ciphertext>
+  return %b : tensor<!cheddar.ciphertext>
+}

@@ -37,11 +37,13 @@ struct CheddarDpsModel
   }
 
   // An op may read and write the same (equivalent) buffer without a conflict,
-  // except MaxPool.
+  // except MaxPool and the ring switch, whose Cyclops receivers must not alias
+  // an input.
   bool bufferizesToElementwiseAccess(Operation* op,
                                      const bufferization::AnalysisState& state,
                                      ArrayRef<OpOperand*> opOperands) const {
-    return !std::is_same_v<OpTy, ApplyPreparedMaxPoolOp>;
+    return !std::is_same_v<OpTy, ApplyPreparedMaxPoolOp> &&
+           !std::is_same_v<OpTy, RingSwitchOp>;
   }
 
   // Read-write destinations (user interfaces, accumulators) are move-only and
