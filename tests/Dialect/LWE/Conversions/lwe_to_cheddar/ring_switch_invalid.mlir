@@ -16,7 +16,8 @@
 
 module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN = 10, Q = [36028797018652673, 35184372121601], P = [1152921504606994433], logDefaultScale = 45, encryptionTechnique = extended>, scheme.ckks} {
   func.func @above_level_zero(%ct: !ct_1024) -> !ct_256 {
-    // expected-error@+1 {{the Cyclops runtime switches rings only at level 0}}
+    // expected-error@+2 {{the Cyclops runtime switches rings only at level 0}}
+    // expected-error@+1 {{failed to legalize operation 'ckks.ring_switch'}}
     %0 = ckks.ring_switch %ct : !ct_1024 -> !ct_256
     return %0 : !ct_256
   }
@@ -44,7 +45,8 @@ module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN =
 module attributes {backend.cheddar, ckks.schemeParam = #ckks.scheme_param<logN = 10, Q = [36028797018652673, 35184372121601], P = [1152921504606994433], logDefaultScale = 45, encryptionTechnique = extended>, scheme.ckks} {
   func.func @chained(%ct: !ct_1024) -> !ct_256 {
     %0 = ckks.ring_switch %ct : !ct_1024 -> !ct_512
-    // expected-error@+1 {{the Cyclops runtime switches rings only from the scheme's ring}}
+    // expected-error@+2 {{the Cyclops runtime switches rings only from the scheme's ring}}
+    // expected-error@+1 {{failed to legalize operation 'ckks.ring_switch'}}
     %1 = ckks.ring_switch %0 : !ct_512 -> !ct_256
     return %1 : !ct_256
   }
