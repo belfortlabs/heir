@@ -18,7 +18,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
   // CHECK: %[[SWITCHED:.*]] = ckks.ring_switch %[[REDUCED]]
   // CHECK: %[[RESULT:.*]] = tensor.from_elements %[[SWITCHED]]
   // CHECK: return %[[RESULT]]
-  func.func public @logits(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "logits", roles = ["entry", "server.evaluate"]}} {
+  func.func public @logits(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "logits", roles = ["entry", "server.evaluate"]}} {
     return %arg0 : !secret.secret<tensor<1x1024xf32>>
   }
   // CHECK: func.func @logits__decrypt__result0
@@ -64,7 +64,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
   // CHECK: func.func public @dense(
   // CHECK-NOT: ckks.ring_switch
   // CHECK: return
-  func.func public @dense(%arg0: !secret.secret<tensor<1x16384xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x16384xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "dense", roles = ["entry", "server.evaluate"]}} {
+  func.func public @dense(%arg0: !secret.secret<tensor<1x16384xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x16384xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "dense", roles = ["entry", "server.evaluate"]}} {
     return %arg0 : !secret.secret<tensor<1x16384xf32>>
   }
   func.func @dense__decrypt__result0(%arg0: !secret.secret<tensor<1x16384xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) -> tensor<1x16384xf32> attributes {heir.interface = {func_name = "dense", index = 0 : i64, roles = ["client.decrypt"]}} {
@@ -86,7 +86,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
   // CHECK: func.func public @shifted(
   // CHECK: ckks.ring_switch
   // CHECK-SAME: 1 + x**8192
-  func.func public @shifted(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "shifted", roles = ["entry", "server.evaluate"]}} {
+  func.func public @shifted(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "shifted", roles = ["entry", "server.evaluate"]}} {
     return %arg0 : !secret.secret<tensor<1x1024xf32>>
   }
   func.func @shifted__decrypt__result0(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) -> tensor<1x1024xf32> attributes {heir.interface = {func_name = "shifted", index = 0 : i64, roles = ["client.decrypt"]}} {
@@ -108,7 +108,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
   // CHECK: func.func public @sparse(
   // CHECK-NOT: ckks.ring_switch
   // CHECK: return
-  func.func public @sparse(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "sparse", roles = ["entry", "server.evaluate"]}} {
+  func.func public @sparse(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "sparse", roles = ["entry", "server.evaluate"]}} {
     return %arg0 : !secret.secret<tensor<1x1024xf32>>
   }
   func.func @sparse__decrypt__result0(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) -> tensor<1x1024xf32> attributes {heir.interface = {func_name = "sparse", index = 0 : i64, roles = ["client.decrypt"]}} {
@@ -131,7 +131,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
   // CHECK-COUNT-1: ckks.ring_switch
   // CHECK-NOT: ckks.ring_switch
   // CHECK: return
-  func.func public @mixed(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}, !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) attributes {heir.interface = {func_name = "mixed", roles = ["entry", "server.evaluate"]}} {
+  func.func public @mixed(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}, !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) attributes {heir.interface = {func_name = "mixed", roles = ["entry", "server.evaluate"]}} {
     return %arg0, %arg0 : !secret.secret<tensor<1x1024xf32>>, !secret.secret<tensor<1x1024xf32>>
   }
   func.func @mixed__decrypt__result0(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) -> tensor<1x1024xf32> attributes {heir.interface = {func_name = "mixed", index = 0 : i64, roles = ["client.decrypt"]}} {
@@ -163,7 +163,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
   // CHECK: %[[S1:.*]] = ckks.ring_switch %[[R1]]
   // CHECK: %[[T:.*]] = tensor.from_elements %[[S0]], %[[S1]]
   // CHECK: return %[[T]]
-  func.func public @pair(%arg0: !secret.secret<tensor<2x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<2x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "pair", roles = ["entry", "server.evaluate"]}} {
+  func.func public @pair(%arg0: !secret.secret<tensor<2x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<2x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "pair", roles = ["entry", "server.evaluate"]}} {
     return %arg0 : !secret.secret<tensor<2x1024xf32>>
   }
   func.func @pair__decrypt__result0(%arg0: !secret.secret<tensor<2x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) -> tensor<2x1024xf32> attributes {heir.interface = {func_name = "pair", index = 0 : i64, roles = ["client.decrypt"]}} {
@@ -189,7 +189,7 @@ module attributes {cheddar.ring_profiles = [#cheddar.ring_profile<logN = 13, ham
   // CHECK: %[[SWITCHED:.*]] = ckks.ring_switch %[[REDUCED]]
   // CHECK: %[[RESULT:.*]] = tensor.from_elements %[[SWITCHED]]
   // CHECK: return %[[RESULT]]
-  func.func public @logits(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "logits", roles = ["entry", "server.evaluate"]}} {
+  func.func public @logits(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "logits", roles = ["entry", "server.evaluate"]}} {
     return %arg0 : !secret.secret<tensor<1x1024xf32>>
   }
   // CHECK: func.func @logits__decrypt__result0
@@ -235,7 +235,7 @@ module attributes {cheddar.ring_profiles = [#cheddar.ring_profile<logN = 15, ham
   // CHECK: func.func public @logits(
   // CHECK-NOT: ckks.ring_switch
   // CHECK: return
-  func.func public @logits(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "logits", roles = ["entry", "server.evaluate"]}} {
+  func.func public @logits(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "logits", roles = ["entry", "server.evaluate"]}} {
     return %arg0 : !secret.secret<tensor<1x1024xf32>>
   }
   func.func @logits__decrypt__result0(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>}) -> tensor<1x10xf32> attributes {heir.interface = {func_name = "logits", index = 0 : i64, roles = ["client.decrypt"]}} {
@@ -276,7 +276,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
   // CHECK: module attributes {{.*}}scheme.output_rings = {logical_entry = array<i64: 13>}
   // CHECK: func.func public @renamed(
   // CHECK: ckks.ring_switch
-  func.func public @renamed(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "logical_entry", roles = ["entry", "server.evaluate"]}} {
+  func.func public @renamed(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "logical_entry", roles = ["entry", "server.evaluate"]}} {
     return %arg0 : !secret.secret<tensor<1x1024xf32>>
   }
   func.func @renamed__decrypt__result0(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>}) -> tensor<1x10xf32> attributes {heir.interface = {func_name = "logical_entry", index = 0 : i64, roles = ["client.decrypt"]}} {
@@ -319,7 +319,7 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
   // CHECK: return
   // CHECK: ckks.ring_switch
   // CHECK: return
-  func.func public @branches(%cond: i1, %arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "branches", roles = ["entry", "server.evaluate"]}} {
+  func.func public @branches(%cond: i1, %arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 0.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 7, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "branches", roles = ["entry", "server.evaluate"]}} {
     cf.cond_br %cond, ^bb1, ^bb2
   ^bb1:
     return %arg0 : !secret.secret<tensor<1x1024xf32>>
@@ -349,5 +349,39 @@ module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [3602879
       scf.yield %5 : tensor<1x10xf32>
     }
     return %1 : tensor<1x10xf32>
+  }
+}
+
+// -----
+
+// Reducing a result to level 0 keeps its scale, so its scaled cleartext must
+// fit below q0 ~ 2^55 with the two bits of margin generate-param-ckks leaves.
+// A result bounded by 768 needs 45 + 10 + 2 = 57 bits and stays in the
+// scheme's ring at level 1; one bounded by 4 needs 49 bits and switches. A
+// result with no recorded bound stays as well.
+
+#layout = #tensor_ext.layout<"{ [i0] -> [ct, slot] : ct = 0 and (-i0 + slot) mod 16 = 0 and 0 <= i0 <= 9 and 0 <= slot <= 1023 }">
+#original_type = #tensor_ext.original_type<originalType = tensor<10xf32>, layout = #layout>
+module attributes {ckks.schemeParam = #ckks.scheme_param<logN = 15, Q = [36028797019488257, 35184372744193], P = [36028797020209153], logDefaultScale = 45>, scheme.ckks, scheme.requested_slot_count = 1024 : i64} {
+  // CHECK: module attributes {{.*}}scheme.output_rings = {headroom = array<i64: 0, 13, 0>}
+  // CHECK: func.func public @headroom(
+  // CHECK-SAME: -> (tensor<1x!lwe.lwe_ciphertext<{{.*}}1 + x**32768{{.*}}current = 1>>{{.*}}tensor<1x!lwe.lwe_ciphertext<{{.*}}1 + x**8192{{.*}}current = 0>>{{.*}}tensor<1x!lwe.lwe_ciphertext<{{.*}}1 + x**32768{{.*}}current = 1>>
+  // CHECK-COUNT-1: ckks.ring_switch
+  // CHECK-NOT: ckks.ring_switch
+  // CHECK: return
+  func.func public @headroom(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) -> (!secret.secret<tensor<1x1024xf32>> {ckks.log_range = 9.585 : f64, mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}, !secret.secret<tensor<1x1024xf32>> {ckks.log_range = 2.0 : f64, mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}, !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>, tensor_ext.original_type = #original_type}) attributes {heir.interface = {func_name = "headroom", roles = ["entry", "server.evaluate"]}} {
+    return %arg0, %arg0, %arg0 : !secret.secret<tensor<1x1024xf32>>, !secret.secret<tensor<1x1024xf32>>, !secret.secret<tensor<1x1024xf32>>
+  }
+  func.func @headroom__decrypt__result0(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) -> tensor<1x1024xf32> attributes {heir.interface = {func_name = "headroom", index = 0 : i64, roles = ["client.decrypt"]}} {
+    %0 = secret.reveal %arg0 : !secret.secret<tensor<1x1024xf32>> -> tensor<1x1024xf32>
+    return %0 : tensor<1x1024xf32>
+  }
+  func.func @headroom__decrypt__result1(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) -> tensor<1x1024xf32> attributes {heir.interface = {func_name = "headroom", index = 1 : i64, roles = ["client.decrypt"]}} {
+    %0 = secret.reveal %arg0 : !secret.secret<tensor<1x1024xf32>> -> tensor<1x1024xf32>
+    return %0 : tensor<1x1024xf32>
+  }
+  func.func @headroom__decrypt__result2(%arg0: !secret.secret<tensor<1x1024xf32>> {mgmt.mgmt = #mgmt.mgmt<level = 1, scale = 45>}) -> tensor<1x1024xf32> attributes {heir.interface = {func_name = "headroom", index = 2 : i64, roles = ["client.decrypt"]}} {
+    %0 = secret.reveal %arg0 : !secret.secret<tensor<1x1024xf32>> -> tensor<1x1024xf32>
+    return %0 : tensor<1x1024xf32>
   }
 }

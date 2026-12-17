@@ -1,6 +1,7 @@
 #include "lib/Dialect/CKKS/Transforms/OutputRingSwitch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -14,6 +15,7 @@
 #include "lib/Dialect/CKKS/IR/CKKSOps.h"
 #include "lib/Dialect/Cheddar/IR/CheddarAttributes.h"
 #include "lib/Dialect/Cheddar/IR/CheddarDialect.h"
+#include "lib/Dialect/LWE/IR/LWEAttributes.h"
 #include "lib/Dialect/LWE/IR/LWEOps.h"
 #include "lib/Dialect/LWE/IR/LWETypes.h"
 #include "lib/Dialect/ModuleAttributes.h"
@@ -171,6 +173,30 @@ cheddar::ParameterSetAttr parameterSetOf(ModuleOp module,
       /*levelSpecificKs=*/BoolAttr(), /*maxKeySwitchAux=*/std::nullopt,
       /*maxLogPq=*/FloatAttr(), /*denseHammingWeight=*/std::nullopt,
       /*sparseHammingWeight=*/std::nullopt);
+}
+
+// The bits generate-param-ckks leaves between the scaled magnitude of a
+// level-0 value and the level-0 modulus.
+constexpr double kLevelZeroMarginBits = 2;
+
+// Whether result `index` of `entry`, of ciphertext type `ctType`, fits in the
+// level-0 modulus once switchCiphertext reduces it there, which keeps its
+// scale. A result at level 0 already fits. One above level 0 fits when the
+// log2 range generate-param-ckks recorded for it, plus its scale and the
+// margin, stays within log2(q0).
+bool fitsAtLevelZero(func::FuncOp entry, int64_t index,
+                     lwe::LWECiphertextType ctType,
+                     SchemeParamAttr schemeParam) {
+  if (ctType.getModulusChain().getCurrent() == 0) return true;
+  auto logRange = entry.getResultAttrOfType<FloatAttr>(
+      index, CKKSDialect::kLogRangeAttrName);
+  ArrayRef<int64_t> q = schemeParam.getQ().asArrayRef();
+  if (!logRange || q.empty()) return false;
+  double logScale = lwe::getScalingFactorFromEncodingAttr(
+      ctType.getPlaintextSpace().getEncoding());
+  return std::ceil(logRange.getValueAsDouble()) + logScale +
+             kLevelZeroMarginBits <=
+         std::log2(static_cast<double>(q.front()));
 }
 
 // Reduces one ciphertext to level 0 and moves it to the ring of degree
@@ -417,6 +443,12 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
                << " slots, ring " << degree << " -> " << target << " (period "
                << byPeriod << ", ratio " << byRatio << ")\n");
     if (target >= degree) return success();
+    if (!fitsAtLevelZero(entry, index, ctType, schemeParam)) {
+      LLVM_DEBUG(llvm::dbgs()
+                 << "result " << index << " of @" << entry.getSymName()
+                 << " may not fit in the level-0 modulus\n");
+      return success();
+    }
     if (!onlyReturned(module, evaluate, index)) {
       LLVM_DEBUG(llvm::dbgs()
                  << "result " << index << " of @" << evaluate.getSymName()
