@@ -22,7 +22,7 @@
 // CHECK-SAME: scheme.actual_slot_count = 32768 : i64
 // CHECK-SAME: scheme.requested_slot_count = 8 : i64
 module attributes {backend.cheddar, scheme.ckks} {
-  // CHECK: func.func @bootstrap(%{{.*}}: !secret.secret<f32> {mgmt.mgmt = #mgmt.mgmt<level = 16>}) -> (!secret.secret<f32> {mgmt.mgmt = #mgmt.mgmt<level = 14>})
+  // CHECK: func.func @bootstrap(%{{.*}}: !secret.secret<f32> {mgmt.mgmt = #mgmt.mgmt<level = 16>}) -> (!secret.secret<f32> {ckks.log_range = {{[-+.e0-9]+}} : f64, mgmt.mgmt = #mgmt.mgmt<level = 14>})
   // CHECK: mgmt.bootstrap
   // CHECK-SAME: mgmt.mgmt = #mgmt.mgmt<level = 16>
   // CHECK: mgmt.modreduce
