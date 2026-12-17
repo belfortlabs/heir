@@ -25,6 +25,7 @@ cc_library(
         "@heir//lib/Dialect/Preprocessing/IR:Dialect",
         "@heir//lib/Utils",
         "@heir//lib/Utils:ConversionUtils",
+        "@heir//lib/Utils:EntryInterfaceUtils",
         "@heir//lib/Utils:RotationUtils",
         "@heir//lib/Utils:TargetUtils",
         "@llvm-project//llvm:Support",

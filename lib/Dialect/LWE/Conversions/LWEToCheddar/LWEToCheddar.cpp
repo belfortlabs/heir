@@ -28,6 +28,7 @@
 #include "lib/Dialect/Preprocessing/IR/PreprocessingDialect.h"
 #include "lib/Dialect/Preprocessing/IR/PreprocessingTypes.h"
 #include "lib/Utils/ConversionUtils.h"
+#include "lib/Utils/EntryInterfaceUtils.h"
 #include "lib/Utils/RotationUtils.h"
 #include "lib/Utils/TargetUtils.h"
 #include "lib/Utils/Utils.h"
@@ -188,6 +189,38 @@ std::optional<int64_t> getOutputRingLogDegree(Operation* op, Type type) {
   int64_t degree = ring.getPolynomialModulus().getPolynomial().getDegree();
   if (degree >= (int64_t{1} << schemeParam.getLogN())) return std::nullopt;
   return static_cast<int64_t>(llvm::Log2_64(degree));
+}
+
+// The entry interface serializes each output in the ring kOutputRingsAttrName
+// records for it, so the record must give the ring of each result the server
+// returns: 0 for the scheme's ring, else its log2 degree.
+LogicalResult verifyOutputRings(Operation* module) {
+  auto rings = module->getAttrOfType<DictionaryAttr>(kOutputRingsAttrName);
+  LogicalResult result = success();
+  module->walk([&](func::FuncOp func) {
+    std::optional<StringRef> name = getRoleEntry(func, kServerEvaluateRole);
+    if (!name) return;
+    auto recorded =
+        rings ? dyn_cast_or_null<DenseI64ArrayAttr>(rings.get(*name)) : nullptr;
+    if (recorded && recorded.size() != func.getNumResults()) {
+      func.emitOpError() << kOutputRingsAttrName << " records "
+                         << recorded.size() << " results for '" << *name
+                         << "', but it returns " << func.getNumResults();
+      result = failure();
+      return;
+    }
+    for (auto [index, type] : llvm::enumerate(func.getResultTypes())) {
+      int64_t logDegree = getOutputRingLogDegree(func, type).value_or(0);
+      int64_t expected = recorded ? recorded[index] : 0;
+      if (logDegree == expected) continue;
+      func.emitOpError() << "returns result " << index
+                         << " in the ring of log2 degree " << logDegree
+                         << " (0 for the scheme's), but "
+                         << kOutputRingsAttrName << " records " << expected;
+      result = failure();
+    }
+  });
+  return result;
 }
 
 //===----------------------------------------------------------------------===//
@@ -1545,6 +1578,8 @@ struct LWEToCheddar : public impl::LWEToCheddarBase<LWEToCheddar> {
       return WalkResult::interrupt();
     });
     if (unprepared.wasInterrupted()) return signalPassFailure();
+    if (useCyclopsRuntime && failed(verifyOutputRings(module)))
+      return signalPassFailure();
 
     // Configure bootstrap transforms for the slots actually represented by
     // each ciphertext, not the enclosing RLWE ring's polynomial degree.
