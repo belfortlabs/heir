@@ -132,6 +132,7 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
       getOperation()->emitOpError() << "Failed to run the analysis.\n";
       signalPassFailure();
     }
+    if (moduleIsCheddar(getOperation())) recordResultRanges(solver);
 
     std::optional<double> extraBits;
 
@@ -161,13 +162,10 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
 
   // Records on each function result the log2 bound range analysis gives for
   // its cleartext, so that ckks-output-ring-switch can check that a result it
-  // reduces to level 0 fits there. A result with no bound gets none.
-  void recordResultRanges() {
-    DataFlowSolver solver;
-    dataflow::loadBaselineAnalyses(solver);
-    solver.load<SecretnessAnalysis>();
-    solver.load<RangeAnalysis>(Log2Arithmetic::of(inputRange));
-    if (failed(solver.initializeAndRun(getOperation()))) return;
+  // reduces to level 0 fits there. A result with no bound gets none. Only
+  // that Cyclops pass reads the bound, so it is recorded on Cheddar modules,
+  // from the solver getExtraBitsForLevel0 already runs.
+  void recordResultRanges(DataFlowSolver& solver) {
     Builder builder(&getContext());
     getOperation()->walk([&](func::FuncOp func) {
       if (func.isExternal()) return;
@@ -428,7 +426,6 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
 
     std::optional<int> maxLevel = getMaxLevel(getOperation());
     LDBG() << "Max level identified as " << maxLevel;
-    recordResultRanges();
 
     if (auto schemeParamAttr =
             getOperation()->getAttrOfType<ckks::SchemeParamAttr>(
