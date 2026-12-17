@@ -12,12 +12,12 @@
 // within 128-bit security), and the client prepares the ring-switch key and
 // decrypts and decodes in that ring.
 
-// CLIENT: heir::cyclops::outputRingClient<ClientContext<word>>({{v[0-9]+}}->param_, *{{v[0-9]+}}, ::heir::cyclops::OutputRing{[[LOGN:[0-9]+]]}, true, ::cyclops::prng::Backend::kShake128, false).Decrypt(
+// CLIENT: heir::cyclops::outputRingClient<ClientContext<word>>({{v[0-9]+}}->param_, *{{v[0-9]+}}, ::heir::cyclops::OutputRing{[[LOGN:[0-9]+]]}, true, ::cyclops::prng::Backend::kShake128, false)->Decrypt(
 // CLIENT: heir::cyclops::outputRingEncoder<ClientContext<word>>({{v[0-9]+}}, ::heir::cyclops::OutputRing{[[LOGN]]})
 // CLIENT: .at(_i % {{v[0-9]+}}.size())
 // CLIENT: KeyPair KeyGen(
 // CLIENT: PrepareRotationKey(GetKeyRequest(
-// CLIENT-NEXT: {{v[0-9]+}}.storage->PrepareRingSwitchKeys(heir::cyclops::outputRingClient<ClientContext<word>>({{v[0-9]+}}->param_, *{{v[0-9]+}}.storage, ::heir::cyclops::OutputRing{[[LOGN]]}, true, ::cyclops::prng::Backend::kShake128, false), std::vector<int>{0});
+// CLIENT-NEXT: {{v[0-9]+}}.storage->PrepareRingSwitchKeys(*heir::cyclops::outputRingClient<ClientContext<word>>({{v[0-9]+}}->param_, *{{v[0-9]+}}.storage, ::heir::cyclops::OutputRing{[[LOGN]]}, true, ::cyclops::prng::Backend::kShake128, false), std::vector<int>{0});
 
 // The server switches each result ciphertext on its own, and builds the
 // output ring's context in Setup.

@@ -54,9 +54,6 @@ namespace ckks {
 
 namespace {
 
-// The smallest ring the switch goes to.
-constexpr int64_t kMinRingDegree = 1024;
-
 // Whether a layout relation `data -> [ct, slot]` assigns slot s and slot
 // s + period of the same ciphertext the same data, for every s with
 // s + period < numSlots. Slots the relation leaves empty must be empty at both
@@ -436,7 +433,8 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
     // M / 2 apart, so the layout's period must fit them.
     int64_t byPeriod = 2 * period;
     int64_t byRatio = degree >> kMaxRingSwitchLogRatio;
-    int64_t lowest = std::max({byPeriod, byRatio, kMinRingDegree,
+    int64_t lowest = std::max({byPeriod, byRatio,
+                               int64_t{1} << cheddar::kMinCyclopsLogDegree,
                                int64_t{1} << minLogDegree.getValue()});
     if (lowest >= degree) return success();
     // The switch key is encrypted under the smaller ring's secret, so Cyclops
