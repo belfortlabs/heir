@@ -1,7 +1,6 @@
 #include "lib/Dialect/CKKS/Transforms/OutputRingSwitch.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -13,6 +12,7 @@
 #include "lib/Dialect/CKKS/IR/CKKSAttributes.h"
 #include "lib/Dialect/CKKS/IR/CKKSDialect.h"
 #include "lib/Dialect/CKKS/IR/CKKSOps.h"
+#include "lib/Dialect/CKKS/Transforms/OutputResults.h"
 #include "lib/Dialect/Cheddar/IR/CheddarAttributes.h"
 #include "lib/Dialect/Cheddar/IR/CheddarDialect.h"
 #include "lib/Dialect/LWE/IR/LWEAttributes.h"
@@ -33,15 +33,13 @@
 #include "mlir/include/mlir/Dialect/Arith/IR/Arith.h"    // from @llvm-project
 #include "mlir/include/mlir/Dialect/Func/IR/FuncOps.h"   // from @llvm-project
 #include "mlir/include/mlir/Dialect/Tensor/IR/Tensor.h"  // from @llvm-project
-#include "mlir/include/mlir/Dialect/Utils/IndexingUtils.h"  // from @llvm-project
-#include "mlir/include/mlir/IR/AttrTypeSubElements.h"  // from @llvm-project
-#include "mlir/include/mlir/IR/Builders.h"             // from @llvm-project
-#include "mlir/include/mlir/IR/BuiltinAttributes.h"    // from @llvm-project
-#include "mlir/include/mlir/IR/BuiltinOps.h"           // from @llvm-project
-#include "mlir/include/mlir/IR/BuiltinTypes.h"         // from @llvm-project
-#include "mlir/include/mlir/IR/OperationSupport.h"     // from @llvm-project
-#include "mlir/include/mlir/IR/SymbolTable.h"          // from @llvm-project
-#include "mlir/include/mlir/Support/LLVM.h"            // from @llvm-project
+#include "mlir/include/mlir/IR/AttrTypeSubElements.h"    // from @llvm-project
+#include "mlir/include/mlir/IR/Builders.h"               // from @llvm-project
+#include "mlir/include/mlir/IR/BuiltinAttributes.h"      // from @llvm-project
+#include "mlir/include/mlir/IR/BuiltinOps.h"             // from @llvm-project
+#include "mlir/include/mlir/IR/BuiltinTypes.h"           // from @llvm-project
+#include "mlir/include/mlir/IR/OperationSupport.h"       // from @llvm-project
+#include "mlir/include/mlir/Support/LLVM.h"              // from @llvm-project
 
 #define DEBUG_TYPE "output-ring-switch"
 
@@ -151,133 +149,14 @@ void retypeDecryptHelper(func::FuncOp helper, lwe::LWECiphertextType switched,
                                         /*replaceTypes=*/true);
 }
 
-// The Cyclops parameters the emitted client constructs: the imported
-// parameter set, or the one configure-crypto-context derives from the scheme.
-// The fields it adds there (encryption level, hamming weights) do not affect
-// the ring-switch key.
-cheddar::ParameterSetAttr parameterSetOf(ModuleOp module,
-                                         SchemeParamAttr schemeParam) {
-  if (auto imported = module->getAttrOfType<cheddar::ParameterSetAttr>(
-          cheddar::kParameterSetAttrName))
-    return imported;
-  return cheddar::ParameterSetAttr::get(
-      module.getContext(), schemeParam.getLogN(),
-      schemeParam.getLogDefaultScale(), schemeParam.getQ(), schemeParam.getP(),
-      /*terminalPrimes=*/DenseI64ArrayAttr(),
-      /*levelConfig=*/DenseI64ArrayAttr(), /*wordBits=*/std::nullopt,
-      /*defaultEncryptionLevel=*/std::nullopt,
-      /*additionalBase=*/DenseI64ArrayAttr(), /*defaultNumAux=*/std::nullopt,
-      /*levelSpecificKs=*/BoolAttr(), /*maxKeySwitchAux=*/std::nullopt,
-      /*maxLogPq=*/FloatAttr(), /*denseHammingWeight=*/std::nullopt,
-      /*sparseHammingWeight=*/std::nullopt);
-}
-
-// The bits generate-param-ckks leaves between the scaled magnitude of a
-// level-0 value and the level-0 modulus.
-constexpr double kLevelZeroMarginBits = 2;
-
-// Whether result `index` of `entry`, of ciphertext type `ctType`, fits in the
-// level-0 modulus once switchCiphertext reduces it there, which keeps its
-// scale. A result at level 0 already fits. One above level 0 fits when the
-// log2 range generate-param-ckks recorded for it, plus its scale and the
-// margin, stays within log2(q0).
-bool fitsAtLevelZero(func::FuncOp entry, int64_t index,
-                     lwe::LWECiphertextType ctType,
-                     SchemeParamAttr schemeParam) {
-  if (ctType.getModulusChain().getCurrent() == 0) return true;
-  auto logRange = entry.getResultAttrOfType<FloatAttr>(
-      index, CKKSDialect::kLogRangeAttrName);
-  ArrayRef<int64_t> q = schemeParam.getQ().asArrayRef();
-  if (!logRange || q.empty()) return false;
-  double logScale = lwe::getScalingFactorFromEncodingAttr(
-      ctType.getPlaintextSpace().getEncoding());
-  return std::ceil(logRange.getValueAsDouble()) + logScale +
-             kLevelZeroMarginBits <=
-         std::log2(static_cast<double>(q.front()));
-}
-
 // Reduces one ciphertext to level 0 and moves it to the ring of degree
 // `degree`.
 Value switchCiphertext(OpBuilder& builder, Location loc, Value ciphertext,
                        int64_t degree) {
-  auto type = cast<lwe::LWECiphertextType>(ciphertext.getType());
-  if (int64_t level = type.getModulusChain().getCurrent(); level > 0)
-    ciphertext = LevelReduceOp::create(builder, loc, ciphertext,
-                                       builder.getI64IntegerAttr(level))
-                     .getResult();
+  ciphertext = reduceToLevel(builder, loc, ciphertext, /*level=*/0);
   auto switched = lwe::cloneWithRingDegree(
       cast<lwe::LWECiphertextType>(ciphertext.getType()), degree);
   return RingSwitchOp::create(builder, loc, switched, ciphertext).getResult();
-}
-
-// switchCiphertext on each element of a ciphertext or a static tensor of
-// them. The pass runs after the ops were scalarized, so it scalarizes the ones
-// it adds.
-Value switchValue(OpBuilder& builder, Location loc, Value value,
-                  int64_t degree) {
-  auto tensorType = dyn_cast<RankedTensorType>(value.getType());
-  if (!tensorType) return switchCiphertext(builder, loc, value, degree);
-  SmallVector<Value> elements;
-  SmallVector<int64_t> strides = computeSuffixProduct(tensorType.getShape());
-  for (int64_t flat = 0; flat < tensorType.getNumElements(); ++flat) {
-    SmallVector<Value> indices;
-    for (int64_t index : delinearize(flat, strides))
-      indices.push_back(arith::ConstantIndexOp::create(builder, loc, index));
-    Value element = tensor::ExtractOp::create(builder, loc, value, indices);
-    elements.push_back(switchCiphertext(builder, loc, element, degree));
-  }
-  auto resultType = tensorType.clone(elements.front().getType());
-  return tensor::FromElementsOp::create(builder, loc, resultType, elements);
-}
-
-// Whether result `index` of `func` reaches the client only through
-// `contract`: every call to `func` returns the result, and so on up to
-// `contract`, which nothing calls. retypeResult then retypes the result
-// along that chain alone. A caller that uses the result otherwise, such as a
-// debug call, still expects the original type, and another entry that
-// returns it would leave with the new type but its own record and decrypt
-// helper unchanged.
-bool onlyReturned(ModuleOp module, func::FuncOp func, unsigned index,
-                  func::FuncOp contract) {
-  std::optional<SymbolTable::UseRange> uses = func.getSymbolUses(module);
-  bool called = false;
-  if (uses) {
-    for (const SymbolTable::SymbolUse& use : *uses) {
-      auto call = dyn_cast<func::CallOp>(use.getUser());
-      if (!call) continue;
-      if (func == contract) return false;
-      called = true;
-      for (OpOperand& operand : call.getResult(index).getUses()) {
-        if (!isa<func::ReturnOp>(operand.getOwner())) return false;
-        if (!onlyReturned(module, call->getParentOfType<func::FuncOp>(),
-                          operand.getOperandNumber(), contract))
-          return false;
-      }
-    }
-  }
-  return func == contract || called;
-}
-
-// Sets result `index` of `func` to `type`, and so the results of the calls to
-// it and of the functions that return those results.
-void retypeResult(ModuleOp module, func::FuncOp func, unsigned index,
-                  Type type) {
-  SmallVector<Type> results(func.getResultTypes());
-  results[index] = type;
-  func.setFunctionType(
-      FunctionType::get(func.getContext(), func.getArgumentTypes(), results));
-  std::optional<SymbolTable::UseRange> uses = func.getSymbolUses(module);
-  if (!uses) return;
-  for (const SymbolTable::SymbolUse& use : *uses) {
-    auto call = dyn_cast<func::CallOp>(use.getUser());
-    if (!call) continue;
-    Value result = call.getResult(index);
-    result.setType(type);
-    for (OpOperand& operand : result.getUses())
-      if (isa<func::ReturnOp>(operand.getOwner()))
-        retypeResult(module, call->getParentOfType<func::FuncOp>(),
-                     operand.getOperandNumber(), type);
-  }
 }
 
 // Records in kOutputRingsAttrName that result `index` of `entry` leaves in
@@ -313,26 +192,18 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
                          << " module attribute";
       return signalPassFailure();
     }
+    cheddar::ParameterSetAttr parameterSet = parameterSetOf(module);
 
     // Created on the first result the planner is asked about.
     cheddar::CyclopsParams params(nullptr, nullptr);
-    // The entries with decrypt helpers, by their logical name, which need
-    // not be a symbol name.
-    SmallVector<StringRef> entryNames;
-    module.walk([&](func::FuncOp func) {
-      if (!hasInterfaceRole(func, kClientDecRole)) return;
-      std::optional<StringRef> name = getRoleEntry(func, kClientDecRole);
-      if (name && !llvm::is_contained(entryNames, *name))
-        entryNames.push_back(*name);
-    });
-    for (StringRef entryName : entryNames) {
+    for (StringRef entryName : entriesWithDecryptHelpers(module)) {
       FailureOr<EntryFunctions> functions =
           findEntryFunctions(module, entryName);
       if (failed(functions)) return signalPassFailure();
       // The layouts come from the entry's contract.
       if (!functions->contract || functions->contract.isExternal()) continue;
       for (auto [index, helper] : functions->outputHelpers)
-        if (failed(switchResult(module, *functions, index, helper, schemeParam,
+        if (failed(switchResult(module, *functions, index, helper, parameterSet,
                                 params)))
           return signalPassFailure();
     }
@@ -343,7 +214,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
   // With cheddar.ring_profiles, only the file's rings, with their secrets,
   // are candidates.
   FailureOr<int64_t> secureLogDegree(ModuleOp module,
-                                     SchemeParamAttr schemeParam,
+                                     cheddar::ParameterSetAttr parameterSet,
                                      cheddar::CyclopsParams& params,
                                      int64_t minLog) {
     const cheddar::CyclopsPlanner& api = cheddar::getCyclopsPlanner();
@@ -357,8 +228,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
       module.emitError() << "Cyclops planner failed: " << message;
     };
     if (!params) {
-      params = cheddar::createCyclopsParams(
-          api, parameterSetOf(module, schemeParam), report);
+      params = cheddar::createCyclopsParams(api, parameterSet, report);
       if (!params) return failure();
     }
     SmallVector<cyclops_ring_profile> profiles;
@@ -386,7 +256,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
   // switch goes into the function the server evaluates.
   LogicalResult switchResult(ModuleOp module, const EntryFunctions& functions,
                              int64_t index, func::FuncOp helper,
-                             SchemeParamAttr schemeParam,
+                             cheddar::ParameterSetAttr parameterSet,
                              cheddar::CyclopsParams& params) {
     func::FuncOp entry = functions.contract;
     // After split preprocessing, `entry` only calls the function holding the
@@ -439,7 +309,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
     if (lowest >= degree) return success();
     // The switch key is encrypted under the smaller ring's secret, so Cyclops
     // must accept the level-0 key-switch modulus there.
-    FailureOr<int64_t> logTarget = secureLogDegree(module, schemeParam, params,
+    FailureOr<int64_t> logTarget = secureLogDegree(module, parameterSet, params,
                                                    llvm::Log2_64_Ceil(lowest));
     if (failed(logTarget)) return failure();
     int64_t target = int64_t{1} << *logTarget;
@@ -449,7 +319,7 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
                << " slots, ring " << degree << " -> " << target << " (period "
                << byPeriod << ", ratio " << byRatio << ")\n");
     if (target >= degree) return success();
-    if (!fitsAtLevelZero(entry, index, ctType, schemeParam)) {
+    if (lowestFittingLevel(entry, index, ctType, parameterSet) != 0) {
       LLVM_DEBUG(llvm::dbgs()
                  << "result " << index << " of @" << entry.getSymName()
                  << " may not fit in the level-0 modulus\n");
@@ -470,8 +340,11 @@ struct OutputRingSwitch : impl::OutputRingSwitchBase<OutputRingSwitch> {
       auto returnOp = dyn_cast<func::ReturnOp>(block.getTerminator());
       if (!returnOp) continue;
       OpBuilder builder(returnOp);
-      switched = switchValue(builder, returnOp.getLoc(),
-                             returnOp.getOperand(index), target);
+      switched =
+          mapCiphertexts(builder, returnOp.getLoc(), returnOp.getOperand(index),
+                         [&](OpBuilder& b, Location loc, Value ciphertext) {
+                           return switchCiphertext(b, loc, ciphertext, target);
+                         });
       returnOp.setOperand(index, switched);
     }
     retypeResult(module, evaluate, index, switched.getType());

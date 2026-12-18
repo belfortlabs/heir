@@ -283,6 +283,13 @@ struct CheddarBackendOptions
       llvm::cl::desc("Return CKKS results in the smallest ring their layout "
                      "allows (ckks-output-ring-switch). Cyclops runtime only."),
       llvm::cl::init(false)};
+  PassOptions::Option<bool> outputLevelReduce{
+      *this, "output-level-reduce",
+      llvm::cl::desc("Return CKKS results at the lowest level their range "
+                     "allows (ckks-output-level-reduce). The ranges assume "
+                     "the input ranges of generate-param-ckks. Cyclops "
+                     "runtime only."),
+      llvm::cl::init(false)};
 };
 
 using RLWEPipelineBuilder =
