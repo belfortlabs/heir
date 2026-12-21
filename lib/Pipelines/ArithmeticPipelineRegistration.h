@@ -93,6 +93,14 @@ struct MlirToRLWEPipelineOptions : public LoopOptions {
           "or 64-bit words) instead of generating primes; Cheddar backend "
           "only"),
       llvm::cl::init("")};
+  PassOptions::Option<int> inputRange{
+      *this, "input-range",
+      llvm::cl::desc(
+          "The bound D of the CKKS cleartext inputs, which range analysis "
+          "assumes are in [-D, D] (generate-param-ckks input-range). It sizes "
+          "the first modulus when first-mod-bits=0, and gives the ranges that "
+          "output-level-reduce and output-ring-switch read. Default 1"),
+      llvm::cl::init(1)};
   PassOptions::Option<int> bfvModBits{
       *this, "bfv-mod-bits",
       llvm::cl::desc("The number of bits for all moduli for B/FV"),

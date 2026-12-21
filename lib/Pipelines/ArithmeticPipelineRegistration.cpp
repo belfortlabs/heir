@@ -542,6 +542,7 @@ void mlirToRLWEPipeline(OpPassManager& pm,
       generateParamOptions.minSlotCount = options.minSlotCount;
       generateParamOptions.usePublicKey = options.usePublicKey;
       generateParamOptions.cheddarParameterFile = options.cheddarParameterFile;
+      generateParamOptions.inputRange = options.inputRange;
       pm.addPass(createGenerateParamCKKS(generateParamOptions));
 
       PopulateScaleCKKSOptions populateScaleCKKSOptions;
@@ -906,6 +907,7 @@ void torchLinalgToCkksBuilder(OpPassManager& manager,
   suboptions.scalingModBits = options.scalingModBits;
   suboptions.firstModBits = options.firstModBits;
   suboptions.cheddarParameterFile = options.cheddarParameterFile;
+  suboptions.inputRange = options.inputRange;
   suboptions.enableSplitPreprocessing = options.enableSplitPreprocessing;
   suboptions.unrollFheKernelLoops = options.unrollFheKernelLoops;
   suboptions.usePublicKey = options.usePublicKey;

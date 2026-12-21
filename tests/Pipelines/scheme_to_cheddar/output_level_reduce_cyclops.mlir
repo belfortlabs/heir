@@ -1,5 +1,6 @@
 // RUN: heir-opt --annotate-module="backend=cheddar scheme=ckks" --mlir-to-ckks="min-slot-count=8192 greedy-level-budget=15 greedy-bootstrap-waterline=1 cheddar-parameter-file=%S/../../Parameters/cyclops/bootparam_35bit_14lvl.json" --scheme-to-cheddar="entry-function=bootstrap runtime=cyclops output-level-reduce=true" %s | FileCheck %s
 // RUN: heir-opt --annotate-module="backend=cheddar scheme=ckks" --mlir-to-ckks="min-slot-count=8192 greedy-level-budget=15 greedy-bootstrap-waterline=1 cheddar-parameter-file=%S/../../Parameters/cyclops/bootparam_35bit_14lvl.json" --scheme-to-cheddar="entry-function=bootstrap runtime=cyclops" %s | FileCheck %s --check-prefix=OFF
+// RUN: heir-opt --annotate-module="backend=cheddar scheme=ckks" --mlir-to-ckks="min-slot-count=8192 greedy-level-budget=15 greedy-bootstrap-waterline=1 input-range=2 cheddar-parameter-file=%S/../../Parameters/cyclops/bootparam_35bit_14lvl.json" --scheme-to-cheddar="entry-function=bootstrap runtime=cyclops output-level-reduce=true" %s | FileCheck %s --check-prefix=RANGE
 // REQUIRES: cyclops-planner
 
 // A bootstrapping program on the 32-bit chain: its result is at level 11, two
@@ -19,6 +20,12 @@
 // OFF: func.func @bootstrap(
 // OFF-NOT: targetLevel = 0
 // OFF: return
+
+// With input-range=2, the inputs are in [-2, 2], so the result can reach
+// 2^65537. No level holds that, and the result leaves at level 11.
+// RANGE: func.func @bootstrap(
+// RANGE-NOT: targetLevel = 0
+// RANGE: return
 
 func.func @bootstrap(%input: tensor<1024xf32> {secret.secret})
     -> tensor<1024xf32> {

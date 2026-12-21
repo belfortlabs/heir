@@ -161,10 +161,11 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
   }
 
   // Records on each function result the log2 bound range analysis gives for
-  // its cleartext, so that ckks-output-ring-switch can check that a result it
-  // reduces to level 0 fits there. A result with no bound gets none. Only
-  // that Cyclops pass reads the bound, so it is recorded on Cheddar modules,
-  // from the solver getExtraBitsForLevel0 already runs.
+  // its cleartext, so that ckks-output-ring-switch and
+  // ckks-output-level-reduce can check that a result they reduce fits at the
+  // lower level. A result with no bound gets none. Only those Cyclops passes
+  // read the bound, so it is recorded on Cheddar modules, from the solver
+  // getExtraBitsForLevel0 already runs.
   void recordResultRanges(DataFlowSolver& solver) {
     Builder builder(&getContext());
     getOperation()->walk([&](func::FuncOp func) {
@@ -423,6 +424,14 @@ struct GenerateParamCKKS : impl::GenerateParamCKKSBase<GenerateParamCKKS> {
   void runOnOperation() override {
     slotCount = getLayoutSlotCount(getOperation(), minSlotCount);
     LDBG() << "Starting generate-param-ckks pass";
+    // A bound of 0 would give every value a log2 range of -inf, which
+    // ckks-output-level-reduce reads as fitting at level 0.
+    if (inputRange < 1) {
+      getOperation()->emitError()
+          << "input-range must be at least 1, but is " << inputRange.getValue();
+      signalPassFailure();
+      return;
+    }
 
     std::optional<int> maxLevel = getMaxLevel(getOperation());
     LDBG() << "Max level identified as " << maxLevel;
