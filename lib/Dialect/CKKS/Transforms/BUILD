@@ -12,6 +12,7 @@ cc_library(
     deps = [
         ":CKKSToLWE",
         ":DecomposeRelinearize",
+        ":OutputLevelReduce",
         ":OutputRingSwitch",
         ":pass_inc_gen",
         "@heir//lib/Dialect/CKKS/IR:Dialect",
@@ -20,10 +21,53 @@ cc_library(
 )
 
 cc_library(
+    name = "OutputResults",
+    srcs = ["OutputResults.cpp"],
+    hdrs = ["OutputResults.h"],
+    deps = [
+        "@heir//lib/Dialect:ModuleAttributes",
+        "@heir//lib/Dialect/CKKS/IR:Dialect",
+        "@heir//lib/Dialect/Cheddar/IR:Dialect",
+        "@heir//lib/Dialect/LWE/IR:Dialect",
+        "@heir//lib/Utils:EntryInterfaceUtils",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:ArithDialect",
+        "@llvm-project//mlir:DialectUtils",
+        "@llvm-project//mlir:FuncDialect",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:Support",
+        "@llvm-project//mlir:TensorDialect",
+    ],
+)
+
+cc_library(
+    name = "OutputLevelReduce",
+    srcs = ["OutputLevelReduce.cpp"],
+    hdrs = ["OutputLevelReduce.h"],
+    deps = [
+        ":OutputResults",
+        ":pass_inc_gen",
+        "@heir//lib/Dialect/CKKS/IR:Dialect",
+        "@heir//lib/Dialect/Cheddar/IR:Dialect",
+        "@heir//lib/Dialect/LWE/IR:Dialect",
+        "@heir//lib/Dialect/Polynomial/IR:Dialect",
+        "@heir//lib/Utils:EntryInterfaceUtils",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//mlir:ArithDialect",
+        "@llvm-project//mlir:FuncDialect",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:Pass",
+        "@llvm-project//mlir:Support",
+        "@llvm-project//mlir:TensorDialect",
+    ],
+)
+
+cc_library(
     name = "OutputRingSwitch",
     srcs = ["OutputRingSwitch.cpp"],
     hdrs = ["OutputRingSwitch.h"],
     deps = [
+        ":OutputResults",
         ":pass_inc_gen",
         "@heir//bazel/cyclops:planner",
         "@heir//lib/Dialect:ModuleAttributes",

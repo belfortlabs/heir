@@ -6,6 +6,7 @@
 #include "lib/Conversions/CheddarToEmitC/CheddarToEmitC.h"
 #include "lib/Dialect/BGV/Conversions/BGVToLWE/BGVToLWE.h"
 #include "lib/Dialect/CKKS/Transforms/CKKSToLWE.h"
+#include "lib/Dialect/CKKS/Transforms/OutputLevelReduce.h"
 #include "lib/Dialect/CKKS/Transforms/OutputRingSwitch.h"
 #include "lib/Dialect/Cheddar/Transforms/BuildEntryInterface.h"
 #include "lib/Dialect/Cheddar/Transforms/CheddarBufferize.h"
@@ -541,6 +542,7 @@ void mlirToRLWEPipeline(OpPassManager& pm,
       generateParamOptions.minSlotCount = options.minSlotCount;
       generateParamOptions.usePublicKey = options.usePublicKey;
       generateParamOptions.cheddarParameterFile = options.cheddarParameterFile;
+      generateParamOptions.inputRange = options.inputRange;
       pm.addPass(createGenerateParamCKKS(generateParamOptions));
 
       PopulateScaleCKKSOptions populateScaleCKKSOptions;
@@ -778,6 +780,9 @@ CheddarBackendPipelineBuilder toCheddarPipelineBuilder() {
     pm.addPass(lwe::createAddDebugPort(debugOptions));
     // After the debug ports, which decrypt with the key of the scheme's ring.
     if (options.outputRingSwitch) pm.addPass(ckks::createOutputRingSwitch());
+    // After the ring switch, for the results it leaves in the scheme's ring.
+    if (useCyclops && options.outputLevelReduce)
+      pm.addPass(ckks::createOutputLevelReduce());
 
     lwe::LWEToCheddarOptions loweringOptions;
     loweringOptions.enableMinKs = !useCyclops;
@@ -902,6 +907,7 @@ void torchLinalgToCkksBuilder(OpPassManager& manager,
   suboptions.scalingModBits = options.scalingModBits;
   suboptions.firstModBits = options.firstModBits;
   suboptions.cheddarParameterFile = options.cheddarParameterFile;
+  suboptions.inputRange = options.inputRange;
   suboptions.enableSplitPreprocessing = options.enableSplitPreprocessing;
   suboptions.unrollFheKernelLoops = options.unrollFheKernelLoops;
   suboptions.usePublicKey = options.usePublicKey;
