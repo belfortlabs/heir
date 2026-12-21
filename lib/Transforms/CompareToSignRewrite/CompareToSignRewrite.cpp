@@ -36,13 +36,25 @@ struct CompareToSignRewrite
       Value sub;  // will be set to a - b for a < b or b - a for b > a
       auto floatType = cast<FloatType>(lhs.getType());
 
-      if (op.getPredicate() == arith::CmpFPredicate::OLT ||
-          op.getPredicate() == arith::CmpFPredicate::ULT)
-        sub = arith::SubFOp::create(rewriter, op.getLoc(), lhs, rhs);
-      else if (op.getPredicate() == arith::CmpFPredicate::OGT ||
-               op.getPredicate() == arith::CmpFPredicate::UGT)
-        sub = arith::SubFOp::create(rewriter, op.getLoc(), rhs, lhs);
-      else
+      // The sign approximation cannot tell a <= b from a < b: it is 0.5 at
+      // a == b either way, so <= and >= lower like < and >.
+      switch (op.getPredicate()) {
+        case arith::CmpFPredicate::OLT:
+        case arith::CmpFPredicate::ULT:
+        case arith::CmpFPredicate::OLE:
+        case arith::CmpFPredicate::ULE:
+          sub = arith::SubFOp::create(rewriter, op.getLoc(), lhs, rhs);
+          break;
+        case arith::CmpFPredicate::OGT:
+        case arith::CmpFPredicate::UGT:
+        case arith::CmpFPredicate::OGE:
+        case arith::CmpFPredicate::UGE:
+          sub = arith::SubFOp::create(rewriter, op.getLoc(), rhs, lhs);
+          break;
+        default:
+          break;
+      }
+      if (!sub)
         // This pattern does not handle equality
         return failure();
 

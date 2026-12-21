@@ -351,6 +351,25 @@ struct ConvertSecretGeneric : public ConvertAnyContextAware<secret::GenericOp> {
   };
 };
 
+// The layout of the result of `op` when the expand moves no data. An expand
+// that only adds dimensions of size 1 adds them to the layout; one that splits
+// a dimension reads the source layout through the split.
+static IntegerRelation getNoOpExpandRelation(
+    tensor::ExpandShapeOp op, const IntegerRelation& sourceRelation) {
+  if (isRankReducedType(op.getResultType(), op.getSrcType()) ==
+      SliceVerificationResult::Success)
+    return expandDimensions(sourceRelation, op.getResultType(),
+                            op.getReassociationIndices());
+  return getExpandedLayoutRelation(sourceRelation, op.getSrcType(),
+                                   op.getResultType(),
+                                   op.getReassociationIndices());
+}
+
+static bool splitsADimension(tensor::ExpandShapeOp op) {
+  return isRankReducedType(op.getResultType(), op.getSrcType()) !=
+         SliceVerificationResult::Success;
+}
+
 // Convert an op generically, marking it as materialized. Lowest priority
 // because it is only meant to handle ops that don't have special
 // materialization rules.
@@ -359,6 +378,21 @@ struct ConvertAnyAddingMaterializedAttr : public ConvertAnyContextAware<> {
                                    MLIRContext* context)
       : ConvertAnyContextAware(converter, context, /*benefit=*/0) {
     setDebugName("ConvertAnyAddingMaterializedAttr");
+  }
+
+  LogicalResult matchAndRewrite(
+      Operation* op, ArrayRef<Value> operands,
+      ContextAwareConversionPatternRewriter& rewriter) const override {
+    // An expand that splits a dimension reads its ciphertext under a new
+    // layout. Only ConvertTensorExpandShape checks that this layout is the
+    // source layout read through the split; converting it generically could
+    // reinterpret the ciphertext under a wrong layout.
+    if (auto expand = dyn_cast<tensor::ExpandShapeOp>(op);
+        expand && splitsADimension(expand))
+      return rewriter.notifyMatchFailure(
+          op,
+          "an expand that splits a dimension needs ConvertTensorExpandShape");
+    return ConvertAnyContextAware::matchAndRewrite(op, operands, rewriter);
   }
 
   LogicalResult finalizeOpModification(
@@ -3287,15 +3321,9 @@ class ConvertTensorExpandShape
   LogicalResult matchAndRewrite(
       tensor::ExpandShapeOp op, OpAdaptor adaptor,
       ContextAwareConversionPatternRewriter& rewriter) const final {
-    // if the layouts are equal (modulo the rank reduction) then this can be a
-    // no-op. check if the layouts are equal after collapsing the dimensions.
-    // then if the input and output types are the same, just replace with input.
-    SliceVerificationResult res =
-        isRankReducedType(op.getResultType(), op.getSrcType());
-    if (res != SliceVerificationResult::Success)
-      return rewriter.notifyMatchFailure(
-          op, "Only rank-reduced types are supported for CollapseShapeOp");
-
+    // The expand moves no data, so it is a no-op when the result layout is the
+    // source layout read through the expand and both convert to the same
+    // ciphertext type.
     auto srcType = adaptor.getSrc().getType();
     FailureOr<Attribute> sourceLayoutResult =
         getTypeConverter()->getContextualAttr(adaptor.getSrc());
@@ -3330,9 +3358,8 @@ class ConvertTensorExpandShape
           op, "result type does not match input type");
     }
 
-    auto srcRelation = sourceLayout.getIntegerRelation();
-    auto expandedRelation = expandDimensions(srcRelation, op.getResultType(),
-                                             op.getReassociationIndices());
+    auto expandedRelation =
+        getNoOpExpandRelation(op, sourceLayout.getIntegerRelation());
     if (!isRelationEqual(expandedRelation, resultLayout.getIntegerRelation())) {
       return rewriter.notifyMatchFailure(
           op, "result layout is not equal to input layout");
@@ -4019,6 +4046,32 @@ struct ConvertToCiphertextSemantics
       return WalkResult::interrupt();
     });
     if (vecmatResult.wasInterrupted()) return signalPassFailure();
+
+    // ConvertTensorExpandShape keeps the source ciphertext, so a split must
+    // have the source layout read through the split. Report any other layout
+    // here: no pattern below converts it, and a failed legalization leaves IR
+    // that crashes the conversion driver.
+    WalkResult expandResult = module->walk([&](tensor::ExpandShapeOp op) {
+      if (!splitsADimension(op)) return WalkResult::advance();
+      FailureOr<Attribute> sourceAttr =
+          findAttributeAssociatedWith(op.getSrc(), kLayoutAttrName);
+      FailureOr<Attribute> resultAttr =
+          findAttributeAssociatedWith(op.getResult(), kLayoutAttrName);
+      if (failed(sourceAttr) || failed(resultAttr))
+        return WalkResult::advance();
+      auto sourceLayout = dyn_cast<LayoutAttr>(sourceAttr.value());
+      auto resultLayout = dyn_cast<LayoutAttr>(resultAttr.value());
+      if (!sourceLayout || !resultLayout) return WalkResult::advance();
+      if (isRelationEqual(
+              getNoOpExpandRelation(op, sourceLayout.getIntegerRelation()),
+              resultLayout.getIntegerRelation()))
+        return WalkResult::advance();
+      op.emitError() << "the result layout of a tensor.expand_shape that "
+                        "splits a dimension must be its source layout read "
+                        "through the split";
+      return WalkResult::interrupt();
+    });
+    if (expandResult.wasInterrupted()) return signalPassFailure();
 
     int64_t ctSize = getLayoutSlotCount(module, minSlotCount);
     LayoutMaterializationTypeConverter typeConverter =

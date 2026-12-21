@@ -840,6 +840,69 @@ TEST(UtilsTest, TestExpandDimensionsFromRankZero) {
   EXPECT_TRUE(expanded.containsPointNoLocal({0, 0, 0, 0}));
 }
 
+TEST(UtilsTest, TestGetExpandedLayoutRelation) {
+  // Expand an 8-vector to 2x4. The source layout puts element i0 in slot
+  // (i0 + 3) mod 8, so the result element (i, j) must land in the slot of
+  // source element 4i + j.
+  MLIRContext context;
+  auto sourceLayout =
+      getIntegerRelationFromIslStr(
+          "{ [i0] -> [ct, slot] : ct = 0 and (i0 + 3 - slot) mod 8 = 0 and "
+          "0 <= i0 <= 7 and 0 <= slot <= 7 }")
+          .value();
+  RankedTensorType sourceType =
+      RankedTensorType::get({8}, IndexType::get(&context));
+  RankedTensorType resultType =
+      RankedTensorType::get({2, 4}, IndexType::get(&context));
+  SmallVector<ReassociationIndices> reassociation = {{0, 1}};
+  IntegerRelation resultLayout = getExpandedLayoutRelation(
+      sourceLayout, sourceType, resultType, reassociation);
+
+  EXPECT_EQ(resultLayout.getNumDomainVars(), 2u);
+  std::vector<std::vector<int>> input = {{0, 1, 2, 3}, {10, 11, 12, 13}};
+  std::function<int(const std::vector<int64_t>&)> getValueFn =
+      [&](const std::vector<int64_t>& domainPoint) {
+        return input[domainPoint[0]][domainPoint[1]];
+      };
+  std::vector<std::vector<int>> actual =
+      evaluateLayout(resultLayout, getValueFn);
+  // Slot s holds source element (s - 3) mod 8.
+  std::vector<std::vector<int>> expected = {{11, 12, 13, 0, 1, 2, 3, 10}};
+  EXPECT_EQ(actual, expected);
+}
+
+TEST(UtilsTest, TestGetExpandedLayoutRelationSeveralGroups) {
+  // Expand 2x6 to 1x2x2x3 with groups {0, 1} and {2, 3}: the size-1 dimension
+  // and a split in the same expand, on a cyclic layout with 16 slots.
+  MLIRContext context;
+  auto sourceLayout =
+      getIntegerRelationFromIslStr(
+          "{ [i0, i1] -> [ct, slot] : ct = 0 and (6i0 + i1 - slot) mod 16 = 0 "
+          "and 0 <= i0 <= 1 and 0 <= i1 <= 5 and 0 <= slot <= 15 }")
+          .value();
+  RankedTensorType sourceType =
+      RankedTensorType::get({2, 6}, IndexType::get(&context));
+  RankedTensorType resultType =
+      RankedTensorType::get({1, 2, 2, 3}, IndexType::get(&context));
+  SmallVector<ReassociationIndices> reassociation = {{0, 1}, {2, 3}};
+  IntegerRelation resultLayout = getExpandedLayoutRelation(
+      sourceLayout, sourceType, resultType, reassociation);
+
+  // Result element (0, a, b, c) is source element (a, 3b + c), in slot
+  // 6a + 3b + c.
+  for (int64_t a = 0; a < 2; ++a)
+    for (int64_t b = 0; b < 2; ++b)
+      for (int64_t c = 0; c < 3; ++c) {
+        int64_t slot = 6 * a + 3 * b + c;
+        EXPECT_TRUE(resultLayout.containsPointNoLocal({0, a, b, c, 0, slot})
+                        .has_value())
+            << "(0, " << a << ", " << b << ", " << c << ") -> slot " << slot;
+        EXPECT_FALSE(
+            resultLayout.containsPointNoLocal({0, a, b, c, 0, (slot + 1) % 16})
+                .has_value());
+      }
+}
+
 TEST(UtilsTest, TestCollapseDimensionsMultipleUnitDimsInGroup) {
   MLIRContext context;
   auto rel =
