@@ -226,6 +226,15 @@ presburger::IntegerRelation expandDimensions(
     const presburger::IntegerRelation& relation, RankedTensorType resultType,
     ArrayRef<ReassociationIndices> reassociation);
 
+// Returns the layout of the result of a tensor.expand_shape whose source has
+// the layout `sourceLayout`. The expand may split a dimension into several, in
+// row-major order, so no data moves: each result index maps to the (ct, slot)
+// of the source index it reads.
+presburger::IntegerRelation getExpandedLayoutRelation(
+    const presburger::IntegerRelation& sourceLayout,
+    RankedTensorType sourceType, RankedTensorType resultType,
+    ArrayRef<ReassociationIndices> reassociation);
+
 // Returns a new relation produced by constraining the index dimensions of
 // type varKind to the given relation to the provided values. The fixedValues
 // array size should equal the number of variables of type varKind.

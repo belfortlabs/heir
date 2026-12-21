@@ -836,6 +836,21 @@ presburger::IntegerRelation expandDimensions(
   return *clonedRelation;
 }
 
+presburger::IntegerRelation getExpandedLayoutRelation(
+    const presburger::IntegerRelation& sourceLayout,
+    RankedTensorType sourceType, RankedTensorType resultType,
+    ArrayRef<ReassociationIndices> reassociation) {
+  // The collapse that undoes the expand maps each result index to the source
+  // index it reads; its inverse maps the source index to the result index.
+  // Composing the source layout with it gives (result index) -> (ct, slot).
+  IntegerRelation sourceToResult =
+      getCollapsedRelation(resultType, sourceType, reassociation);
+  sourceToResult.inverse();
+  IntegerRelation resultLayout = sourceLayout;
+  resultLayout.applyDomain(sourceToResult);
+  return resultLayout;
+}
+
 presburger::IntegerRelation fixVars(const presburger::IntegerRelation& relation,
                                     ArrayRef<int64_t> fixedValues,
                                     presburger::VarKind varKind) {

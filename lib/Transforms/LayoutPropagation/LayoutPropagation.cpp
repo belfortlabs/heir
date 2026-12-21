@@ -693,19 +693,19 @@ LogicalResult LayoutPropagation::visitOperation(CollapseShapeOp op) {
 }
 
 LogicalResult LayoutPropagation::visitOperation(ExpandShapeOp op) {
-  // Only support rank-reduced types for now, i.e., where the expanded shape
-  // only adds static dimensions of size 1.
-  SliceVerificationResult res =
-      isRankReducedType(op.getResultType(), op.getSrcType());
-  if (res != SliceVerificationResult::Success)
-    return op->emitError(
-        "Only rank-reduced types are supported for ExpandShapeOp");
-
   auto tensor = op.getSrc();
-  LayoutAttr inputLayout = getComposedLayoutAttr(tensor);
-  IntegerRelation relation = inputLayout.getIntegerRelation();
-  IntegerRelation expandedRelation = expandDimensions(
-      relation, op.getResultType(), op.getReassociationIndices());
+  IntegerRelation relation = getComposedLayoutAttr(tensor).getIntegerRelation();
+  // An expand that only adds dimensions of size 1 adds them to the layout. A
+  // general expand splits a dimension in row-major order and moves no data:
+  // the result layout is the source layout read through the split.
+  IntegerRelation expandedRelation =
+      isRankReducedType(op.getResultType(), op.getSrcType()) ==
+              SliceVerificationResult::Success
+          ? expandDimensions(relation, op.getResultType(),
+                             op.getReassociationIndices())
+          : getExpandedLayoutRelation(relation, op.getSrcType(),
+                                      op.getResultType(),
+                                      op.getReassociationIndices());
 
   MLIRContext* ctx = &getContext();
   LayoutAttr resultLayoutAttr =
